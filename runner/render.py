@@ -1,0 +1,134 @@
+"""Text the controller posts to GitHub.
+
+Issue text and model text are untrusted. They only ever appear inside code
+spans or code fences, where GitHub does not expand @mentions, #references or
+closing keywords. Commit messages contain no untrusted text at all.
+"""
+
+import hashlib
+import json
+import re
+
+from . import __version__
+
+
+def inline(text, limit=240):
+    flat = " ".join(str(text).split()).replace("`", "'")
+    if len(flat) > limit:
+        flat = flat[: limit - 1] + "…"
+    return f"`{flat or '-'}`"
+
+
+def fenced(text, limit=1500):
+    body = str(text).replace("```", "'''").replace("~~~", "'''").strip()
+    if len(body) > limit:
+        body = body[: limit - 1] + "…"
+    return "```text\n" + (body or "-") + "\n```"
+
+
+def clean_title(title, limit=70):
+    flat = " ".join(str(title).split())
+    flat = re.sub(r"[^\w \-・、。（）()「」.,:/+]", "", flat)
+    return flat[:limit].strip() or "untitled"
+
+
+def branch_name(issue_number):
+    return f"factory/issue-{int(issue_number)}"
+
+
+def claim_message(issue_number, run_id):
+    return f"factory: claim issue #{issue_number}\n\nrun: {run_id}\n"
+
+
+def commit_message(issue_number, run_id):
+    return (
+        f"factory: implement issue #{issue_number}\n\n"
+        f"Refs #{issue_number}\nrun: {run_id}\nrunner: {__version__}\n"
+    )
+
+
+def start_comment(login, branch, run_id):
+    return (
+        f"🤖 factory runner が着手しました。\n\n"
+        f"- 担当: {inline(login)}\n- ブランチ: `{branch}`\n- run: `{run_id}`\n\n"
+        "このブランチが存在する間、ほかの runner はこの Issue に着手しません。"
+    )
+
+
+def failure_comment(branch, run_id, phase, message, findings, released):
+    lines = [
+        "🤖 factory runner は PR を作成できませんでした。",
+        "",
+        f"- run: `{run_id}`",
+        f"- 失敗した段階: `{phase}`",
+        f"- 理由: {inline(message)}",
+    ]
+    if findings:
+        lines += ["", "指摘（モデル出力由来の文字列を含むため、コードとして表示）:", fenced("\n".join(findings[:20]))]
+    lines.append("")
+    if released:
+        lines.append(f"着手の表示（ブランチ `{branch}` と担当）は解除しました。同じコマンドで再実行できます。")
+    else:
+        lines.append(f"⚠️ 着手の解除が完了していません。`python3 -m runner release` で `{branch}` を解除してください。")
+    return "\n".join(lines)
+
+
+def pr_title(issue_number, title):
+    return f"[factory] Issue #{issue_number}: {clean_title(title)}"
+
+
+def pr_body(issue, spec, output, plan, checks_run, meta):
+    n = issue["number"]
+    url = issue["url"]
+    how = {}
+    for item in output.get("criteria", []):
+        how.setdefault(item["number"], item["how"])
+    lines = [
+        f"Closes #{n}",
+        "",
+        "このPRは factory runner がローカルで作成しました。"
+        "「モデルの申告」は未検証の出力です。完了条件はレビューで確認してください。",
+        "",
+        "## 実装Issue",
+        f"- #{n} — {url}",
+        "",
+        f"## 完了条件（Issue #{n} の「完了条件」より）",
+    ]
+    for c in spec.criteria:
+        lines.append(f"- [ ] **完了条件 {c.number}** ([#{n}]({url})): {inline(c.text)}")
+        if c.links:
+            lines.append("  - 参照: " + " ".join(inline(l, 120) for l in c.links[:5]))
+        lines.append(f"  - モデルの申告: {inline(how.get(c.number, '申告なし'))}")
+    lines += ["", "## 変更の要約（モデルの申告）", fenced(output.get("summary", "")), ""]
+    lines.append("## 変更ファイル（app/ のみ）")
+    files = []
+    for path, data in plan:
+        digest = hashlib.sha256(data).hexdigest()
+        files.append({"path": path, "bytes": len(data), "sha256": digest})
+        lines.append(f"- `{path}` — {len(data)} bytes, sha256 `{digest[:12]}`")
+    lines += [
+        "",
+        "## ローカル固定テスト",
+        f"結果: 合格（{len(checks_run)} 項目、生成コードは実行していません）",
+        "",
+        " ".join(f"`{c}`" for c in checks_run),
+        "",
+        "## 実行情報",
+        f"- run: `{meta['run_id']}`",
+        f"- base: `{meta['base_sha']}`",
+        f"- branch: `{meta['branch']}`",
+        f"- generator: `{meta['generator']}`",
+        f"- runner: `{__version__}`",
+        "",
+    ]
+    marker = {
+        "issue": n,
+        "run_id": meta["run_id"],
+        "base_sha": meta["base_sha"],
+        "branch": meta["branch"],
+        "criteria": [c.number for c in spec.criteria],
+        "files": files,
+        "checks": list(checks_run),
+    }
+    lines.append("<!-- factory-runner " + json.dumps(marker, ensure_ascii=True, sort_keys=True) + " -->")
+    return "\n".join(lines) + "\n"
