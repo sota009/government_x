@@ -1,18 +1,152 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/sota009/government_x/gov_api/service.schema.json",
-  "title": "app/service.json - declaration of the reviewed procedures a generated app offers through gov_api",
-  "type": "object",
-  "additionalProperties": false,
-  "required": ["version", "procedures"],
-  "properties": {
-    "version": { "const": 1 },
-    "procedures": {
-      "type": "array",
-      "minItems": 1,
-      "maxItems": 2,
-      "uniqueItems": true,
-      "items": { "enum": ["move-in", "childbirth"] }
+  "title": "app/service.json - declaration of the service a generated app offers through gov_api",
+  "description": "Version 1 picks reviewed procedures. Version 2 also declares one workflow per picked procedure. Two version 2 rules are not expressible here and are enforced by gov_api/contract.py and gov_api/worker.mjs: workflows has exactly the declared procedures as keys, and every persist field belongs to a scope listed in reuse (current_address and address_since: address; household_members: household).",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "procedures"
+      ],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "procedures": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "move-in",
+              "childbirth"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "procedures",
+        "workflows"
+      ],
+      "properties": {
+        "version": {
+          "const": 2
+        },
+        "procedures": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "move-in",
+              "childbirth"
+            ]
+          }
+        },
+        "workflows": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "move-in": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "reuse",
+                "persist"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z\u3005\u3041-\u3096\u30a1-\u30fa\u30fb\u30fc\u4e00-\u9fff\uff08\uff09() -]{1,40}$",
+                  "not": {
+                    "pattern": "^ | $|  "
+                  }
+                },
+                "reuse": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": {
+                    "enum": [
+                      "identity",
+                      "address",
+                      "contact"
+                    ]
+                  },
+                  "contains": {
+                    "const": "identity"
+                  }
+                },
+                "persist": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "enum": [
+                      "current_address",
+                      "address_since"
+                    ]
+                  }
+                }
+              }
+            },
+            "childbirth": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "reuse",
+                "persist"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z\u3005\u3041-\u3096\u30a1-\u30fa\u30fb\u30fc\u4e00-\u9fff\uff08\uff09() -]{1,40}$",
+                  "not": {
+                    "pattern": "^ | $|  "
+                  }
+                },
+                "reuse": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": {
+                    "enum": [
+                      "identity",
+                      "address",
+                      "household",
+                      "contact"
+                    ]
+                  },
+                  "contains": {
+                    "const": "identity"
+                  }
+                },
+                "persist": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "enum": [
+                      "household_members"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
-  }
+  ]
 }

@@ -1,8 +1,11 @@
 // gov_api/worker.mjs - trusted, reusable runtime for the government demo API (Cloudflare Workers + D1).
 //
-// The generated app only declares WHICH reviewed procedures it wants (app/service.json, passed in
-// as env.SERVICE_CONFIG). Everything a client can read or write comes from the fixed synthetic
-// catalog below: there is no free-text input, no outbound network call and no real agency.
+// The generated app declares its service in app/service.json (passed in as env.SERVICE_CONFIG):
+// which reviewed procedures it offers and, from contract version 2, a workflow per procedure - the
+// title agents see, the scopes of the resident record that may be reused and the derived fields an
+// accepted submission stores. This file interprets that declaration inside a fixed envelope:
+// every value a client can read or write still comes from the synthetic catalog below. There is
+// no app-supplied code, no free-text input, no outbound network call and no real agency.
 // Without a valid declaration, release SHA, tokens and migrated database nothing is served.
 //
 // Bindings: DB (D1), SERVICE_CONFIG, RELEASE_SHA, GOV_DEMO_AGENT_TOKEN_A, GOV_DEMO_AGENT_TOKEN_B.
@@ -11,7 +14,7 @@
 
 const SERVER_NAME = "government-x-gov-api";
 const SCHEMA_VERSION = 1;
-const CONTRACT_VERSION = 1;
+const CONTRACT_VERSIONS = [1, 2];
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_BODY_BYTES = 65536;
 const NOTICE = "Synthetic demonstration only. No real agency is contacted and no real personal data is accepted.";
@@ -23,7 +26,10 @@ const SCOPES = {
   contact: { title: "連絡方法", fields: ["contact_channel"] },
 };
 
-// Reviewed procedures. A declaration can only pick from these ids.
+// Reviewed procedures: the envelope a declaration works within. A workflow may narrow the scopes
+// (never below `identity`, never beyond required + optional) and choose which of `records` an
+// accepted submission stores; it cannot add procedures, scopes, fields, options or values.
+// `records` maps a storable field to the reviewed way its value follows from the fixed options.
 const PROCEDURES = {
   "move-in": {
     title: "転入届（模擬）",
@@ -45,6 +51,10 @@ const PROCEDURES = {
         options: { "2027-04-01": "2027-04-01", "2027-04-15": "2027-04-15" },
       },
     },
+    records: {
+      current_address: (p, chosen) => p.selections.new_address.options[chosen.new_address],
+      address_since: (p, chosen) => chosen.move_in_date,
+    },
   },
   childbirth: {
     title: "出生届と関連手続き（模擬）",
@@ -65,6 +75,9 @@ const PROCEDURES = {
         title: "児童手当の認定請求",
         options: { apply: "あわせて請求する", skip: "今回は請求しない" },
       },
+    },
+    records: {
+      household_members: (p, chosen, resident) => [...resident.household_members, p.selections.newborn.options[chosen.newborn]],
     },
   },
 };
@@ -114,6 +127,50 @@ for (const [scope, def] of Object.entries(SCOPES)) for (const f of def.fields) F
 // ---------------------------------------------------------------------------------------------
 // Configuration guards: nothing below falls back to a default when a binding is missing.
 
+// A declared title: a short plain name. Letters (ASCII, kana, kanji), single spaces, hyphens and
+// parentheses only - no digits, dots, slashes, colons or @, so it cannot carry a URL, a token, a
+// date or a number. Same class as gov_api/contract.py and service.schema.json.
+const TITLE = /^[A-Za-z\u3005\u3041-\u3096\u30a1-\u30fa\u30fb\u30fc\u4e00-\u9fff\uff08\uff09() -]{1,40}$/;
+const MANDATORY_SCOPE = "identity";
+
+function exactKeys(value, keys) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const own = Object.keys(value).sort();
+  return own.length === keys.length && own.every((k, i) => k === keys[i]);
+}
+
+function distinctFrom(list, allowed, min) {
+  return (
+    Array.isArray(list) &&
+    list.length >= min &&
+    list.every((v) => typeof v === "string" && allowed.includes(v)) &&
+    new Set(list).size === list.length
+  );
+}
+
+function scopeEnvelope(p) {
+  return [...p.required_scopes, ...p.optional_scopes];
+}
+
+// One declared workflow, checked against its procedure's envelope and put in canonical order.
+function parseWorkflow(p, wf) {
+  if (!exactKeys(wf, ["persist", "reuse", "title"])) return null;
+  const { title, reuse, persist } = wf;
+  if (typeof title !== "string" || !TITLE.test(title) || title !== title.trim() || title.includes("  ")) return null;
+  const envelope = scopeEnvelope(p);
+  if (!distinctFrom(reuse, envelope, 1) || !reuse.includes(MANDATORY_SCOPE)) return null;
+  const records = Object.keys(p.records);
+  if (!distinctFrom(persist, records, 0)) return null;
+  // A stored field belongs to a scope; it can only be stored when that scope is in use.
+  if (persist.some((f) => !reuse.includes(FIELD_SCOPE[f]))) return null;
+  return { title, reuse: envelope.filter((s) => reuse.includes(s)), persist: records.filter((f) => persist.includes(f)) };
+}
+
+// Version 1 declares procedures only: each runs its whole reviewed envelope under its fixed title.
+function defaultWorkflow(p) {
+  return { title: p.title, reuse: scopeEnvelope(p), persist: Object.keys(p.records) };
+}
+
 function parseServiceConfig(raw) {
   if (typeof raw !== "string" || raw.length === 0 || raw.length > 4096) return null;
   let doc;
@@ -123,19 +180,26 @@ function parseServiceConfig(raw) {
     return null;
   }
   if (doc === null || typeof doc !== "object" || Array.isArray(doc)) return null;
-  const keys = Object.keys(doc).sort();
-  if (keys.length !== 2 || keys[0] !== "procedures" || keys[1] !== "version") return null;
-  if (doc.version !== CONTRACT_VERSION) return null;
+  const version = doc.version;
+  if (!CONTRACT_VERSIONS.includes(version)) return null;
+  if (!exactKeys(doc, version === 1 ? ["procedures", "version"] : ["procedures", "version", "workflows"])) return null;
   const list = doc.procedures;
   if (!Array.isArray(list) || list.length === 0 || list.length > Object.keys(PROCEDURES).length) return null;
   for (const id of list) {
     if (typeof id !== "string" || !Object.hasOwn(PROCEDURES, id)) return null;
   }
   if (new Set(list).size !== list.length) return null;
+  // Version 2: exactly one workflow per declared procedure, none for any other.
+  if (version === 2 && !exactKeys(doc.workflows, [...list].sort())) return null;
+  const workflows = {};
+  for (const id of list) {
+    workflows[id] = version === 1 ? defaultWorkflow(PROCEDURES[id]) : parseWorkflow(PROCEDURES[id], doc.workflows[id]);
+    if (!workflows[id]) return null;
+  }
   // The text must be the plain spelling of the declaration (same rule as gov_api/contract.py):
-  // no repeated keys, no 1.0 for the version, no escaped identifiers.
-  if (raw.replace(/[ \t\n\r]+/g, "") !== JSON.stringify(doc)) return null;
-  return { version: CONTRACT_VERSION, procedures: [...list] };
+  // no repeated keys, no 1.0 for the version, no escaped characters.
+  if (raw.replace(/[ \t\n\r]+/g, "") !== JSON.stringify(doc).replace(/ /g, "")) return null;
+  return { version, procedures: [...list], workflows };
 }
 
 function validToken(value) {
@@ -282,18 +346,35 @@ function requireConfirmed(value) {
 
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9._:-]{8,128}$/;
 
-function describeProcedure(id) {
+// The scopes a consent for this procedure must and may cover under the declared workflow.
+function consentTerms(config, id) {
   const p = PROCEDURES[id];
+  const { reuse } = config.workflows[id];
+  return {
+    allowed: reuse,
+    required: p.required_scopes.filter((s) => reuse.includes(s)),
+    optional: p.optional_scopes.filter((s) => reuse.includes(s)),
+  };
+}
+
+function titleOf(config, id) {
+  return Object.hasOwn(config.workflows, id) ? config.workflows[id].title : PROCEDURES[id].title;
+}
+
+function describeProcedure(config, id) {
+  const p = PROCEDURES[id];
+  const terms = consentTerms(config, id);
   return {
     procedure_id: id,
-    title: p.title,
+    title: titleOf(config, id),
     description: p.description,
     consent: {
       purpose: p.purpose,
-      required_scopes: p.required_scopes,
-      optional_scopes: p.optional_scopes,
-      scope_fields: Object.fromEntries([...p.required_scopes, ...p.optional_scopes].map((s) => [s, SCOPES[s].fields])),
+      required_scopes: terms.required,
+      optional_scopes: terms.optional,
+      scope_fields: Object.fromEntries(terms.allowed.map((s) => [s, SCOPES[s].fields])),
     },
+    records: config.workflows[id].persist,
     selections: Object.fromEntries(
       Object.entries(p.selections).map(([key, sel]) => [
         key,
@@ -345,21 +426,29 @@ async function resolveFields(ctx, scopes) {
   return out;
 }
 
-// What an accepted submission records for later reuse.
-function derivedFields(ctx, procedureId, selections) {
-  const p = PROCEDURES[procedureId];
-  if (procedureId === "move-in") {
-    return [
-      { field: "current_address", value: p.selections.new_address.options[selections.new_address] },
-      { field: "address_since", value: selections.move_in_date },
-    ];
+// The scopes of a stored consent that count under the declaration in force now: never more than
+// the workflow reuses, even for a consent granted while a wider declaration was deployed. A
+// consent that no longer covers a required scope cannot be used until it is granted again.
+function usableScopes(ctx, procedureId, consent) {
+  const terms = consentTerms(ctx.config, procedureId);
+  const granted = JSON.parse(consent.scopes);
+  const missing = terms.required.filter((s) => !granted.includes(s));
+  if (missing.length) {
+    fail("missing_required_scope", "the active consent does not cover every scope this procedure requires; revoke it and grant consent again", {
+      missing_scopes: missing,
+      consent_id: consent.consent_id,
+    });
   }
-  return [
-    {
-      field: "household_members",
-      value: [...RESIDENTS[ctx.slot].household_members, p.selections.newborn.options[selections.newborn]],
-    },
-  ];
+  return terms.allowed.filter((s) => granted.includes(s));
+}
+
+// What an accepted submission records for later reuse: the fields the workflow persists, and of
+// those only the ones whose scope the resident's consent covers.
+function derivedFields(ctx, procedureId, selections, scopes) {
+  const p = PROCEDURES[procedureId];
+  return ctx.config.workflows[procedureId].persist
+    .filter((field) => scopes.includes(FIELD_SCOPE[field]))
+    .map((field) => ({ field, value: p.records[field](p, selections, RESIDENTS[ctx.slot]) }));
 }
 
 function officeResult(procedureId, selections) {
@@ -370,13 +459,13 @@ function officeResult(procedureId, selections) {
   return result;
 }
 
-function receiptView(row) {
+function receiptView(ctx, row) {
   const p = PROCEDURES[row.procedure_id];
   const selections = JSON.parse(row.selections);
   return {
     receipt_number: row.receipt_number,
     procedure_id: row.procedure_id,
-    title: p.title,
+    title: titleOf(ctx.config, row.procedure_id),
     status: "submitted",
     submitted_at: row.submitted_at,
     selections: Object.fromEntries(
@@ -401,7 +490,7 @@ const TOOLS = {
     properties: {},
     async run(ctx, raw) {
       checkArgs(raw, {});
-      return { procedures: ctx.config.procedures.map(describeProcedure), notice: NOTICE };
+      return { procedures: ctx.config.procedures.map((id) => describeProcedure(ctx.config, id)), notice: NOTICE };
     },
   },
 
@@ -432,12 +521,12 @@ const TOOLS = {
       const args = checkArgs(raw, this.properties);
       const p = procedureFor(ctx, args.procedure_id);
       if (args.purpose !== p.purpose) fail("purpose_mismatch", "purpose does not match this procedure");
-      const allowed = [...p.required_scopes, ...p.optional_scopes];
+      const { allowed, required } = consentTerms(ctx.config, args.procedure_id);
       const scopes = args.scopes;
       if (!Array.isArray(scopes) || scopes.some((s) => typeof s !== "string" || !allowed.includes(s)) || new Set(scopes).size !== scopes.length) {
         fail("invalid_scope", "scopes must be distinct scopes this procedure may use", { allowed_scopes: allowed });
       }
-      const missing = p.required_scopes.filter((s) => !scopes.includes(s));
+      const missing = required.filter((s) => !scopes.includes(s));
       if (missing.length) fail("missing_required_scope", "consent must cover every required scope", { missing_scopes: missing });
       requireConfirmed(args.resident_confirmed);
 
@@ -504,6 +593,7 @@ const TOOLS = {
       const p = procedureFor(ctx, args.procedure_id);
       const consent = await activeConsent(ctx, args.procedure_id);
       if (!consent) fail("consent_required", "no active consent for this procedure; use grant_consent first");
+      const scopes = usableScopes(ctx, args.procedure_id, consent);
       const now = new Date().toISOString();
       await ctx.db
         .prepare(AUDIT_SQL + "1 = 1")
@@ -513,7 +603,7 @@ const TOOLS = {
         procedure_id: args.procedure_id,
         purpose: p.purpose,
         consent_id: consent.consent_id,
-        fields: await resolveFields(ctx, JSON.parse(consent.scopes)),
+        fields: await resolveFields(ctx, scopes),
       };
     },
   },
@@ -543,6 +633,7 @@ const TOOLS = {
       }
       const consent = await activeConsent(ctx, args.procedure_id);
       if (!consent) fail("consent_required", "no active consent for this procedure; use grant_consent first");
+      const scopes = usableScopes(ctx, args.procedure_id, consent);
 
       const canonical = JSON.stringify(selections);
       const now = new Date().toISOString();
@@ -566,19 +657,19 @@ const TOOLS = {
         fail("idempotency_conflict", "this idempotency_key was already used for a different submission");
       }
       const base = { idempotency_key: args.idempotency_key, confirmation_code: row.confirmation_code };
-      if (row.status === "submitted") return { ...base, status: "submitted", receipt: receiptView(row) };
+      if (row.status === "submitted") return { ...base, status: "submitted", receipt: receiptView(ctx, row) };
       return {
         ...base,
         status: "prepared",
         requires_resident_confirmation: true,
         preview: {
           procedure_id: args.procedure_id,
-          title: p.title,
+          title: titleOf(ctx.config, args.procedure_id),
           purpose: p.purpose,
           consent_id: consent.consent_id,
           selections: Object.fromEntries(Object.entries(selections).map(([k, v]) => [k, { id: v, label: p.selections[k].options[v] }])),
-          fields_to_send: await resolveFields(ctx, JSON.parse(consent.scopes)),
-          will_record: derivedFields(ctx, args.procedure_id, selections),
+          fields_to_send: await resolveFields(ctx, scopes),
+          will_record: derivedFields(ctx, args.procedure_id, selections, scopes),
           recipient: "架空市 模擬窓口",
         },
         notice: NOTICE,
@@ -606,10 +697,19 @@ const TOOLS = {
       if (!draft) fail("not_prepared", "no prepared submission for this idempotency_key; call prepare_submission first");
       if (draft.confirmation_code !== args.confirmation_code) fail("invalid_confirmation_code", "confirmation_code does not match the prepared submission");
       if (!ctx.config.procedures.includes(draft.procedure_id)) fail("unknown_procedure", "this procedure is no longer offered by this service");
-      if (draft.status === "submitted") return { receipt: receiptView(draft), replayed: true };
+      if (draft.status === "submitted") return { receipt: receiptView(ctx, draft), replayed: true };
 
       const p = PROCEDURES[draft.procedure_id];
       const selections = JSON.parse(draft.selections);
+      const revoked = "the consent this submission was prepared under is no longer active; grant consent and prepare again";
+      const consent = await ctx.db
+        .prepare("SELECT * FROM consents WHERE persona_id = ? AND consent_id = ? AND procedure_id = ? AND revoked_at IS NULL")
+        .bind(ctx.persona, draft.consent_id, draft.procedure_id)
+        .first();
+      if (!consent) fail("consent_revoked", revoked);
+      // Decided from the consent and the declaration before anything is written; the batch below
+      // still applies only while that same consent is active.
+      const records = derivedFields(ctx, draft.procedure_id, selections, usableScopes(ctx, draft.procedure_id, consent));
       const receipt = randomId(`GX-${p.receipt_prefix}-`, 12);
       const now = new Date().toISOString();
       const won = "EXISTS (SELECT 1 FROM submissions WHERE persona_id = ? AND idempotency_key = ? AND receipt_number = ?)";
@@ -625,7 +725,7 @@ const TOOLS = {
               "AND c.persona_id = submissions.persona_id AND c.revoked_at IS NULL)",
           )
           .bind(receipt, JSON.stringify(officeResult(draft.procedure_id, selections)), now, ctx.persona, args.idempotency_key, args.confirmation_code),
-        ...derivedFields(ctx, draft.procedure_id, selections).map((f) =>
+        ...records.map((f) =>
           ctx.db
             .prepare(
               "INSERT INTO resident_fields (persona_id, field, scope, value, source_receipt, updated_at) " +
@@ -641,9 +741,9 @@ const TOOLS = {
       ]);
       const row = await select.first();
       if (!row || row.status !== "submitted") {
-        fail("consent_revoked", "the consent this submission was prepared under is no longer active; grant consent and prepare again");
+        fail("consent_revoked", revoked);
       }
-      return { receipt: receiptView(row), replayed: row.receipt_number !== receipt };
+      return { receipt: receiptView(ctx, row), replayed: row.receipt_number !== receipt };
     },
   },
 
@@ -659,7 +759,7 @@ const TOOLS = {
         .bind(ctx.persona, args.receipt_number)
         .first();
       if (!row) fail("not_found", "no such receipt for this resident");
-      return { receipt: receiptView(row) };
+      return { receipt: receiptView(ctx, row) };
     },
   },
 
@@ -673,7 +773,7 @@ const TOOLS = {
         .prepare("SELECT * FROM submissions WHERE persona_id = ? AND status = 'submitted' ORDER BY submitted_at DESC, receipt_number LIMIT 50")
         .bind(ctx.persona)
         .all();
-      return { receipts: rows.results.map(receiptView) };
+      return { receipts: rows.results.map((row) => receiptView(ctx, row)) };
     },
   },
 };
@@ -682,6 +782,10 @@ function toolList(config) {
   return Object.entries(TOOLS).map(([name, tool]) => {
     const properties = structuredClone(tool.properties);
     if (properties.procedure_id) properties.procedure_id.enum = config.procedures;
+    if (properties.scopes) {
+      const used = config.procedures.flatMap((id) => config.workflows[id].reuse);
+      properties.scopes.items.enum = Object.keys(SCOPES).filter((s) => used.includes(s));
+    }
     return {
       name,
       description: tool.description,
