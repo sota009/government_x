@@ -20,9 +20,13 @@ No person is asked to reply.
 A dev notification requires a failed verification step and a verdict for this
 commit and selected PR set, with an actual failed behavioral check. A dev deploy
 failure, missing check, missing verdict, setup failure, network failure without
-an HTTP response, or void verdict does not qualify. The notification job reads an attempt-specific verdict artifact, so
-a rerun cannot reuse an earlier attempt's failure. A production notification requires the production job to succeed after
-the existing verification gate. It includes every selected PR.
+an HTTP response, or void verdict does not qualify. The notification job reads
+an attempt-specific verdict artifact, so a rerun cannot reuse an earlier
+attempt's failure. If only the dev notification job is rerun, the new attempt
+has no corresponding verdict artifact because the dev job did not run again.
+The notification job cannot send that alert. A production notification requires
+the production job to succeed after the existing verification gate. It includes
+every selected PR.
 
 The workflow claims `refs/tags/factory-notifications/<run-id>/<kind>` through
 GitHub create-ref, pointing to the existing release commit. The name contains no
@@ -40,9 +44,13 @@ notification jobs, not namespace-limited permission. These jobs use pinned
 GitHub actions and do not run the deployed app or Cloudflare tools.
 
 The claim is committed before Slack is called. This gives at-most-once attempts,
-not guaranteed delivery. A crash, timeout, or webhook failure after the claim
-can lose a message. The webhook call has a five-second timeout. Tag creation,
-Slack delivery, and recovery after a rerun still require verification in the
+not guaranteed delivery. A crash, transient webhook failure, or timeout after
+the claim can permanently lose a message. A timeout is ambiguous: Slack may
+have received the message even when the sender did not receive a response.
+Rerunning the same run and event kind will see the claim and will not retry the
+message, regardless of whether Slack received it. Deleting the claim to force a
+retry can produce a duplicate. The webhook call has a five-second timeout.
+Tag creation, Slack delivery, and recovery after a rerun still require verification in the
 actual repository after review and deployment. Tests use a simulated GitHub API.
 No refs or deployments were created by these tests.
 
