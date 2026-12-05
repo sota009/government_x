@@ -6,7 +6,8 @@ import os
 from repair.github import RepairGh
 from reviewer.github import GhClient as AccountCheck
 
-_ITEM = ("{number, title, body, state, url: .html_url, user: .user.login, is_pr: has(\"pull_request\")}")
+_ITEM = ("{number, title, body, state, url: .html_url, user: .user.login, is_pr: has(\"pull_request\"), "
+         "labels: [(.labels // [])[].name]}")
 _PR = ("{number, state, draft, body, user: .user.login, base: {ref: .base.ref, sha: .base.sha}, "
        "head: {ref: .head.ref, sha: .head.sha, repo: {full_name: .head.repo.full_name}}}")
 

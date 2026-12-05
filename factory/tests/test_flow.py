@@ -54,6 +54,19 @@ class HappyPathTest(FlowCase):
         n = self.hub.add_issue(body)
         self.assertEqual(self.tick(), {("issue", n): "pr_opened"})
 
+    def test_labels_classify_but_never_authorise(self):
+        factory = self.hub.add_issue(title="ファクトリー本体の作業")
+        self.hub.issues[factory]["labels"] = ["target:factory", "target:app"]
+        outsider = self.hub.add_issue(user="sota009")
+        self.hub.issues[outsider]["labels"] = ["target:app"]
+        unmarked = self.hub.add_issue("## 達成したいこと\n\n- x\n", title="目印なし")
+        self.hub.issues[unmarked]["labels"] = ["target:app"]
+        labelled = self.hub.add_issue()
+        self.hub.issues[labelled]["labels"] = ["target:app", "role:intake"]
+        before = self.hub.add_issue()
+        del self.hub.issues[before]["labels"]  # an issue from before the labels existed
+        self.assertEqual(set(self.tick()), {("issue", labelled), ("issue", before)})
+
     def test_dry_run_reads_and_decides_but_writes_nothing(self):
         n = self.hub.add_issue()
         self.assertEqual(self.tick(dry_run=True), {("issue", n): "would-implement"})

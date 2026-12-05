@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="ja">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Development request — app factory</title>
+<title>アプリへの要求</title>
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
@@ -11,41 +11,37 @@
 <main class="main">
   <header class="topbar">
     <div class="topbar-intro">
-      <p class="eyebrow">App factory intake</p>
-      <h1><label for="text">Development request</label></h1>
-      <p class="hint">Describe what you want built in plain language. Do not paste passwords, tokens, or personal data.</p>
+      <h1><label for="text">アプリへの要求</label></h1>
     </div>
-    <div class="motion-row" aria-label="Status and shortcuts">
+    <div class="motion-row" aria-label="状態とショートカット">
       <div id="morphIsland" data-motion-component="morph-island"></div>
       <div id="commandPalette" class="cp-pal-wrap" data-motion-component="command-palette"></div>
     </div>
   </header>
 
   <p class="mode-row">
-    <span id="mode" class="tag" hidden>Dry run (no GitHub issue)</span>
+    <span id="mode" class="tag" hidden>ドライラン</span>
   </p>
 
-  <section class="panel" aria-labelledby="request-heading">
-    <h2 id="request-heading" class="panel-title">Your request</h2>
-    <textarea id="text" name="text" rows="10" maxlength="4000" autofocus
-      placeholder="Example: a static site that lists event dates and fictional vendors for a summer festival."></textarea>
-    <div id="fileDrop" data-motion-component="file-drop" aria-label="Attach spec or fixture file"></div>
+  <section class="panel">
+    <textarea id="text" name="text" rows="10" maxlength="4000" autofocus></textarea>
+    <div id="fileDrop" data-motion-component="file-drop" aria-label="ファイルを添付"></div>
     <div class="bar meta">
-      <button type="button" id="sample" class="quiet">Load sample request</button>
+      <button type="button" id="sample" class="quiet">サンプル</button>
       <span id="count" aria-hidden="true">0 / 4000</span>
     </div>
     <div class="bar actions">
-      <label class="check"><input type="checkbox" id="public_ok"> Safe to publish on a public issue tracker</label>
-      <button type="button" id="submit" class="primary" disabled>Format and create issue</button>
+      <label class="check"><input type="checkbox" id="public_ok"> 公開してよい内容です</label>
+      <button type="button" id="submit" class="primary" disabled>送信して Issue を作成</button>
     </div>
     <p class="bar meta end">
-      <button type="button" id="format" class="quiet" disabled>Review draft first</button>
+      <button type="button" id="format" class="quiet" disabled>先に下書きを確かめる</button>
     </p>
   </section>
 
   <div class="sphere-wrap" id="busySphere" hidden aria-live="polite">
-    <p id="busyLabel">Working on your request</p>
-    <canvas class="sphere-canvas" id="thinkingSphere" width="280" height="120" aria-label="Activity indicator while the request is processed"></canvas>
+    <p id="busyLabel">処理中</p>
+    <canvas class="sphere-canvas" id="thinkingSphere" width="280" height="120" aria-label="処理中の表示"></canvas>
   </div>
 
   <p id="state" class="state" role="status" aria-live="polite"></p>
@@ -53,15 +49,14 @@
 
   <article id="preview" class="panel preview" aria-labelledby="p_title" hidden>
     <h2 id="p_title" class="draft-title" tabindex="-1"></h2>
-    <p class="hint section-hint">Issue title and sections below are generated from your text. You cannot edit them here.</p>
-    <h3>What you want</h3>
+    <h3>達成したいこと</h3>
     <ul id="p_goal"></ul>
-    <h3>Requirements and limits</h3>
+    <h3>仕様・制約</h3>
     <ul id="p_spec"></ul>
-    <h3>Done when</h3>
+    <h3>完了条件</h3>
     <ul id="p_done"></ul>
     <div class="bar end">
-      <button type="button" id="create">Create issue</button>
+      <button type="button" id="create">Issue を作成</button>
     </div>
   </article>
 
