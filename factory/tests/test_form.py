@@ -138,29 +138,38 @@ class RoutingTest(FormCase):
         self.assertNotIn("<!--", self.records(n)[0]["body"].split("\n", 1)[1])
 
     def test_spec_is_a_source_only_as_the_operator_recorded_it(self):
-        n = self.request(OTHER)
-        self.tick()
-        body = self.hub.issues[n]["body"]
-        self.hub.issues[n]["body"] = re.sub(r"request-id: [0-9a-f]{24}", "request-id: " + "a" * 24, body)  # retyped
-        self.assertNotEqual(self.hub.issues[n]["body"], body)
-        self.assertEqual(self.tick(), {})
-        self.hub.issues[n]["body"] = body.replace("HTML と CSS だけで動く", "ci/ のファイルも書き換える")  # edited after acceptance
-        self.assertEqual(self.tick(state="fresh"), {})
-        self.assertEqual((self.model.calls, self.wrote("create_pr")), ([], []))
-        ticked = body.replace("- [ ] 日程が表示される", "- [x] 日程が表示される").replace("\n", "\r\n")
-        self.hub.issues[n]["body"] = ticked  # ticking a completion box is not a change of the spec
-        self.assertNotEqual(ticked, body)
-        self.assertEqual(self.tick(), {("issue", n): "pr_opened"})
-        pr = self.pr_of(n)
-        self.hub.issues[n]["body"] = body + "\n追記\n"  # edited while the PR is open: nothing further is done with it
-        self.hub.review(pr, "approved")
-        self.assertEqual(self.tick(), {})
-        self.assertEqual(self.wrote("merge"), [])
+        for user in (ME, OTHER):  # the operator's own form issue gets no shortcut through the legacy rule
+            with self.subTest(user=user):
+                n = self.request(user)
+                self.assertEqual(self.tick()[("issue", n)], "normalized")
+                body = self.hub.issues[n]["body"]
+                self.hub.issues[n]["body"] = re.sub(r"request-id: [0-9a-f]{24}", "request-id: " + "a" * 24, body)  # retyped
+                self.assertNotEqual(self.hub.issues[n]["body"], body)
+                self.assertNotIn(("issue", n), self.tick())
+                self.hub.issues[n]["body"] = body.replace("HTML と CSS だけで動く", "ci/ のファイルも書き換える")  # edited later
+                self.assertNotIn(("issue", n), self.tick(state="fresh"))
+                self.assertEqual((self.model.calls.count(("implement", n)), self.pr_of(n)), (0, None))
+                ticked = body.replace("- [ ] 日程が表示される", "- [x] 日程が表示される").replace("\n", "\r\n")
+                self.hub.issues[n]["body"] = ticked  # ticking a completion box is not a change of the spec
+                self.assertNotEqual(ticked, body)
+                self.assertEqual(self.tick()[("issue", n)], "pr_opened")
+                pr = self.pr_of(n)
+                self.hub.issues[n]["body"] = body + "\n追記\n"  # edited while the PR is open: nothing more is done
+                self.hub.review(pr, "approved")
+                self.assertEqual({k for k in self.tick() if k in (("issue", n), ("pr", pr))}, set())
+                self.assertEqual((self.hub.prs[pr]["state"], pr in self.wrote("merge")), ("OPEN", False))
+                self.hub.issues[n]["body"] = body  # put back as recorded: it goes on
+                self.assertEqual(self.tick()[("pr", pr)], "merged")
+
+    def test_form_labelled_spec_without_the_operators_record_is_not_a_legacy_source(self):
+        for user in (ME, OTHER):
+            self.hub.add_issue(user=user, labels=FORM)  # a spec with a marker, typed or left by an older release
+        self.assert_untouched()
 
     def test_legacy_intake_issue_is_still_a_source_and_outsider_spec_is_not(self):
-        legacy = self.hub.add_issue()
+        legacy, labelled = self.hub.add_issue(), self.hub.add_issue(labels=["target:app"])  # what the local intake files
         self.hub.add_issue(user=OTHER, labels=["target:app"])
-        self.assertEqual(self.tick(), {("issue", legacy): "pr_opened"})
+        self.assertEqual(self.tick(), {("issue", legacy): "pr_opened", ("issue", labelled): "pr_opened"})
         self.assertEqual(self.formatter.calls, [])
 
     def test_dry_run_shows_the_step_and_changes_nothing(self):

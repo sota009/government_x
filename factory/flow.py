@@ -144,11 +144,13 @@ class Coordinator:
         # The request form: found by its labels, whoever opened it; kept only for the allowed requesters.
         forms = {i["number"]: i for i in gh.open_form_items() if rules.form_candidate(i, cfg.requesters)}
         requests = {n: i for n, i in forms.items() if rules.form_request(i, cfg.requesters)}
+        # An issue of the form never passes as a legacy source, whoever opened it: its body can be edited by
+        # the requester and by collaborators, so it counts only as the spec the operator recorded (below).
         sources = {i["number"]: i for i in issues
-                   if i["number"] not in requests and rules.source_kind(i, cfg.login)}
+                   if i["number"] not in forms and rules.source_kind(i, cfg.login)}
         accepted = set()  # form issues whose spec the operator recorded: implemented like any source issue
         for n, i in forms.items():
-            if n not in requests and n not in sources and self._form_accepted(i):
+            if n not in requests and self._form_accepted(i):
                 sources[n] = i
                 accepted.add(f"form:{n}")
         fixes = {}  # PR number -> its open fix issues
