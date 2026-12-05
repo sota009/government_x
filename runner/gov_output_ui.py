@@ -52,7 +52,10 @@ from .gov_output import ATTR_ACTION, ATTR_RESULT, MANIFEST_FILE, SCREEN_FILE, li
 
 PROBE_ATTRIBUTE = "data-gov-ui-probe"
 BROWSER_ENV = "GOV_OUTPUT_UI_BROWSER"
-_BROWSER_NAMES = ("chrome-headless-shell", "chromium", "chromium-browser", "google-chrome", "google-chrome-stable")
+# In this order: a packaged Chrome first. On Ubuntu 23.10+ only a browser installed where the system's
+# AppArmor profile expects it may create the user namespace its sandbox needs; a Chromium unpacked elsewhere
+# aborts with "No usable sandbox!". The sandbox is never switched off to get around that.
+_BROWSER_NAMES = ("google-chrome-stable", "google-chrome", "chromium", "chromium-browser", "chrome-headless-shell")
 _CACHES = ("Library/Caches/ms-playwright", ".cache/ms-playwright")  # below the home directory
 TIMEOUT_SECONDS = 60
 DEAD_PROXY = "127.0.0.1:9"  # the discard port: nothing listens, so every proxied connection is refused
@@ -95,22 +98,29 @@ PROBE = """
 """.replace("__RESULT__", ATTR_RESULT).replace("__ACTION__", ATTR_ACTION).replace("__PROBE__", PROBE_ATTRIBUTE)
 
 
-def find_browser(explicit: str = "", environ: Any = None, home: Path | None = None) -> str | None:
-    """A Chromium that can run headless: the given path, $GOV_OUTPUT_UI_BROWSER, PATH, then a Playwright cache."""
+def find_browsers(explicit: str = "", environ: Any = None, home: Path | None = None) -> list[str]:
+    """Every Chromium that could run headless, best first: the given path or $GOV_OUTPUT_UI_BROWSER alone when
+    one is set (never a silent substitute), else what PATH has, then a Playwright cache."""
     environ = os.environ if environ is None else environ
     for candidate in (explicit, environ.get(BROWSER_ENV, "")):
         if candidate:
-            return candidate if os.path.isfile(candidate) and os.access(candidate, os.X_OK) else None
+            return [candidate] if os.path.isfile(candidate) and os.access(candidate, os.X_OK) else []
+    found: list[str] = []
     for name in _BROWSER_NAMES:
-        found = shutil.which(name, path=environ.get("PATH"))
-        if found:
-            return found
+        path = shutil.which(name, path=environ.get("PATH"))
+        if path and os.path.realpath(path) not in [os.path.realpath(p) for p in found]:
+            found.append(path)
     home = Path.home() if home is None else home
     for cache in _CACHES:
         shells = sorted((home / cache).glob("chromium_headless_shell-*/*/chrome-headless-shell"))
         if shells:
-            return str(shells[-1])
-    return None
+            found.append(str(shells[-1]))
+    return found
+
+
+def find_browser(explicit: str = "", environ: Any = None, home: Path | None = None) -> str | None:
+    found = find_browsers(explicit, environ, home)
+    return found[0] if found else None
 
 
 class _Probe(HTMLParser):
@@ -183,6 +193,25 @@ def browser_command(browser: str, profile: Path, url: str) -> list[str]:
     ]
 
 
+def browser_said(stderr: str) -> str:
+    """The lines of a failed browser's stderr that say why (its FATAL/ERROR lines, else the first lines), short.
+    Stack frames and register dumps are left out."""
+    lines = [line.strip() for line in stderr.splitlines() if line.strip()]
+    telling = [line for line in lines if "FATAL" in line or "ERROR" in line or "sandbox" in line.lower()]
+    return " | ".join(line[:300] for line in (telling or lines)[:4]) or "（出力なし）"
+
+
+def run_any(app_dir: str | os.PathLike[str], browsers: list[str]) -> tuple[list[str], dict[str, Any] | None]:
+    """run() with the first of `browsers` that starts. Raises BrowserUnavailable, naming each failure, when none does."""
+    failures = []
+    for browser in browsers:
+        try:
+            return run(app_dir, browser)
+        except BrowserUnavailable as error:
+            failures.append(str(error))
+    raise BrowserUnavailable("; ".join(failures) or "Chromium が見つかりません")
+
+
 def run(app_dir: str | os.PathLike[str], browser: str) -> tuple[list[str], dict[str, Any] | None]:
     """(problems, probe) for one app directory. The directory itself is only read.
 
@@ -206,8 +235,8 @@ def run(app_dir: str | os.PathLike[str], browser: str) -> tuple[list[str], dict[
         except (OSError, subprocess.TimeoutExpired) as error:
             raise BrowserUnavailable(f"ブラウザを実行できませんでした: {type(error).__name__}") from None
     if proc.returncode != 0:
-        said = " | ".join(line.strip()[:200] for line in proc.stderr.splitlines() if line.strip())[-600:]
-        raise BrowserUnavailable(f"ブラウザが終了コード {proc.returncode} で終わりました: {said}")
+        raise BrowserUnavailable(f"{os.path.basename(browser)} が終了コード {proc.returncode} で終わりました: "
+                                 + browser_said(proc.stderr))
     probe = read_probe(proc.stdout)
     return judge(probe), probe
 
@@ -226,14 +255,10 @@ def main(argv: list[str] | None = None) -> int:
         report("not-declared", [])  # no government capability in app/: no screen is required, nothing to operate
         return 0
     not_run = ""
-    browser = find_browser(args.browser)
-    if browser is None:
-        not_run = "Chromium が見つかりません"
-    else:
-        try:
-            problems, probe = run(args.app, browser)
-        except BrowserUnavailable as error:
-            not_run = str(error)
+    try:
+        problems, probe = run_any(args.app, find_browsers(args.browser))
+    except BrowserUnavailable as error:
+        not_run = str(error)
     if not_run:
         report("not-run", [not_run])
         print("NOT RUN: " + not_run + "（合格ではありません）", file=sys.stderr)

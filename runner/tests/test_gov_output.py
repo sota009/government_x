@@ -406,9 +406,32 @@ class UiProbeTest(Case):
         self.assertEqual(gov_output_ui.read_probe(dom), {"operated": ["x"]})
         self.assertIsNone(gov_output_ui.read_probe("<html><body></body></html>"))
 
+    def test_a_browser_that_cannot_start_says_why_and_the_next_one_is_tried(self):
+        stderr = "[1:1:FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox! see docs\n#0 0x55 base::debug\n  r8: 0000 r9: 0000\n"
+        self.assertEqual(gov_output_ui.browser_said(stderr), "[1:1:FATAL:zygote_host_impl_linux.cc(128)] No usable sandbox! see docs")
+        self.assertEqual(gov_output_ui.browser_said(""), "（出力なし）")
+        broken = os.path.join(self.tmp, "broken-browser")
+        with open(broken, "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/sh\necho 'FATAL: cannot start' >&2\nexit 134\n")
+        os.chmod(broken, 0o755)
+        app = self.write(model_output(**NURSERY))
+        with self.assertRaises(gov_output_ui.BrowserUnavailable) as caught:
+            gov_output_ui.run_any(app, [broken])
+        self.assertIn("broken-browser が終了コード 134", str(caught.exception))
+        self.assertIn("FATAL: cannot start", str(caught.exception))
+        working = os.path.join(self.tmp, "working-browser")  # stands in for a browser: prints a DOM the probe finished in
+        with open(working, "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/sh\ncat <<'DOM'\n<html data-gov-ui-probe='{\"before\":[\"\"],\"after\":[\"x\"],"
+                     "\"operated\":[\"click:button\"],\"errors\":[]}'></html>\nDOM\n")
+        os.chmod(working, 0o755)
+        self.assertEqual(gov_output_ui.run_any(app, [broken, working])[0], [])
+        with self.assertRaises(gov_output_ui.BrowserUnavailable):
+            gov_output_ui.run_any(app, [])
+
     def test_no_browser_is_not_a_pass(self):
         self.assertIsNone(gov_output_ui.find_browser(environ={"PATH": self.tmp}, home=pathlib.Path(self.tmp)))
         self.assertIsNone(gov_output_ui.find_browser(os.path.join(self.tmp, "missing")))
+        self.assertEqual(gov_output_ui.find_browsers(os.path.join(self.tmp, "missing")), [])  # an explicit choice is never replaced
 
     def test_nothing_is_executed_that_the_static_checks_refuse(self):
         app = self.write(model_output(**NURSERY))
@@ -441,7 +464,7 @@ class UiProbeTest(Case):
     @unittest.skipUnless(gov_output_ui.find_browser(), "no Chromium on this machine: the interaction was NOT run")
     def test_a_resident_operates_each_generated_screen_once_and_sees_a_result(self):
         # A browser that is found but cannot start fails this test with what it said: it is not skipped.
-        browser = gov_output_ui.find_browser()
+        browsers = gov_output_ui.find_browsers()
         for number, request in enumerate((NURSERY, AGENT)):
             with self.subTest(request["name"]):
                 root = os.path.join(self.tmp, str(number))
@@ -449,7 +472,7 @@ class UiProbeTest(Case):
                 app = self.write(model_output(**request), root)
                 with open(os.path.join(app, "index.html"), "rb") as fh:
                     before = fh.read()
-                problems, probe = gov_output_ui.run(app, browser)
+                problems, probe = gov_output_ui.run_any(app, browsers)
                 self.assertEqual(problems, [], probe)
                 self.assertEqual(probe["before"], [""])
                 self.assertEqual(probe["after"], ["選んだ手続き: " + request["programs"][0]])
@@ -457,16 +480,16 @@ class UiProbeTest(Case):
                 with open(os.path.join(app, "index.html"), "rb") as fh:
                     self.assertEqual(fh.read(), before)  # the files under test are not changed
                 with contextlib.redirect_stdout(io.StringIO()) as out:
-                    self.assertEqual(gov_output_ui.main(["--app", app, "--browser", browser, "--required"]), 0)
+                    self.assertEqual(gov_output_ui.main(["--app", app, "--required"]), 0)
                 self.assertIn('"passed"', out.getvalue())
         # a screen whose control does nothing fails in the browser although its markup is complete
         app = self.write(model_output(**NURSERY))
         self.edit(app, "index.html", lambda t: t.replace('addEventListener("click"', 'addEventListener("dblclick"'))
         self.assertEqual(gov_output.tree_findings(app), [])
-        problems, _ = gov_output_ui.run(app, browser)
+        problems, _ = gov_output_ui.run_any(app, browsers)
         self.assertTrue(any("空のまま" in p for p in problems), problems)
         with contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(gov_output_ui.main(["--app", app, "--browser", browser, "--required"]), 1)
+            self.assertEqual(gov_output_ui.main(["--app", app, "--required"]), 1)
 
 
 if __name__ == "__main__":
