@@ -14,7 +14,11 @@
   const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   function stageFromEvent(e) {
-    if (e.stage === "request" || e.event === "task_created") return "request";
+    if (e.event === "task_created") {
+      if (e.stage && e.stage !== "request") return e.stage;
+      return "request";
+    }
+    if (e.stage === "request") return "request";
     if (e.event === "design_review") return "design_check";
     if (e.event === "ci_result") return "ci";
     if (e.event === "gate_result") return "gov_check";
@@ -57,7 +61,7 @@
     if (ctx.ciLoop && le?.pipeline_loop === "ci_repair" && le.event === "attempt_started") return "build";
     if (le?.event === "ci_result" && le.status === "fail") return "ci";
     if (ctx.designLoop && le?.event === "attempt_started" && le.stage === "design" && le.attempt >= 2) return "design";
-    if (le?.event === "design_review" && le.status === "fail") return "checks";
+    if (le?.event === "design_review" && le.status === "fail") return "design";
     if (stage === "request") return "intake";
     if (stage === "plan") return "plan";
     if (stage === "design") return "design";
@@ -69,15 +73,18 @@
     return "plan";
   }
 
-  function taskCardTitle(taskId, slice) {
-    if (taskId.includes("manifest")) return "Ward-office procedures";
-    if (taskId === "task_ward_prescan") return "Reuse rules pre-scan";
-    const created = slice.find((e) => e.task_id === taskId && e.event === "task_created");
-    if (created) {
-      const d = created.detail.replace(/^(live|sample) pipeline run[^—]*—\s*/i, "");
-      return d.slice(0, 56) || "Work item";
-    }
-    return taskId.replace(/^task_/, "").replace(/_/g, " ");
+  const CARD_TITLES = {
+    task_ward_manifest: "Ward-office procedures app",
+    task_ward_prescan: "Reuse & consent pre-scan",
+  };
+
+  function taskCardTitle(taskId, _slice) {
+    if (CARD_TITLES[taskId]) return CARD_TITLES[taskId];
+    if (taskId.startsWith("lane_")) return "Agent task";
+    if (taskId.includes("manifest")) return "Ward-office procedures app";
+    if (taskId.includes("prescan")) return "Reuse & consent pre-scan";
+    const short = taskId.replace(/^task_/, "").replace(/_/g, " ");
+    return short.length > 40 ? `${short.slice(0, 38)}…` : short;
   }
 
   function replayTask(slice, taskId, global) {
@@ -121,7 +128,7 @@
         if (e.status === "fail") {
           designLoop = true;
           designAttempt = 2;
-          failReason = e.detail.slice(0, 72);
+          failReason = e.detail.slice(0, 200);
           cardStatus = "failed";
         } else {
           designLoop = false;
@@ -134,7 +141,7 @@
         if (e.status === "fail") {
           ciLoop = true;
           ciAttempt = 1;
-          failReason = e.detail.slice(0, 72);
+          failReason = e.detail.slice(0, 200);
           cardStatus = "failed";
         } else {
           ciLoop = false;
@@ -144,7 +151,7 @@
       }
       if (e.event === "gate_result" && e.status === "fail") {
         govFail = true;
-        failReason = e.detail.slice(0, 72);
+        failReason = e.detail.slice(0, 200);
         cardStatus = "failed";
       }
       if (e.event === "gate_result" && e.status === "pass") govFail = false;
@@ -157,10 +164,10 @@
     const column = columnFromStage(stage, ctx);
     const agents = [];
     openAttempts.forEach((o, actor) => {
-      agents.push({ actor, name: actorLabel(actor), action: o.action.slice(0, 64) });
+      agents.push({ actor, name: actorLabel(actor), action: o.action });
     });
     if (!agents.length && lastEvent) {
-      agents.push({ actor: lastEvent.actor, name: actorLabel(lastEvent.actor), action: lastEvent.detail.slice(0, 64) });
+      agents.push({ actor: lastEvent.actor, name: actorLabel(lastEvent.actor), action: lastEvent.detail });
     }
 
     return {
@@ -357,19 +364,18 @@
     let primaryCardId = "task_ward_manifest";
     const cardSprings = new Map();
 
-    const ROW_STEP = 132;
+    function syncColumnHeights() {
+      const wrap = root.querySelector("[data-kanban-wrap]");
+      if (wrap) {
+        const fits = wrap.scrollWidth <= wrap.clientWidth + 2;
+        wrap.classList.toggle("kanban-board-wrap--fits", fits);
+        const hint = wrap.querySelector("[data-kanban-scroll-hint]");
+        if (hint) hint.hidden = fits;
+      }
+    }
 
-    function placeCard(el, colIdx, row, scale = 1) {
-      const col = root.querySelector(`[data-col="${COLUMNS[colIdx]?.id}"]`);
-      const lane = root.querySelector("[data-card-lane]");
-      if (!col || !lane || !el) return;
-      const laneBox = lane.getBoundingClientRect();
-      const colBox = col.getBoundingClientRect();
-      if (!laneBox.width || !colBox.width) return;
-      const left = colBox.left - laneBox.left + 6;
-      const h = el.offsetHeight || 120;
-      const top = 8 + row * Math.max(ROW_STEP, h + 10);
-      el.style.transform = `translate(${left}px, ${top}px) scale(${scale})`;
+    function columnBody(colId) {
+      return root.querySelector(`[data-col="${colId}"] .kanban-col-body`);
     }
 
     function ensureCard(card) {
@@ -387,16 +393,8 @@
         el.addEventListener("keydown", (e) => {
           if (e.key === "Enter") openSession(card.id);
         });
-        root.querySelector("[data-card-lane]")?.appendChild(el);
-        const sp = motion
-          ? { x: motion.spring(COL_INDEX.intake, 300, 26), y: motion.spring(0, 280, 24), s: motion.spring(1, 400, 28) }
-          : null;
-        if (sp) {
-          cardSprings.set(card.id, { el, ...sp });
-          motion.track(card.id, { x: sp.x, y: sp.y, s: sp.s }, () => {
-            if (!sp.el?.isConnected) return;
-            placeCard(sp.el, Math.round(sp.x.x), sp.y.x, sp.s.x);
-          });
+        if (motion) {
+          cardSprings.set(card.id, { el, s: motion.spring(1, 400, 28) });
         }
       }
       return el;
@@ -416,34 +414,38 @@
       fail.textContent = card.failReason || "";
       attempt.hidden = !(card.attempt >= 2 || (card.attempt && card.status === "failed"));
       attempt.textContent = card.attempt ? `attempt ${card.attempt} of ${card.attemptMax}` : "";
+      const agentRow = el.querySelector(".wi-agent");
       const ag = card.agents[0];
-      if (ag) {
+      if (ag && !card.failReason) {
+        agentRow.hidden = false;
         el.querySelector(".wi-avatar").textContent = ag.name.slice(0, 1);
         el.querySelector(".wi-action").textContent = ag.action;
+      } else {
+        agentRow.hidden = true;
       }
       el.classList.toggle("wi-failed", card.status === "failed");
 
-      const colIdx = COL_INDEX[card.column] ?? 0;
+      const body = columnBody(card.column);
+      if (body && el.parentElement !== body) body.appendChild(el);
+
       const springs = cardSprings.get(card.id);
-      if (springs && motion) {
-        if (animate && !reduce) springs.s.t = 0.94;
-        else springs.s.t = 1;
-        springs.x.t = colIdx;
-        springs.y.t = card.row ?? 0;
-        if (!animate) {
-          springs.x.x = colIdx;
-          springs.y.x = springs.y.t;
-          springs.s.x = 1;
-        }
-        placeCard(el, colIdx, card.row ?? 0, animate ? springs.s.x : 1);
+      if (springs && motion && animate && !reduce) {
+        springs.s.t = 0.96;
+        springs.s.x = 1;
+        el.style.transform = `scale(${springs.s.x})`;
       } else {
-        placeCard(el, colIdx, card.row ?? 0, 1);
+        el.style.transform = "";
       }
       if (badgePop && animate) badgePop.t = 1.12;
     }
 
     function renderCards(st, animate) {
+      COLUMNS.forEach((c) => {
+        const body = columnBody(c.id);
+        if (body) body.replaceChildren();
+      });
       st.cards.forEach((c) => paintCard(c, animate));
+      requestAnimationFrame(() => syncColumnHeights());
       root.querySelectorAll("[data-card-id]").forEach((el) => {
         const id = el.dataset.cardId;
         if (!st.cards.some((c) => c.id === id)) {
@@ -636,6 +638,13 @@
       stopPlay();
       applyState(Number(scrubInput.value), reduce);
     });
+    const kanbanWrap = root.querySelector("[data-kanban-wrap]");
+    if (kanbanWrap && typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(() => {
+        if (events.length) syncColumnHeights();
+      });
+      ro.observe(kanbanWrap);
+    }
     root.querySelector("[data-replay-step-back]")?.addEventListener("click", () => {
       stopPlay();
       applyState(Math.max(0, replayIdx - 1), reduce);
@@ -672,6 +681,21 @@
       },
       openSession() {
         openSession(primaryCardId || "task_ward_manifest");
+      },
+      dismissSession() {
+        sessionOpen = false;
+        if (sessionSlide) {
+          sessionSlide.t = 480;
+          sessionSlide.x = 480;
+          sessionSlide.v = 0;
+        }
+        if (sessionShade) {
+          sessionShade.t = 0;
+          sessionShade.x = 0;
+          sessionShade.v = 0;
+        }
+        sessionPanel?.setAttribute("hidden", "");
+        sessionPanel?.setAttribute("aria-hidden", "true");
       },
     };
   }

@@ -52,17 +52,15 @@ def main() -> int:
             )
             page.wait_for_timeout(120)
             if not keep_session:
-                panel = page.locator("[data-session-panel]")
-                if panel.get_attribute("aria-hidden") == "false":
-                    page.evaluate("document.querySelector('[data-session-close]')?.click()")
-                    page.wait_for_timeout(350)
+                page.evaluate("window.pipelineReplay?.dismissSession?.()")
+                page.wait_for_timeout(120)
             pth = OUT / name
             page.screenshot(path=str(pth), full_page=False)
             paths.append(pth)
 
         steps = (
             ("board-overview.png", capture_steps.get("overview", 10)),
-            ("board-design-loop.png", capture_steps.get("design_loop", 5)),
+            ("board-design-loop.png", capture_steps.get("design_loop", 8)),
             ("board-ci-loop.png", capture_steps.get("ci_loop", 18)),
         )
         for name, step in steps:
@@ -89,7 +87,24 @@ def main() -> int:
 
         page.set_viewport_size({"width": 390, "height": 844})
         page.evaluate("document.querySelector('[data-view=develop]')?.click()")
+        page.evaluate("window.pipelineReplay?.dismissSession?.()")
+        page.evaluate(
+            """() => {
+              const d = document.getElementById('explainDrawer');
+              if (d?.getAttribute('aria-hidden') === 'false') document.getElementById('explainClose')?.click();
+            }"""
+        )
         page.wait_for_timeout(300)
+        page.evaluate(f"window.pipelineReplay?.goToIndex({capture_steps.get('overview', 10)}, true)")
+        page.wait_for_timeout(500)
+        page.evaluate(
+            """() => {
+              const wrap = document.querySelector('[data-kanban-wrap]');
+              const build = document.querySelector('[data-col=build]');
+              if (wrap && build) wrap.scrollLeft = Math.max(0, build.offsetLeft - 4);
+            }"""
+        )
+        page.wait_for_timeout(200)
         mobile = OUT / "mobile-390.png"
         page.screenshot(path=str(mobile), full_page=True)
         paths.append(mobile)

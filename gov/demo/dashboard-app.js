@@ -7,29 +7,38 @@ const RUNS = {
   run_ward_office_live: {
     label: "Ward-office procedures (live pipeline)",
     request: "gov/requests/ward-office-procedures.md",
-    blurb: "Recorded from a local intake and core pipeline run. Government checks and CI steps are real.",
+    blurb: "Government checks and CI steps come from a local pipeline recording.",
+    live: true,
   },
   run_ward_office_procedures: {
     label: "Ward-office procedures (synthetic fallback)",
     request: "intake example · ward-office procedures",
-    blurb: "Hand-written timeline for demo fallback only — not from a live pipeline run.",
+    blurb: "Hand-written timeline for demo fallback only.",
+    live: false,
   },
   run_once_only_benefits: {
     label: "Once-only benefits",
     request: "gov/requests/once-only-benefits.md",
     blurb: "Reuse verified records across offices; residents may use a personal assistant.",
+    live: false,
   },
   run_certificate_request: {
     label: "Certificate request",
     request: "gov/requests/certificate-request.md",
     blurb: "Different request file, same compliance pack.",
+    live: false,
   },
   run_accountability_incidents: {
     label: "FY2027 policy incident",
     request: "gov/contracts/accountability-record.schema.json",
     blurb: "Synthetic FY2027 limit change and blocked public incident draft.",
+    live: false,
   },
 };
+
+const SYNTHETIC_DATA_NOTE = "All metrics on this page are synthetic demo data.";
+const LIVE_DATA_NOTE =
+  "Timestamps and operations data come from a local pipeline recording. No city-hall app is deployed.";
 const INCIDENT_BY_TASK = {
   task_f6_policy: "inc_f6_resolved",
   task_f7_leak: "inc_f7_leaky",
@@ -277,6 +286,19 @@ function eventPhase(e) {
   if (e.event === "attempt_started") return "Build";
   if (e.event === "attempt_finished") return "Test";
   return "Build";
+}
+
+function updateRunChrome() {
+  const run = RUNS[activeRunId];
+  const live = run?.live === true;
+  const note = document.getElementById("demoDataNote");
+  if (note) note.textContent = live ? LIVE_DATA_NOTE : SYNTHETIC_DATA_NOTE;
+  const sub = document.getElementById("railSub");
+  if (sub) sub.textContent = live ? "compliance monitor · live pipeline" : "compliance monitor · synthetic";
+  const developTitle = document.querySelector(".develop-panel > h3");
+  if (developTitle) {
+    developTitle.textContent = live ? "Work board · live ward-office run" : "Work board · sample timeline";
+  }
 }
 
 function setActiveRun(runId) {
@@ -1231,6 +1253,7 @@ function render(events) {
   const meta = RUNS[activeRunId];
   document.getElementById("content").hidden = false;
   document.getElementById("meta").textContent = `${meta?.label || activeRunId} · ${meta?.blurb || ""}`;
+  updateRunChrome();
   renderPromotion(slice);
   renderFactoryStages(slice);
   renderCompactTimeline(slice);
