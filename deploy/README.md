@@ -158,4 +158,4 @@ python3 deploy/release.py plan --event schedule --app app  # 未設定なら wai
 
 ## ファクトリーポータルの配備
 
-要求フォーム（`/`）、実際の要求の進捗（`/dashboard/`）、記録の再生（`/demo/`）は、行政アプリとは別の workflow `factory-portal` が配備する。公開サイト `https://clearpath-factory.pages.dev` に書き込むのはこの workflow だけで、`gov/demo/` を直接そこへ送る経路はない。手順と設定は [factory_portal_pages.md](factory_portal_pages.md)。
+要求フォーム（`/`）、実データを表示するファクトリーの監視画面（`/dashboard/`）、記録の再生（`/demo/`）は、行政アプリとは別の workflow `factory-portal` が配備する。公開サイト `https://clearpath-factory.pages.dev` に書き込むのはこの workflow だけで、`gov/demo/` を直接そこへ送る経路はない。手順と設定は [factory_portal_pages.md](factory_portal_pages.md)。

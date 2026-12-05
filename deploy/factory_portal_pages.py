@@ -2,8 +2,8 @@
 """Guards for the factory portal's own Cloudflare Pages deployment (dev -> production).
 
 Standard library only. Called from .github/workflows/factory-portal.yml and
-runnable locally. The portal (form at /, progress of real requests at
-/dashboard/, recorded demo at /demo/) is built by
+runnable locally. The portal (form at /, the factory monitor with the data of
+real requests at /dashboard/, recorded demo at /demo/) is built by
 `python3 -m factory_portal build --out DIR`. It is not the generated
 application: it has its own workflow, its own two GitHub Environments and its
 own two Pages projects, and it never reads or writes anything of the
@@ -15,13 +15,14 @@ https://clearpath-factory.pages.dev, and this module is its only writer.
 Subcommands
   plan       decide the mode: waiting / skipped / deploy
   settings   check one Environment: waiting / ready (and what it serves now)
-  build      build the portal once, check that it is the form, the progress
-             of real requests and the recorded demo with every file they
-             load, add the version file
-  deploy     upload the built site to one Environment (unless it already
-             serves exactly this build) and compare every file and shared
-             address it serves with the built bytes; production needs the
-             verdict of dev
+  build      build the portal once, check that it is the form, the factory
+             monitor wired to real data and the recorded demo with every
+             file they load, add the version file; waiting while /dashboard/
+             is not that monitor yet
+  deploy     read the real data the monitor shows, upload the built site to
+             one Environment (unless it already serves exactly this build)
+             and compare every file and shared address it serves with the
+             built bytes; production needs the verdict of dev
 """
 from __future__ import annotations
 
@@ -70,10 +71,25 @@ VERSION_FILE = "factory-portal-version.json"
 # The pages the portal exists for: site path -> built file.
 LIVE_PAGE, DEMO_PAGE = "/dashboard/", "/demo/"
 PAGES = {"/": "index.html", LIVE_PAGE: "dashboard/index.html", DEMO_PAGE: "demo/index.html"}
-# What makes /dashboard/ the progress of real requests: it loads this script,
-# and it is not one of the recorded pages kept under /demo/.
+# What makes /dashboard/ the factory monitor with the data of real requests,
+# read from its elements and never from its wording:
+#   - the parts of the monitor people already use: the sidebar, the stages,
+#     the inspection panel and the list a Run is selected from (SHELL_IDS);
+#   - <meta name="factory-dashboard-source" content="live">, which no page
+#     under /demo/ may carry;
+#   - the script that reads the real data (LIVE_SCRIPT);
+#   - it is not one of the recorded pages kept under /demo/.
+SHELL_IDS = ("appRail", "factoryStages", "gateList", "runList")
+SOURCE_META, LIVE = "factory-dashboard-source", "live"
 LIVE_SCRIPT = "static/dashboard.js"
 LIVE_SOURCE = "factory_portal/static/dashboard.js"
+# Where the monitor reads the real data from: the public snapshots named in
+# the built static/config.js (factory_portal/README.md). Only this host, only
+# the repository's own path, never with a credential.
+CONFIG_FILE, CONFIG_PREFIX = "static/config.js", "window.FACTORY_PORTAL_CONFIG = "
+DATA_HOST = "raw.githubusercontent.com"
+DATA_PATH = re.compile(r"^/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/$")
+DATA_INDEX = "index.json"
 # The addresses people already open and share: (path, query). Each must end on
 # the site's own host at the built /dashboard/ page with the query unchanged.
 # The site is static, so the issue number is only an example of one.
@@ -201,7 +217,7 @@ def plan(env: Mapping[str, str], event: str, root: Path, repo: Any) -> tuple[str
     if not (root / ISSUE_FORM).is_file():
         reasons.append(f"{ISSUE_FORM} (the issue form the portal sends to) does not exist on main yet")
     if not (root / LIVE_SOURCE).is_file():
-        reasons.append(f"{LIVE_SOURCE} (the progress of real requests at {LIVE_PAGE}) does not exist on main yet; "
+        reasons.append(f"{LIVE_SOURCE} (it reads the real data for {LIVE_PAGE}) does not exist on main yet; "
                        "the recorded demo is not deployed in its place")
     missing = [var for var in SHARED_VARS if not env.get(var, "").strip()]
     if missing:
@@ -332,22 +348,123 @@ def missing_assets(site: Path, files: list[str]) -> list[str]:
     return problems
 
 
+class NotReady(GuardError):
+    """The build is sound but /dashboard/ is not the monitor with real data yet: wait, deploy nothing."""
+
+
+class _Shell(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.ids: set[str] = set()
+        self.source = ""
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        given = dict(attrs)
+        if given.get("id"):
+            self.ids.add(given["id"] or "")
+        if tag == "meta" and given.get("name") == SOURCE_META:
+            self.source = (given.get("content") or "").strip()
+
+
+def shell_of(site: Path, rel: str) -> _Shell:
+    parser = _Shell()
+    parser.feed((site / rel).read_text(encoding="utf-8", errors="replace"))
+    return parser
+
+
 def not_live(site: Path, files: list[str]) -> list[str]:
-    """Why the built /dashboard/ is not the progress of real requests ([] if it is).
+    """Why the built /dashboard/ is not the factory monitor with real data ([] if it is).
 
     The recorded demo stays reachable under /demo/. It never stands in for
-    /dashboard/: a build that puts it there is not deployed anywhere.
+    /dashboard/, and neither does a page without the monitor's own parts: a
+    build like that is not deployed anywhere.
     """
-    page = PAGES[LIVE_PAGE]
-    if page not in files:
-        return []  # already reported as a missing page
-    problems = []
+    page, recorded = PAGES[LIVE_PAGE], DEMO_PAGE.lstrip("/")
+    shell, problems = shell_of(site, page), []
+    missing = [f"#{name}" for name in SHELL_IDS if name not in shell.ids]
+    if missing:
+        problems.append(f"{page}: is not the factory monitor (sidebar, stages, inspection panel, Run list): "
+                        f"no element {', '.join(missing)}")
+    if shell.source != LIVE:
+        problems.append(f'{page}: does not declare <meta name="{SOURCE_META}" content="{LIVE}">')
     if LIVE_SCRIPT not in [path for _, path in own_assets(site, page)]:
-        problems.append(f"{page}: does not load /{LIVE_SCRIPT}, so it is not the progress of real requests")
-    body, recorded = (site / page).read_bytes(), DEMO_PAGE.lstrip("/")
-    if any(rel.startswith(recorded) and rel.endswith(".html") and (site / rel).read_bytes() == body for rel in files):
-        problems.append(f"{page}: is a recorded page of {DEMO_PAGE}, which must not stand in for {LIVE_PAGE}")
+        problems.append(f"{page}: does not load /{LIVE_SCRIPT}, which reads the real data")
+    body = (site / page).read_bytes()
+    for rel in files:
+        if not (rel.startswith(recorded) and rel.endswith(".html")):
+            continue
+        if (site / rel).read_bytes() == body:
+            problems.append(f"{page}: is a recorded page of {DEMO_PAGE}, which must not stand in for {LIVE_PAGE}")
+        if shell_of(site, rel).source == LIVE:
+            problems.append(f"{rel}: a recorded page must not declare {SOURCE_META}={LIVE}")
     return problems
+
+
+def data_source(site: Path) -> tuple[str, str]:
+    """(repository, address of its public snapshots) the built monitor reads, or GuardError."""
+    try:
+        text = (site / CONFIG_FILE).read_text(encoding="utf-8").strip()
+        config = json.loads(text.removeprefix(CONFIG_PREFIX).removesuffix(";")) if text.startswith(CONFIG_PREFIX) else None
+    except (OSError, ValueError):
+        config = None
+    repo, urls = (config.get("repo"), config.get("dataUrls")) if isinstance(config, dict) else (None, None)
+    if not isinstance(repo, str) or not isinstance(urls, list):
+        raise GuardError(f"{CONFIG_FILE}: does not name the repository (repo) and the snapshots (dataUrls) of the monitor")
+    found = []
+    for url in urls:
+        link = urllib.parse.urlsplit(url) if isinstance(url, str) else None
+        if link is None or not link.netloc:
+            continue  # the same site: a local preview
+        if (link.scheme, link.netloc, link.query, link.fragment) != ("https", DATA_HOST, "", "") \
+                or not DATA_PATH.match(link.path) or not link.path.startswith(f"/{repo}/") or ".." in link.path:
+            raise GuardError(f"{CONFIG_FILE}: the monitor may read snapshots only from https://{DATA_HOST}/{repo}/<branch>/")
+        found.append(url)
+    if len(found) != 1:
+        raise GuardError(f"{CONFIG_FILE}: must name exactly one snapshot address on https://{DATA_HOST}/{repo}/")
+    return repo, found[0]
+
+
+def check_data(site: Path, repo: str, fetch: release.Fetch = release.http_get, sleep: release.Sleep = time.sleep,
+               attempts: int = 3, delay: float = 5.0) -> dict:
+    """Read what the built monitor reads: the list of real requests and one of them. GuardError if it cannot be.
+
+    A monitor that has no Run to select, or whose selected Run cannot be
+    loaded, is not deployed. No credential is sent.
+    """
+    named, source = data_source(site)
+    if not repo or named != repo:
+        raise GuardError(f"{CONFIG_FILE}: the monitor is built for another repository than this one (REPO)")
+
+    def read(name: str) -> dict:
+        try:
+            status, _, body = fetch(source + name)
+            document = json.loads(body.decode("utf-8")) if status == 200 else None
+        except (urllib.error.URLError, OSError) as error:
+            raise GuardError(f"request failed: {type(error).__name__}") from None
+        except ValueError:
+            raise GuardError(f"{name} is not JSON") from None
+        if status != 200:
+            raise GuardError(f"{name}: HTTP {status}")
+        if not isinstance(document, dict) or document.get("repo") != repo:
+            raise GuardError(f"{name} is not a snapshot of {repo}")
+        return document
+
+    detail = "no attempt made"
+    for attempt in range(attempts):
+        if attempt:
+            sleep(delay)
+        try:
+            listed = read(DATA_INDEX).get("requests")
+            numbers = [item.get("number") for item in listed if isinstance(item, dict)] if isinstance(listed, list) else []
+            if not numbers or not all(isinstance(n, int) and not isinstance(n, bool) and 0 < n < 10**7 for n in numbers):
+                raise GuardError(f"{DATA_INDEX} lists no real request to select")
+            selected = read(f"issue-{numbers[0]}.json")
+            if selected.get("issue") != numbers[0] or not isinstance(selected.get("known"), dict):
+                raise GuardError(f"issue-{numbers[0]}.json is not the snapshot of that request")
+            return {"source": source, "requests": len(numbers), "issue": numbers[0]}
+        except GuardError as error:
+            detail = str(error)
+    raise GuardError(f"the real data of the monitor cannot be read from {source} ({detail}); nothing is deployed")
 
 
 def exposed(site: Path, files: list[str]) -> list[str]:
@@ -418,9 +535,14 @@ def build_site(root: Path, dest: Path, sha: str, builder: Any = run_builder) -> 
     dest.mkdir(parents=True, exist_ok=True)
     builder(root, dest)
     files = check_tree(dest)
-    problems = missing_assets(dest, files) + missing_form_parts(dest) + not_live(dest, files) + exposed(dest, files)
+    problems = missing_assets(dest, files) + missing_form_parts(dest) + exposed(dest, files)
     if problems:
         raise GuardError("the built portal is not deployable:\n  " + "\n  ".join(problems))
+    problems = not_live(dest, files)
+    if problems:
+        raise NotReady(f"{LIVE_PAGE} is not the factory monitor with the data of real requests yet:\n  "
+                       + "\n  ".join(problems))
+    data_source(dest)
     build = build_digest(dest, files)
     (dest / VERSION_FILE).write_text(json.dumps({"sha": sha, "build": build}) + "\n", encoding="utf-8")
     return {"sha": sha, "build": build, "digest": release.tree_digest(dest), "files": len(files)}
@@ -624,8 +746,9 @@ def probe_exposure(name: str, url: str, team: str, **how: Any) -> None:
         release.probe_protected(url, team, **how)
 
 
-def authorize_production(verdict: Any, sha: str, digest: str, build: str, files: int, dev_url: str) -> None:
-    """Production is only reachable with dev's verdict for exactly these bytes."""
+def authorize_production(verdict: Any, sha: str, digest: str, build: str, files: int, dev_url: str,
+                         source: str) -> None:
+    """Production is only reachable with dev's verdict for exactly these bytes and their real data."""
     if not isinstance(verdict, Mapping) or verdict.get("version") != 1 or verdict.get("environment") != DEV:
         raise GuardError(f"production needs the verdict of the {DEV} verification")
     if verdict.get("verified") is not True or verdict.get("failures") != []:
@@ -634,6 +757,9 @@ def authorize_production(verdict: Any, sha: str, digest: str, build: str, files:
         raise GuardError("the verdict is for a different commit or artifact")
     if (verdict.get("files"), verdict.get("pages"), verdict.get("routes")) != (files, sorted(PAGES), route_names()):
         raise GuardError("the verdict does not cover every page, file and shared address of the artifact")
+    data = verdict.get("data")
+    if not isinstance(data, Mapping) or data.get("source") != source or not data.get("requests"):
+        raise GuardError(f"the verdict does not show that the real data of the monitor was read on {DEV}")
     if not dev_url or verdict.get("url") != dev_url:
         raise GuardError(f"the verdict was not produced on the {DEV} environment")
 
@@ -657,15 +783,18 @@ def deploy(env: Mapping[str, str], name: str, site: Path, sha: str, digest: str,
     target = load_target(env, name, peer_url)
     token = access_token(env, name)
     build, files = read_site(site, sha, digest)
+    if not_live(site, files):
+        raise GuardError(f"{LIVE_PAGE} of the artifact is not the factory monitor with real data")
     if name == PRODUCTION:
-        authorize_production(verdict, sha, digest, build, len(files), peer_url)
+        authorize_production(verdict, sha, digest, build, len(files), peer_url, data_source(site)[1])
+    data = check_data(site, env.get("REPO", ""), fetch, sleep)
     team = env["CF_ACCESS_TEAM_DOMAIN"]
     version = {"sha": sha, "build": build}
     probe_exposure(name, target.url, team, attempts=3, fetch=fetch, sleep=sleep)
 
     result: dict[str, Any] = {"version": 1, "environment": name, "project": target.project, "url": target.url,
                               "public": name in PUBLIC, "sha": sha, "digest": digest, "build": build,
-                              "files": len(files), "pages": sorted(PAGES), "routes": route_names(),
+                              "files": len(files), "pages": sorted(PAGES), "routes": route_names(), "data": data,
                               "uploaded": False, "deployment_url": "", "verified": False, "failures": []}
     served, _ = served_version(target, token, fetch)
     if served != version:
@@ -706,9 +835,17 @@ def cmd_settings(args: argparse.Namespace) -> None:
 
 
 def cmd_build(args: argparse.Namespace) -> None:
-    info = build_site(Path.cwd(), Path(args.out), args.sha)
+    try:
+        info = build_site(Path.cwd(), Path(args.out), args.sha)
+    except NotReady as error:
+        # No `current` output: every later job is skipped and nothing reaches Cloudflare.
+        mode, reasons = idle(args.event, [str(error)])
+        release.emit_output(state=mode)
+        report_idle("build", mode, reasons)
+        return
     current = (args.production_sha, args.production_build) == (info["sha"], info["build"])
-    release.emit_output(digest=info["digest"], build=info["build"], current="true" if current else "false")
+    release.emit_output(state="built", digest=info["digest"], build=info["build"],
+                        current="true" if current else "false")
     release.summarize(
         f"### Factory portal built from `{args.sha}`\n\n{info['files']} files, build `{info['build']}`, "
         f"artifact `{info['digest']}`."
@@ -734,7 +871,9 @@ def cmd_deploy(args: argparse.Namespace) -> None:
         f"| Build / artifact | `{result['build']}` / `{result['digest']}` |\n"
         f"| Pages project | `{result['project']}` |\n"
         f"| Form ({'public' if result['public'] else 'team login required'}) | {result['url']}/ |\n"
-        f"| Progress of real requests | {result['url']}{LIVE_PAGE} |\n"
+        f"| Factory monitor with real data | {result['url']}{LIVE_PAGE} |\n"
+        f"| Real data read before the upload | {result['data']['requests']} requests listed, "
+        f"#{result['data']['issue']} loaded from {result['data']['source']} |\n"
         f"| Recorded demo | {result['url']}{DEMO_PAGE} |\n"
         f"| Upload | {result['deployment_url'] or 'not needed: this build was already served'} |\n"
         f"| Compared with the built bytes | {len(PAGES)} pages, {result['files']} files, "
@@ -765,6 +904,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", required=True)
     p.add_argument("--production-sha", default="")
     p.add_argument("--production-build", default="")
+    p.add_argument("--event", default="workflow_dispatch", help="automatic events wait instead of failing")
     p.set_defaults(func=cmd_build)
 
     p = sub.add_parser("deploy")

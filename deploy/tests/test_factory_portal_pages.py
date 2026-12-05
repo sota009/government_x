@@ -35,7 +35,16 @@ SHARED = {"CLOUDFLARE_ACCOUNT_ID": "0123456789abcdef0123456789abcdef", "CF_ACCES
           "DEV_PAGES_PROJECT": "example-app-dev", "DEV_URL": "https://app-dev.example.org",
           "PROD_PAGES_PROJECT": "example-app", "PROD_URL": "https://app.example.org"}
 PEER = {fp.DEV: fp.PRODUCTION, fp.PRODUCTION: fp.DEV}
-REPLAY = '<script src="dashboard-app.js"></script><img src="data:image/png;base64,AA==">'  # the recorded demo
+# The factory monitor (sidebar, stages, inspection panel, Run list). The recorded demo is the same
+# screen without the declaration and the reader of real data.
+SHELL = '<aside id="appRail"></aside><div id="factoryStages"></div><div id="gateList"></div><ul id="runList"></ul>'
+REPLAY = SHELL + '<script src="dashboard-app.js"></script><img src="data:image/png;base64,AA==">'
+MONITOR = ('<meta name="factory-dashboard-source" content="live">' + SHELL
+           + '<a href="/demo/">d</a><script src="/static/config.js"></script><script src="/static/dashboard.js"></script>')
+DATA = f"https://{fp.DATA_HOST}/{REPO}/dashboard-data/"
+CONFIG = fp.CONFIG_PREFIX + json.dumps({"repo": REPO, "dataUrls": ["/dashboard-data/", DATA]}) + ";\n"
+SNAPSHOTS = {"index.json": {"version": 1, "repo": REPO, "requests": [{"number": 68}, {"number": 57}]},
+             "issue-68.json": {"version": 1, "repo": REPO, "issue": 68, "known": {}}}
 SITE = {
     "index.html": '<link rel="stylesheet" href="static/portal.css"><script src="/static/portal.js"></script>'
                   '<a href="/dashboard/">m</a><a href="https://github.com/example">f</a>'
@@ -45,7 +54,8 @@ SITE = {
     "static/portal.js": "fetch('/capabilities/catalog.json')",
     "static/dashboard.js": "fetch('https://api.example.org/issues/' + new URLSearchParams(location.search).get('issue'))",
     "capabilities/catalog.json": "{}",
-    "dashboard/index.html": '<a href="/demo/">d</a><script src="/static/dashboard.js"></script>',
+    "static/config.js": CONFIG,
+    "dashboard/index.html": MONITOR,
     "demo/index.html": '<iframe src="replay/"></iframe>',
     "demo/replay/index.html": REPLAY,
     "demo/replay/dashboard-app.js": "fetch('sample-log.jsonl')",
@@ -54,7 +64,8 @@ SITE = {
 PUBLIC_ENV, DEV_TOKEN = fp.PRODUCTION, ("id-" + fp.DEV, "secret-" + fp.DEV)
 # What a stand-in for the real `python3 -m factory_portal` writes: the smallest deployable portal.
 SMALLEST = {"index.html": SITE["index.html"], "static/portal.css": "", "static/portal.js": "",
-            "static/dashboard.js": "", "dashboard/index.html": SITE["dashboard/index.html"], "demo/index.html": "demo"}
+            "static/dashboard.js": "", "static/config.js": CONFIG, "dashboard/index.html": MONITOR,
+            "demo/index.html": "demo"}
 WRITE_SMALLEST = "".join(
     f"(out / {rel!r}).parent.mkdir(parents=True, exist_ok=True)\n(out / {rel!r}).write_text({text!r})\n"
     for rel, text in SMALLEST.items())
@@ -64,8 +75,8 @@ def env_of(name: str, **changes: str) -> dict:
     """What the workflow passes to a job of one Environment: the public one has no service token."""
     access = {} if name in fp.PUBLIC else {"CF_ACCESS_CLIENT_ID": f"id-{name}",
                                            "CF_ACCESS_CLIENT_SECRET": f"secret-{name}"}
-    return {**SHARED, "FACTORY_PAGES_PROJECT": fp.EXPECTED_PROJECT[name], "FACTORY_PAGES_URL": URLS[name],
-            "CLOUDFLARE_API_TOKEN": f"api-{name}", **access, **changes}
+    return {**SHARED, "REPO": REPO, "FACTORY_PAGES_PROJECT": fp.EXPECTED_PROJECT[name],
+            "FACTORY_PAGES_URL": URLS[name], "CLOUDFLARE_API_TOKEN": f"api-{name}", **access, **changes}
 
 
 def builder_of(files: dict):
@@ -87,6 +98,8 @@ class Cloud:
         self.public: set[str] = {HOSTS[name] for name in fp.PUBLIC}
         self.redirects: dict[str, str] = {}
         self.keeps_query = True
+        self.snapshots: dict[str, object] = dict(SNAPSHOTS)  # the public snapshots of the real requests
+        self.read: list[str] = []
         self.after_upload = lambda host: None
 
     def wrangler(self, target, site: Path, sha: str, env) -> str:
@@ -104,6 +117,13 @@ class Cloud:
         sent = dict(headers or {})
         self.requests.append((host, bool(sent)))
         self.urls.append(url)
+        if host == fp.DATA_HOST:
+            name = url.removeprefix(DATA)
+            self.read.append(name)
+            if sent or name == url or name not in self.snapshots:
+                return 404, "", b"404: Not Found"
+            document = self.snapshots[name]
+            return 200, "", document if isinstance(document, bytes) else json.dumps(document).encode()
         name = next((n for n, h in HOSTS.items() if h == host), None)
         allowed = name is not None and sent.get("CF-Access-Client-Id") == f"id-{name}" \
             and sent.get("CF-Access-Client-Secret") == f"secret-{name}"
@@ -235,6 +255,8 @@ class PipelineTest(Portal):
         self.assertEqual([item["path"] for item in dev["failures"]], ["/static/portal.js"])
         self.assertIn("another host", dev["failures"][0]["detail"])
         self.assertEqual({host for host, with_token in self.cloud.requests if with_token}, {HOSTS[fp.DEV]})
+        self.assertEqual({host for host, _ in self.cloud.requests},
+                         {HOSTS[fp.DEV], "abc123." + HOSTS[fp.DEV], fp.DATA_HOST})
         self.assertNotIn("collector.example.net", {host for host, _ in self.cloud.requests})
 
     def test_settings_are_checked_before_anything_is_uploaded(self) -> None:
@@ -355,6 +377,60 @@ class PublicAddressTest(Portal):
                 self.assertEqual(self.cloud.uploads, [fp.EXPECTED_PROJECT[fp.DEV]])
                 self.assertNotIn("collector.example.net", {host for host, _ in self.cloud.requests})
                 self.assertNotIn(TEAM, {host for host, _ in self.cloud.requests})
+
+    def test_real_data_is_read_before_anything_is_uploaded(self) -> None:
+        site, info = self.build()
+        dev, production = self.release(site, info)
+        expected = {"source": DATA, "requests": 2, "issue": 68}
+        self.assertEqual((dev["data"], production["data"]), (expected, expected))
+        self.assertEqual(self.cloud.read, ["index.json", "issue-68.json"] * 2)
+        self.assertFalse(any(sent for host, sent in self.cloud.requests if host == fp.DATA_HOST))
+        broken = {
+            "index.json: HTTP 404": {"index.json": None},
+            "lists no real request to select": {"index.json": {"repo": REPO, "requests": []}},
+            "lists no real request": {"index.json": {"repo": REPO, "requests": [{"number": "68"}]}},
+            "index.json is not a snapshot of": {"index.json": {"repo": "other-org/other-repo",
+                                                               "requests": [{"number": 68}]}},
+            "index.json is not JSON": {"index.json": b"<html>sign in</html>"},
+            "issue-68.json: HTTP 404": {"issue-68.json": None},
+            "issue-68.json is not the snapshot of that request": {"issue-68.json": {"repo": REPO, "issue": 57,
+                                                                                    "known": {}}},
+            "issue-68.json is not the snapshot": {"issue-68.json": {"repo": REPO, "issue": 68}},
+        }
+        for message, changes in broken.items():
+            for name in (fp.DEV, fp.PRODUCTION):
+                with self.subTest(message, name=name):
+                    self.cloud = Cloud()
+                    for file, document in changes.items():
+                        if document is None:
+                            del self.cloud.snapshots[file]
+                        else:
+                            self.cloud.snapshots[file] = document
+                    with self.assertRaisesRegex(rl.GuardError, re.escape(message)):
+                        self.deploy(name, site, info, dev)
+                    self.assertEqual(self.cloud.uploads, [])
+                    self.assertEqual({host for host, _ in self.cloud.requests}, {fp.DATA_HOST})
+        with self.assertRaisesRegex(rl.GuardError, "another repository"):
+            self.deploy(fp.DEV, site, info, REPO="other-org/other-repo")
+        with self.assertRaisesRegex(rl.GuardError, "another repository"):
+            self.deploy(fp.DEV, site, info, REPO="")
+        for verdict in ({**dev, "data": None}, {**dev, "data": {**expected, "source": DATA + "x/"}},
+                        {**dev, "data": {**expected, "requests": 0}},
+                        {key: value for key, value in dev.items() if key != "data"}):
+            with self.subTest(verdict=verdict.get("data")), self.assertRaisesRegex(rl.GuardError, "real data"):
+                self.deploy(fp.PRODUCTION, site, info, verdict)
+
+    def test_an_artifact_without_the_monitor_is_not_deployed_even_if_it_was_stamped(self) -> None:
+        """deploy does not trust the build step: it reads the artifact it was given."""
+        site = self.tmp / "handmade"
+        builder_of({**SITE, "dashboard/index.html": REPLAY, "dashboard/dashboard-app.js": ""})(self.tmp, site)
+        files = fp.check_tree(site)
+        stamp = {"sha": SHA1, "build": fp.build_digest(site, files)}
+        (site / fp.VERSION_FILE).write_text(json.dumps(stamp) + "\n", encoding="utf-8")
+        info = {"sha": SHA1, "digest": rl.tree_digest(site)}
+        with self.assertRaisesRegex(rl.GuardError, "is not the factory monitor with real data"):
+            self.deploy(fp.DEV, site, info)
+        self.assertEqual((self.cloud.uploads, self.cloud.requests), ([], []))
 
     def test_requests_are_only_built_for_the_sites_own_host(self) -> None:
         target = rl.Target(fp.PRODUCTION, fp.EXPECTED_PROJECT[fp.PRODUCTION], URLS[fp.PRODUCTION])
@@ -522,9 +598,6 @@ class BuildTest(Portal):
             "page /demo/ is required": {k: v for k, v in SITE.items() if k != "demo/index.html"},
             "loads dashboard-app.js": {k: v for k, v in SITE.items() if k != "demo/replay/dashboard-app.js"},
             "loads /static/dashboard.js": {k: v for k, v in SITE.items() if k != "static/dashboard.js"},
-            "does not load /static/dashboard.js": {**SITE, "dashboard/index.html": REPLAY,
-                                                   "dashboard/dashboard-app.js": ""},
-            "is a recorded page of /demo/": {**SITE, "demo/replay/index.html": SITE["dashboard/index.html"]},
             "static/config.js: contains a credential": {**SITE, "static/config.js": "token='ghp_" + "a" * 36 + "'"},
             "demo/replay/sample-log.jsonl: contains a credential": {
                 **SITE, "demo/replay/sample-log.jsonl": '{"env":"CF_ACCESS_CLIENT_SECRET"}'},
@@ -546,6 +619,47 @@ class BuildTest(Portal):
         with self.assertRaisesRegex(rl.GuardError, "must be empty"):
             self.build(name="bad0")
 
+    def test_only_the_factory_monitor_wired_to_real_data_is_built_for_deployment(self) -> None:
+        """Anything else at /dashboard/ is 'not ready': the run waits and nothing is deployed."""
+        tracker = '<meta name="factory-dashboard-source" content="live"><script src="/static/dashboard.js"></script>'
+        cases = {
+            "does not load /static/dashboard.js": {**SITE, "dashboard/index.html": REPLAY,
+                                                   "dashboard/dashboard-app.js": ""},
+            'does not declare <meta name="factory-dashboard-source" content="live">': {
+                **SITE, "dashboard/index.html": MONITOR.replace('content="live"', 'content="recorded"')},
+            "is not the factory monitor (sidebar, stages, inspection panel, Run list): no element #appRail, "
+            "#factoryStages, #gateList, #runList": {**SITE, "dashboard/index.html": tracker},
+            "no element #runList": {**SITE, "dashboard/index.html": MONITOR.replace('<ul id="runList"></ul>', "")},
+            "no element #gateList": {**SITE, "dashboard/index.html": MONITOR.replace('id="gateList"', "")},
+            "is a recorded page of /demo/": {**SITE, "demo/replay/index.html": MONITOR},
+            "demo/replay/index.html: a recorded page must not declare": {
+                **SITE, "demo/replay/index.html": MONITOR + "<p>recorded</p>"},
+        }
+        for number, (message, files) in enumerate(cases.items()):
+            with self.subTest(message), self.assertRaisesRegex(fp.NotReady, re.escape(message)):
+                self.build(files, name=f"early{number}")
+
+    def test_the_monitor_reads_only_this_repositorys_public_snapshots(self) -> None:
+        def config(**values) -> str:
+            return fp.CONFIG_PREFIX + json.dumps({"repo": REPO, "dataUrls": [DATA], **values}) + ";\n"
+        cases = {
+            "does not name the repository": ["{}", "window.OTHER = {};", config(dataUrls="x"), config(repo=1)],
+            "may read snapshots only from": [
+                config(dataUrls=["https://collector.example.net/" + REPO + "/dashboard-data/"]),
+                config(dataUrls=[DATA.replace("https:", "http:")]), config(dataUrls=[DATA + "?token=x"]),
+                config(dataUrls=[f"https://{fp.DATA_HOST}/other-org/other-repo/dashboard-data/"]),
+                config(dataUrls=[f"https://user:pw@{fp.DATA_HOST}/{REPO}/dashboard-data/"]),
+                config(dataUrls=[DATA + "../../x/"])],
+            "exactly one snapshot address": [config(dataUrls=["/dashboard-data/"]), config(dataUrls=[DATA, DATA])],
+        }
+        number = 0
+        for message, texts in cases.items():
+            for text in texts:
+                number += 1
+                with self.subTest(text=text), self.assertRaisesRegex(rl.GuardError, re.escape(message)):
+                    self.build({**SITE, "static/config.js": text}, name=f"config{number}")
+        self.assertEqual(fp.data_source(self.build(name="good")[0]), (REPO, DATA))
+
     def test_page_paths(self) -> None:
         self.assertEqual([fp.page_path(rel) for rel in ("index.html", "dashboard/index.html", "static/a.js")],
                          ["/", "/dashboard/", "/static/a.js"])
@@ -553,12 +667,14 @@ class BuildTest(Portal):
     def test_this_repository_is_deployed_only_with_the_progress_of_real_requests(self) -> None:
         """The real build of this checkout: deployable once /dashboard/ is the live page, refused before."""
         with contextlib.redirect_stdout(io.StringIO()):
-            if (ROOT / fp.LIVE_SOURCE).is_file():
+            try:
                 info = fp.build_site(ROOT, self.tmp / "real", SHA1)
-                self.assertGreater(info["files"], len(fp.PAGES))
-            else:
-                with self.assertRaisesRegex(rl.GuardError, "not deployable"):
-                    fp.build_site(ROOT, self.tmp / "real", SHA1)
+            except rl.GuardError as error:
+                self.assertRegex(str(error), "not deployable|is not the factory monitor with the data of real requests")
+                return
+        files = fp.check_tree(self.tmp / "real", stamped=True)
+        self.assertEqual((len(files), fp.not_live(self.tmp / "real", files)), (info["files"], []))
+        self.assertEqual(fp.data_source(self.tmp / "real")[0], "sota009/government_x")
 
 
 class IndependenceTest(unittest.TestCase):
@@ -631,6 +747,11 @@ class IndependenceTest(unittest.TestCase):
         self.assertIn("--verdict", jobs["production"])
         self.assertIn("needs.dev-settings.outputs.state == 'ready'", jobs["build"])
         self.assertIn("needs.production-settings.outputs.state == 'ready'", jobs["build"])
+        # A waiting build writes no `current`, so neither Environment is touched.
+        for job in ("dev", "production"):
+            self.assertIn("needs.build.outputs.current == 'false'", jobs[job])
+        self.assertIn("if: steps.build.outputs.current == 'false'", jobs["build"])
+        self.assertIn('--event "$EVENT"', jobs["build"])
 
 
 class CommandLineTest(Portal):
@@ -665,7 +786,24 @@ class CommandLineTest(Portal):
             self.assertEqual((code, second["current"], second["digest"]), (0, "true", first["digest"]))
             code, third = self.run_cli(["build", "--sha", SHA1, "--out", str(self.tmp / "three"), "--production-sha",
                                         SHA2, "--production-build", first["build"]], env)
-            self.assertEqual((code, third["current"]), (0, "false"))
+            self.assertEqual((code, third["current"], third["state"]), (0, "false", "built"))
+
+    def test_build_waits_while_the_dashboard_is_not_the_monitor_with_real_data(self) -> None:
+        package = self.tmp / "factory_portal"
+        package.mkdir()
+        early = WRITE_SMALLEST + f"(out / 'dashboard' / 'index.html').write_text({REPLAY!r})\n" \
+            "(out / 'dashboard' / 'dashboard-app.js').write_text('')\n"
+        (package / "__main__.py").write_text(
+            "import sys\nfrom pathlib import Path\nout = Path(sys.argv[3])\n" + early, encoding="utf-8")
+        env = {"PATH": os.environ.get("PATH", "")}
+        with contextlib.chdir(self.tmp):
+            for number, event in enumerate(rl.AUTOMATIC_EVENTS):
+                argv = ["build", "--sha", SHA1, "--out", str(self.tmp / f"wait{number}"), "--event", event]
+                self.assertEqual(self.run_cli(argv, env), (0, {"state": "waiting"}))  # no `current`: jobs skip
+            for extra in (["--event", "workflow_dispatch"], []):
+                code, outputs = self.run_cli(["build", "--sha", SHA1, "--out", str(self.tmp / f"ask{len(extra)}"),
+                                              *extra], env)
+                self.assertEqual((code, outputs), (1, {}))
 
 
 if __name__ == "__main__":

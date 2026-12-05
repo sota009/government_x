@@ -1,6 +1,6 @@
 # ファクトリーポータルの配備（Cloudflare Pages）
 
-ファクトリーの要求フォーム（`/`）、実際の要求の進捗（`/dashboard/`）、記録の再生（`/demo/`）を、専用の Cloudflare Pages 2環境に配備する。
+ファクトリーの要求フォーム（`/`）、実データを表示するファクトリーの監視画面（`/dashboard/`）、記録の再生（`/demo/`）を、専用の Cloudflare Pages 2環境に配備する。
 開発（`factory-dev`）はチーム限定、本番（`factory-production`）は公開サイト `https://clearpath-factory.pages.dev`。
 公開サイトに書き込むのはこの workflow だけで、開発で照合した成果物と同じものだけを送る。
 workflow は `.github/workflows/factory-portal.yml`、判定は `deploy/factory_portal_pages.py`（標準ライブラリのみ）。
@@ -31,8 +31,8 @@ workflow は `.github/workflows/factory-portal.yml`、判定は `deploy/factory_
 1. **plan**：候補は実行時点の `main` の先頭コミット。`factory-ci` が success のときだけ進む。
 2. **settings**：`factory-dev` と `factory-production` の設定を両方確認する。配備記録は作らない。
 3. **build**：ポータルを1回だけ組み立てる（秘密の値は渡さない）。以降のジョブはこの成果物だけを使う。
-4. **factory-dev**：配備し、サイトが返す内容を成果物と照合する（Access のサービストークンで読む）。
-5. **factory-production**：dev の照合結果が同じ SHA・同じ成果物のものであるときだけ、同じ成果物を配備し、もう一度照合する（認証情報を何も付けずに読む）。
+4. **factory-dev**：監視画面が読む実データを読めることを確かめてから配備し、サイトが返す内容を成果物と照合する（Access のサービストークンで読む）。
+5. **factory-production**：dev の照合結果が同じ SHA・同じ成果物・同じデータの読み取り元のものであるときだけ、実データをもう一度読み、同じ成果物を配備し、もう一度照合する（認証情報を何も付けずに読む）。
 
 照合の内容：
 
@@ -41,12 +41,21 @@ workflow は `.github/workflows/factory-portal.yml`、判定は `deploy/factory_
 - 成果物の全ファイル（CSS、JS、JSON など、画面が読み込むもの全部）が、成果物と1バイトも違わない。
 - 共有されているアドレス `/dashboard`、`/dashboard?issue=68`、`/dashboard/?issue=68` が、同じホストの中のリダイレクトだけで `/dashboard/` に着き、クエリが変わらず、成果物の `dashboard/index.html` と1バイトも違わない。Issue 番号は例で、静的サイトなのでどの番号でも同じ経路になる。
 
+配備の前に、監視画面が読むスナップショットを認証情報なしで読む。`index.json` に実際の要求が1件以上あり（Run を選べる）、先頭の要求の `issue-<番号>.json` を読める（選んだ Run を表示できる）ときだけ配備する。読めないときは何もアップロードしない。
+
+ブラウザで画面を動かす確認はここに含まない。画面に出た内容と Issue の照合は、配備後に人が行う。
+
 次はどれも失敗として扱う：別のホストへのリダイレクト、Access のログイン画面、クエリが落ちるリダイレクト、404 のページ、記録の再生（`/demo/`）や古い `/dashboard.html` が代わりに返ること。
 
 組み立ての時点で次も確認する。画面の文言は見ない。
 
 - `/` に `<form>`、入力できる `<textarea>`、送信ボタン、`/dashboard/` へのリンクがある。
-- `/dashboard/` が `/static/dashboard.js` を読み込み、`/demo/` 以下のどのページとも同じ内容でない（記録の再生を `/dashboard/` に置いた成果物は配備しない）。
+- `/dashboard/` が、実データにつないだファクトリーの監視画面である。次の全部を満たさない成果物は配備しない（自動の実行は `waiting` で終わる）。
+  - 監視画面の部品がある：サイドバー `#appRail`、ステージ `#factoryStages`、検査パネル `#gateList`、Run の一覧 `#runList`。
+  - `<meta name="factory-dashboard-source" content="live">` がある。`/demo/` 以下のページにはない。
+  - 実データを読む `/static/dashboard.js` を読み込む。
+  - `/demo/` 以下のどのページとも同じ内容でない。
+- `static/config.js` の `dataUrls` が、このリポジトリのスナップショット `https://raw.githubusercontent.com/<リポジトリ>/<ブランチ>/` をちょうど1つ指す。
 - `/demo/` がある。
 - どのファイルにも認証情報（秘密鍵、GitHub のトークン、`CLOUDFLARE_API_TOKEN`、`CF_ACCESS_CLIENT_SECRET` という名前）が含まれていない。
 - HTML が読み込む自サイトの script、stylesheet、画像、iframe が成果物に含まれている。
@@ -58,7 +67,7 @@ dev や本番がすでにその成果物を返しているときは、アップ�
 
 何も配備せずに緑で終わる場合：
 
-- `waiting`：下の設定がまだない、`factory_portal/`、`factory_portal/static/dashboard.js`（実際の要求の進捗）、`.github/ISSUE_TEMPLATE/app-request.yml` のどれかがまだ `main` にない。Summary に、足りない値と入れるべき値が出る。
+- `waiting`：下の設定がまだない、`factory_portal/`、`factory_portal/static/dashboard.js`、`.github/ISSUE_TEMPLATE/app-request.yml` のどれかがまだ `main` にない、または `/dashboard/` がまだ実データにつないだ監視画面でない。Summary に、足りない値と入れるべき値、足りない部品が出る。
 
 `waiting` の間は公開サイトに何も送らない。公開サイトは最後に配備された内容のままになる。
 - `skipped`：CI が成功した `main` の先頭でない。
@@ -111,7 +120,7 @@ secret を先に、variables を最後に入れる。2つの Environment の var
 1. 設定前：`factory-portal` の実行が緑で、Summary に waiting と理由が出る。
 2. 未ログインのブラウザで、開発の URL は Access のログイン画面になり、`https://clearpath-factory.pages.dev` はそのまま開く。
 3. 設定後、次の定期実行で `factory-dev` と `factory-production` が同じ SHA で動き、Summary に照合したページ数、ファイル数、共有アドレスが出る。
-4. `https://clearpath-factory.pages.dev/dashboard` と `/dashboard/?issue=<番号>` が実際の要求の進捗を表示し、`/demo/` で記録の再生を開ける。
+4. `https://clearpath-factory.pages.dev/dashboard` と `/dashboard/?issue=<番号>` が、これまでと同じ監視画面に実際の要求を表示し、Run を選べる。`/demo/` で記録の再生を開ける。
 
 ## 失敗したとき
 
@@ -124,7 +133,9 @@ secret を先に、variables を最後に入れる。2つの Environment の var
 | `sends visitors to the login of Cloudflare Access` / `another host` | 公開サイトがログイン画面や別のホストへ送っている。`clearpath-factory` の Access やリダイレクトの設定を外す |
 | `does not serve ...` / `HTTP 302 ...` | 開発のサービストークンが Access のポリシーで許可されているか確認する |
 | `/dashboard...: answered at ...` / `another address on the site` | 共有アドレスが `/dashboard/` に着かない、またはクエリが落ちる。Pages のリダイレクト設定を確認する |
-| `is not the progress of real requests` / `recorded page of /demo/` | `/dashboard/` が記録の再生になっている。`factory_portal` の組み立てを直す |
+| `is not the factory monitor` / `does not declare <meta ...>` / `recorded page of /demo/` | `/dashboard/` が実データにつないだ監視画面でない。`factory_portal` の画面と組み立てを直す |
+| `the real data of the monitor cannot be read` | スナップショット（`dashboard-data` workflow とブランチ）を確認する。読めるようになれば次の定期実行で進む |
+| `may read snapshots only from` / `another repository` | `static/config.js` の読み取り元がこのリポジトリのスナップショットでない |
 | `contains a credential` | 成果物に認証情報が入っている。そのファイルを直す |
 | `content at ... differs from the built file` | サイトが成果物と違う内容を返している。次の定期実行がやり直す。続く場合は Pages の配備を確認する |
 | `the built portal is not deployable` | `factory_portal` の出力が上の確認を満たさない。直す PR をマージすると次の回で進む |

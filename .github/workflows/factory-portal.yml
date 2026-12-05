@@ -1,8 +1,8 @@
 name: factory-portal
 
-# The factory portal (request form at /, progress of real requests at
-# /dashboard/, recorded demo at /demo/) on its own two Cloudflare Pages
-# projects. Setup and operation: deploy/factory_portal_pages.md
+# The factory portal (request form at /, the factory monitor with the data of
+# real requests at /dashboard/, recorded demo at /demo/) on its own two
+# Cloudflare Pages projects. Setup and operation: deploy/factory_portal_pages.md
 #
 # factory-dev is behind Cloudflare Access. factory-production is the public
 # site https://clearpath-factory.pages.dev. This workflow is the only one that
@@ -22,8 +22,8 @@ name: factory-portal
 #   the same artifact goes to factory-production and is compared again,
 #   without any credential, the way a visitor reads it.
 #
-# Until both Environments are set up, runs end green in "waiting" state
-# without touching Cloudflare. "Run workflow" does the same on demand.
+# Until both Environments are set up and /dashboard/ is the monitor wired to
+# real data, runs end green in "waiting" state without touching Cloudflare. "Run workflow" does the same on demand.
 
 on:
   workflow_run:
@@ -176,7 +176,7 @@ jobs:
           PRODUCTION_BUILD: ${{ needs.production-settings.outputs.served_build }}
         run: >
           python3 deploy/factory_portal_pages.py build --sha "$SHA" --out "$RUNNER_TEMP/portal"
-          --production-sha "$PRODUCTION_SHA" --production-build "$PRODUCTION_BUILD"
+          --production-sha "$PRODUCTION_SHA" --production-build "$PRODUCTION_BUILD" --event "$EVENT"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: steps.build.outputs.current == 'false'
