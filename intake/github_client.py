@@ -43,10 +43,11 @@ class IssueRef:
 
 def issue_ref_from_url(url: object) -> IssueRef:
     """ブラウザへリンクとして返す前に、GitHub の Issue の URL であることを確かめる。"""
-    match = ISSUE_URL_RE.match(url.strip()) if isinstance(url, str) else None
+    text = url.strip() if isinstance(url, str) else ""
+    match = ISSUE_URL_RE.match(text)
     if not match:
         raise IntakeError("github_bad_response", "GitHub から想定外の応答がありました。", 502, f"url={url!r}")
-    return IssueRef(int(match.group(1)), url.strip())
+    return IssueRef(int(match.group(1)), text)
 
 
 def _since_param(since_epoch: float) -> str:

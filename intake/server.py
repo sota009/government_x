@@ -32,7 +32,7 @@ def make_handler(service: IntakeService, dry_run: bool, log: Callable[[str], Non
 
         # --- 共通 ----------------------------------------------------------
         def _allowed_hosts(self) -> set[str]:
-            port = self.server.server_address[1]
+            port = self.connection.getsockname()[1]  # 受け付けた接続のローカル側＝待ち受けポート
             return {f"127.0.0.1:{port}", f"localhost:{port}"}
 
         def _send(self, status: int, body: bytes, content_type: str) -> None:

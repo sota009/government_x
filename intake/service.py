@@ -75,7 +75,7 @@ class IntakeService:
 
     # --- 2. Issue 作成 -----------------------------------------------------
     def create(self, request_id: object) -> dict:
-        if not is_request_id(request_id):
+        if not isinstance(request_id, str) or not is_request_id(request_id):
             raise IntakeError("bad_request", "受付番号が正しくありません。もう一度整形からやり直してください。")
         with self._store.lock(request_id):
             record = self._store.get(request_id)
