@@ -144,11 +144,13 @@ class Coordinator:
         # The request form: found by its labels, whoever opened it; kept only for the allowed requesters.
         forms = {i["number"]: i for i in gh.open_form_items() if rules.form_candidate(i, cfg.requesters)}
         requests = {n: i for n, i in forms.items() if rules.form_request(i, cfg.requesters)}
+        # An issue of the form never passes as a legacy source, whoever opened it: its body can be edited by
+        # the requester and by collaborators, so it counts only as the spec the operator recorded (below).
         sources = {i["number"]: i for i in issues
-                   if i["number"] not in requests and rules.source_kind(i, cfg.login)}
+                   if i["number"] not in forms and rules.source_kind(i, cfg.login)}
         accepted = set()  # form issues whose spec the operator recorded: implemented like any source issue
         for n, i in forms.items():
-            if n not in requests and n not in sources and self._form_accepted(i):
+            if n not in requests and self._form_accepted(i):
                 sources[n] = i
                 accepted.add(f"form:{n}")
         fixes = {}  # PR number -> its open fix issues
@@ -209,18 +211,21 @@ class Coordinator:
         """This form issue holds a spec, and the operator account recorded that it wrote it.
 
         The marker in the body alone proves nothing (the requester can type one). What counts is the
-        operator's own comment naming the same id. Unreadable comments mean "not this pass", never "yes"."""
+        operator's own comment naming the same id and the fingerprint of this very body: a spec that was
+        edited after the operator wrote it has no such record and is left alone.
+        Unreadable comments mean "not this pass", never "yes"."""
         n, request_id = issue["number"], rules.accepted_request_id(issue, self.cfg.requesters)
         if request_id is None:
             return False
-        entry = self.state.entry("form", n, request_id)
+        spec = rules.spec_digest(issue.get("body"))
+        entry = self.state.entry("form", n, f"{request_id}:{spec}")
         if not entry.get("accepted"):
             try:
                 comments = self.gh.issue_comments(n)
             except Exception as exc:
                 self.log(f"issue #{n} の受付の記録を読めませんでした（次の巡回で見直します）: {type(exc).__name__}")
                 return False
-            entry["accepted"] = rules.has_marker(comments, self.cfg.login, rules.accept_marker(n, request_id))
+            entry["accepted"] = rules.has_marker(comments, self.cfg.login, rules.accept_marker(n, request_id, spec))
         return entry["accepted"]
 
     def _form(self, issue):
@@ -228,8 +233,8 @@ class Coordinator:
 
         Order of the two writes: first the operator's record (which request id this issue was accepted
         under, with the request as submitted), then the new title and body. Stopping between them leaves
-        the request as it was and the next pass finishes it; the id depends only on the issue and its text,
-        so the record is written once. After the body is replaced the issue is a source issue, not a request."""
+        the request as it was and the next pass finishes it; the id depends only on the issue and its text and
+        the formatted result is kept locally, so the record is written once. After the body is replaced the issue is a source issue, not a request."""
         cfg, n, body = self.cfg, issue["number"], issue.get("body") or ""
         key = rules.digest(body)
         entry = self.state.entry("issue", n, key)
@@ -265,9 +270,10 @@ class Coordinator:
         still = dict(issue, state=now["state"], body=now["body"], labels=now["labels"])
         if (now["body"] or "").strip() != body.strip() or not rules.form_request(still, cfg.requesters):
             return "changed", "整形のあいだに Issue が変わりました。次の巡回で見直します"
-        marker = rules.accept_marker(n, view["request_id"])
+        spec = rules.spec_digest(view["body"])
+        marker = rules.accept_marker(n, view["request_id"], spec)
         if not rules.has_marker(self.gh.issue_comments(n) if comments is None else comments, cfg.login, marker):
-            self.gh.comment(n, rules.accept_comment(n, view["request_id"], request.text))
+            self.gh.comment(n, rules.accept_comment(n, view["request_id"], spec, request.text))
         self.gh.edit_issue(n, view["title"], view["body"])  # title and body only: labels and creator are not sent
         return "normalized", view["request_id"]
 
