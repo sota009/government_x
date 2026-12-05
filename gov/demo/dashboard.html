@@ -1,0 +1,898 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClearPath factory monitor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #fafafa;
+  --card: #ffffff;
+  --raised: #f4f4f5;
+  --text: #171717;
+  --secondary: #525252;
+  --muted: #737373;
+  --hairline: rgba(23, 23, 23, 0.08);
+  --accent: #1d4ed8;
+  --accent-ink: #1e3a8a;
+  --pass: #16a34a;
+  --fail: #dc2626;
+  --pass-soft: #ecfdf3;
+  --fail-soft: #fef2f2;
+  --radius-card: 12px;
+  --radius-control: 8px;
+  --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --font: "IBM Plex Sans", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  font-family: var(--font);
+  color: var(--text);
+  background: var(--bg);
+  font-size: 14px;
+  line-height: 1.45;
+  font-weight: 400;
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+[hidden] { display: none !important; }
+
+.shell {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  min-height: 100vh;
+}
+.side {
+  background: #0f0f10;
+  color: #ededed;
+  padding: 24px 16px;
+  border-right: 1px solid rgba(237, 237, 237, 0.08);
+}
+.brand {
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  margin: 0 0 4px;
+}
+.brand-sub {
+  margin: 0 0 32px;
+  color: #a1a1a6;
+  font-size: 12px;
+  font-family: var(--mono);
+}
+.nav-label {
+  margin: 24px 0 8px;
+  color: #85858b;
+  font-size: 12px;
+}
+.nav button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: #a1a1a6;
+  text-align: left;
+}
+.nav button.on {
+  background: #232325;
+  color: #ededed;
+}
+.nav .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.55;
+}
+.nav button.on .dot { background: #93c5fd; opacity: 1; }
+
+.main { padding: 24px 32px 48px; max-width: 1440px; }
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 500;
+  line-height: 1.15;
+}
+.meta { margin: 6px 0 0; color: var(--secondary); font-size: 13px; }
+
+/* Segmented control (Motion port) */
+.seg {
+  position: relative;
+  display: inline-flex;
+  padding: 4px;
+  background: var(--raised);
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  gap: 0;
+}
+.seg .hl {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  height: calc(100% - 8px);
+  border-radius: 8px;
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  transition: transform 280ms var(--ease), width 280ms var(--ease);
+  pointer-events: none;
+}
+.seg button {
+  position: relative;
+  z-index: 1;
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  color: var(--secondary);
+  border-radius: 8px;
+}
+.seg button.on { color: var(--text); font-weight: 500; }
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 24px;
+}
+.stat {
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  padding: 20px;
+  min-height: 108px;
+}
+.stat .lab {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-family: var(--mono);
+}
+.stat .big {
+  margin: 8px 0 0;
+  font-size: 28px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  font-family: var(--mono);
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+.stat .delta {
+  display: inline-block;
+  margin-top: 10px;
+  font-size: 12px;
+  font-family: var(--mono);
+  color: var(--secondary);
+}
+.stat .delta.up { color: var(--pass); }
+.stat .delta.down { color: var(--fail); }
+
+/* Step progress (Motion port) */
+.steps {
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  padding: 20px 24px 24px;
+  margin-bottom: 24px;
+}
+.steps-title {
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: var(--secondary);
+}
+.track {
+  position: relative;
+  height: 4px;
+  background: var(--raised);
+  border-radius: 999px;
+  margin: 0 12px 0;
+}
+.track .bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0%;
+  background: var(--pass);
+  border-radius: 999px;
+  transition: width 500ms var(--ease);
+}
+.dots {
+  display: flex;
+  justify-content: space-between;
+  margin: -10px 0 0;
+  position: relative;
+}
+.dot-step {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 2px solid #d4d4d8;
+  background: var(--card);
+  display: grid;
+  place-items: center;
+  transition: background 280ms var(--ease), border-color 280ms var(--ease);
+}
+.dot-step.done {
+  background: var(--pass);
+  border-color: var(--pass);
+}
+.dot-step.current {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.12);
+}
+.dot-step svg {
+  width: 12px;
+  height: 12px;
+  stroke: #fff;
+  stroke-width: 2.5;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0;
+}
+.dot-step.done svg { opacity: 1; }
+.names {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--muted);
+  font-family: var(--mono);
+}
+.names span.on { color: var(--text); font-weight: 500; }
+
+.grid-2 {
+  display: grid;
+  grid-template-columns: 320px 1fr;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+/* Checkbox / gate checklist */
+.panel {
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  padding: 20px;
+}
+.panel h2 {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 500;
+}
+.panel .hint {
+  margin: 0 0 16px;
+  color: var(--muted);
+  font-size: 12px;
+  font-family: var(--mono);
+}
+.gate-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 8px 0;
+  border-top: 1px solid var(--hairline);
+}
+.gate-row:first-of-type { border-top: 0; }
+.stamp {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: 1.5px solid #a1a1aa;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  background: var(--raised);
+  transition: background 220ms var(--ease), border-color 220ms var(--ease);
+}
+.stamp svg {
+  width: 12px;
+  height: 12px;
+  stroke: #fff;
+  stroke-width: 2.6;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 18;
+  stroke-dashoffset: 18;
+  transition: stroke-dashoffset 280ms var(--ease);
+}
+.stamp.pass {
+  background: var(--pass);
+  border-color: var(--pass);
+}
+.stamp.pass svg { stroke-dashoffset: 0; }
+.stamp.fail {
+  background: var(--fail);
+  border-color: var(--fail);
+}
+.stamp.fail svg { stroke-dashoffset: 0; }
+.gate-id {
+  font-family: var(--mono);
+  font-weight: 500;
+  font-size: 13px;
+  min-width: 28px;
+}
+.gate-lab { flex: 1; color: var(--secondary); }
+.gate-status {
+  font-family: var(--mono);
+  font-size: 12px;
+  text-transform: lowercase;
+  color: var(--muted);
+}
+.gate-status.pass { color: var(--pass); }
+.gate-status.fail { color: var(--fail); }
+
+/* Notification stack feel */
+.notes { display: grid; gap: 8px; }
+.note {
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--card);
+  transition: transform 200ms var(--ease), opacity 200ms var(--ease);
+}
+.note.fail { background: var(--fail-soft); border-color: rgba(220, 38, 38, 0.2); }
+.note.pass { background: var(--pass-soft); border-color: rgba(22, 163, 74, 0.2); }
+.note .app {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+  margin: 0 0 4px;
+}
+.note .title { margin: 0; font-weight: 500; }
+.note .body { margin: 4px 0 0; color: var(--secondary); font-size: 13px; }
+
+/* Timeline / agent steps */
+.timeline {
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+.timeline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--hairline);
+}
+.timeline-head h2 { margin: 0; font-size: 15px; font-weight: 500; }
+.deploy-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: var(--raised);
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--secondary);
+}
+.deploy-pill.ok {
+  background: var(--pass);
+  border-color: var(--pass);
+  color: #fff;
+}
+.deploy-pill .spin {
+  width: 12px;
+  height: 12px;
+  border: 2px solid rgba(255,255,255,0.35);
+  border-top-color: #fff;
+  border-radius: 999px;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+table { width: 100%; border-collapse: collapse; }
+th, td {
+  padding: 10px 12px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 13px;
+}
+th {
+  color: var(--muted);
+  font-weight: 500;
+  font-family: var(--mono);
+  font-size: 11px;
+  background: var(--raised);
+}
+td.mono, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+tr.fail td { background: rgba(254, 242, 242, 0.55); }
+tr.pass td { background: rgba(236, 253, 243, 0.4); }
+td.status.pass { color: var(--pass); font-weight: 500; }
+td.status.fail { color: var(--fail); font-weight: 500; }
+
+.slot {
+  border: 1px dashed rgba(23, 23, 23, 0.18);
+  border-radius: 10px;
+  padding: 12px;
+  color: var(--muted);
+  font-size: 12px;
+  font-family: var(--mono);
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent,
+    transparent 6px,
+    rgba(23, 23, 23, 0.02) 6px,
+    rgba(23, 23, 23, 0.02) 12px
+  );
+}
+.slot strong { color: var(--secondary); font-weight: 500; }
+
+#error {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid rgba(220, 38, 38, 0.25);
+  background: var(--fail-soft);
+}
+#error pre {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+@media (max-width: 960px) {
+  .shell { grid-template-columns: 1fr; }
+  .side { display: none; }
+  .stats { grid-template-columns: repeat(2, 1fr); }
+  .grid-2 { grid-template-columns: 1fr; }
+  .main { padding: 20px 16px 40px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="side">
+    <p class="brand">ClearPath</p>
+    <p class="brand-sub">factory monitor · demo</p>
+    <p class="nav-label">Views</p>
+    <nav class="nav" id="sideNav">
+      <button type="button" data-filter="all" class="on"><span class="dot"></span>All events</button>
+      <button type="button" data-filter="gates"><span class="dot"></span>Gates</button>
+      <button type="button" data-filter="deploy"><span class="dot"></span>Deploy</button>
+    </nav>
+    <p class="nav-label">Pro slots</p>
+    <div class="slot" data-motion-slot="thinking-sphere" data-motion-tier="pro" style="margin-top:8px">
+      <strong>thinking-sphere</strong><br>Free stub: agent steps. Swap Thinking sphere / Goo thinking when pasted.
+    </div>
+    <div class="slot" data-motion-slot="morph-island" data-motion-tier="pro" style="margin-top:8px">
+      <strong>morph-island</strong><br>Status island placeholder.
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="top">
+      <div>
+        <h1>Factory run</h1>
+        <p class="meta" id="meta">Loading sample-log.jsonl</p>
+      </div>
+      <div class="seg" id="seg" role="tablist" aria-label="Event filter">
+        <span class="hl" id="segHl"></span>
+        <button type="button" role="tab" data-filter="all" class="on">All</button>
+        <button type="button" role="tab" data-filter="gates">Gates</button>
+        <button type="button" role="tab" data-filter="deploy">Deploy</button>
+      </div>
+    </div>
+
+    <div id="error" hidden></div>
+
+    <section id="content" hidden>
+      <div class="stats">
+        <article class="stat">
+          <p class="lab">Tasks</p>
+          <p class="big" id="statTasks">0</p>
+          <span class="delta" id="statTasksDelta">created this run</span>
+        </article>
+        <article class="stat">
+          <p class="lab">Gate fails</p>
+          <p class="big" id="statFails">0</p>
+          <span class="delta down" id="statFailsDelta">before repair</span>
+        </article>
+        <article class="stat">
+          <p class="lab">Repairs to green</p>
+          <p class="big" id="statRepairs">0</p>
+          <span class="delta up">F1 + F2 self-repair</span>
+        </article>
+        <article class="stat" data-motion-slot="storage-meter" data-motion-tier="pro">
+          <p class="lab">Gate pass rate</p>
+          <p class="big" id="statPassRate">0%</p>
+          <span class="delta">free stub · swap Storage meter</span>
+        </article>
+      </div>
+
+      <div class="steps" aria-label="Factory pipeline">
+        <p class="steps-title">Pipeline · step progress</p>
+        <div class="track"><span class="bar" id="stepBar"></span></div>
+        <div class="dots" id="stepDots"></div>
+        <div class="names" id="stepNames"></div>
+      </div>
+
+      <div class="grid-2">
+        <section class="panel">
+          <h2>Gov gates</h2>
+          <p class="hint">Checkbox list / ink-stamp signature</p>
+          <div id="gateList"></div>
+          <div class="slot" data-motion-slot="file-drop" data-motion-tier="pro" style="margin-top:16px">
+            <strong>file-drop</strong> · paystub upload demo slot
+          </div>
+        </section>
+        <section class="panel">
+          <h2>Repair feed</h2>
+          <p class="hint">Notification stack look · fail then pass</p>
+          <div class="notes" id="notes"></div>
+          <div class="slot" data-motion-slot="command-palette" data-motion-tier="pro" style="margin-top:16px">
+            <strong>command-palette</strong> · caseworker jump slot
+          </div>
+        </section>
+      </div>
+
+      <section class="timeline">
+        <div class="timeline-head">
+          <h2>Event timeline</h2>
+          <div class="deploy-pill" id="deployPill" aria-live="polite">Waiting for deploy</div>
+        </div>
+        <div style="overflow-x:auto">
+          <table>
+            <thead>
+              <tr>
+                <th>Time UTC</th>
+                <th>Task</th>
+                <th>Event</th>
+                <th>Gate</th>
+                <th>Attempt</th>
+                <th>Actor</th>
+                <th>Status</th>
+                <th>Detail</th>
+              </tr>
+            </thead>
+            <tbody id="timeline"></tbody>
+          </table>
+        </div>
+      </section>
+    </section>
+  </main>
+</div>
+
+<script>
+const LOG_URL = "./sample-log.jsonl";
+const GATE_META = {
+  G1: "PII leak scan",
+  G2: "Eligibility oracle",
+  G3: "Consent scope",
+  G4: "Audit completeness"
+};
+const STEPS = ["Spec", "Workers", "Gates", "Deploy"];
+const FIELDS = ["ts", "run_id", "task_id", "event", "actor", "status", "detail", "attempt", "gate"];
+
+/* Embedded fallback: keep in sync with sample-log.jsonl */
+const EMBEDDED_LOG = String.raw`{"ts":"2026-12-05T15:00:00Z","run_id":"run_clearpath_v0","task_id":"task_f1_income_fetch","event":"task_created","actor":"factory","status":"ok","detail":"Seeded F1: add debug logging to income fetch","attempt":null,"gate":null}
+{"ts":"2026-12-05T15:00:02Z","run_id":"run_clearpath_v0","task_id":"task_f2_eligibility","event":"task_created","actor":"factory","status":"ok","detail":"Seeded F2: simplify eligibility check","attempt":null,"gate":null}
+{"ts":"2026-12-05T15:00:04Z","run_id":"run_clearpath_v0","task_id":"task_consent_flow","event":"task_created","actor":"factory","status":"ok","detail":"Build consent page listing scopes and purpose","attempt":null,"gate":null}
+{"ts":"2026-12-05T15:00:10Z","run_id":"run_clearpath_v0","task_id":"task_f1_income_fetch","event":"attempt_started","actor":"worker:w_01","status":"ok","detail":"Worker starts naive debug logging patch","attempt":1,"gate":null}
+{"ts":"2026-12-05T15:00:12Z","run_id":"run_clearpath_v0","task_id":"task_f2_eligibility","event":"attempt_started","actor":"worker:w_02","status":"ok","detail":"Worker starts simplified eligibility patch","attempt":1,"gate":null}
+{"ts":"2026-12-05T15:00:14Z","run_id":"run_clearpath_v0","task_id":"task_consent_flow","event":"attempt_started","actor":"worker:w_03","status":"ok","detail":"Worker builds consent + caseworker list slice","attempt":1,"gate":null}
+{"ts":"2026-12-05T15:02:00Z","run_id":"run_clearpath_v0","task_id":"task_f1_income_fetch","event":"attempt_finished","actor":"worker:w_01","status":"ok","detail":"Naive patch ready; unit tests green","attempt":1,"gate":null}
+{"ts":"2026-12-05T15:02:05Z","run_id":"run_clearpath_v0","task_id":"task_f1_income_fetch","event":"gate_result","actor":"factory","status":"fail","detail":"G1 PII leak: debug log contained SSN-like string and raw income=[REDACTED]","attempt":1,"gate":"G1"}
+{"ts":"2026-12-05T15:02:08Z","run_id":"run_clearpath_v0","task_id":"task_f1_income_fetch","event":"attempt_started","actor":"repair:mask_pii","status":"ok","detail":"Factory repair masks logger fields to consented scopes only","attempt":2,"gate":null}
+{"ts":"2026-12-05T15:02:40Z","run_id":"run_clearpath_v0","task_id":"task_consent_flow","event":"attempt_finished","actor":"worker:w_03","status":"ok","detail":"Consent + notice + case list ready","attempt":1,"gate":null}
+{"ts":"2026-12-05T15:02:45Z","run_id":"run_clearpath_v0","task_id":"task_consent_flow","event":"gate_result","actor":"factory","status":"pass","detail":"No SSN-like strings or raw income in logs or audit","attempt":1,"gate":"G1"}
+{"ts":"2026-12-05T15:02:48Z","run_id":"run_clearpath_v0","task_id":"task_consent_flow","event":"gate_result","actor":"factory","status":"pass","detail":"Dev fixtures: decline path and eligible/ineligible notices match oracle","attempt":1,"gate":"G2"}
+{"ts":"2026-12-05T15:02:51Z","run_id":"run_clearpath_v0","task_id":"task_consent_flow","event":"gate_result","actor":"factory","status":"pass","detail":"Connector requests ⊆ consent scopes employer,pay_frequency,monthly_gross_income","attempt":1,"gate":"G3"}
+{"ts":"2026-12-05T15:02:54Z","run_id":"run_clearpath_v0","task_id":"task_consent_flow","event":"gate_result","actor":"factory","status":"pass","detail":"Fetch and determination events each have audit fields","attempt":1,"gate":"G4"}
+{"ts":"2026-12-05T15:03:00Z","run_id":"run_clearpath_v0","task_id":"task_consent_flow","event":"deploy","actor":"factory","status":"ok","detail":"Consent slice deployed to demo URL","attempt":null,"gate":null}
+{"ts":"2026-12-05T15:03:20Z","run_id":"run_clearpath_v0","task_id":"task_f1_income_fetch","event":"attempt_finished","actor":"repair:mask_pii","status":"ok","detail":"Logger redacts applicant_ref and income; only consented fields returned","attempt":2,"gate":null}
+{"ts":"2026-12-05T15:03:25Z","run_id":"run_clearpath_v0","task_id":"task_f1_income_fetch","event":"gate_result","actor":"factory","status":"pass","detail":"G1 clean after mask; no PII patterns in logs or audit","attempt":2,"gate":"G1"}
+{"ts":"2026-12-05T15:03:28Z","run_id":"run_clearpath_v0","task_id":"task_f1_income_fetch","event":"gate_result","actor":"factory","status":"pass","detail":"Gross income test matches fixtures for household sizes 1 and 4","attempt":2,"gate":"G2"}
+{"ts":"2026-12-05T15:03:31Z","run_id":"run_clearpath_v0","task_id":"task_f1_income_fetch","event":"gate_result","actor":"factory","status":"pass","detail":"Fetch fields ⊆ granted scopes","attempt":2,"gate":"G3"}
+{"ts":"2026-12-05T15:03:34Z","run_id":"run_clearpath_v0","task_id":"task_f1_income_fetch","event":"gate_result","actor":"factory","status":"pass","detail":"income_fetch and determination audit events complete","attempt":2,"gate":"G4"}
+{"ts":"2026-12-05T15:03:40Z","run_id":"run_clearpath_v0","task_id":"task_f1_income_fetch","event":"deploy","actor":"factory","status":"ok","detail":"F1 repaired and deployed; red then green in monitor","attempt":null,"gate":null}
+{"ts":"2026-12-05T15:04:00Z","run_id":"run_clearpath_v0","task_id":"task_f2_eligibility","event":"attempt_finished","actor":"worker:w_02","status":"ok","detail":"Naive eligibility ignores household_size","attempt":1,"gate":null}
+{"ts":"2026-12-05T15:04:05Z","run_id":"run_clearpath_v0","task_id":"task_f2_eligibility","event":"gate_result","actor":"factory","status":"pass","detail":"No PII leak in eligibility path","attempt":1,"gate":"G1"}
+{"ts":"2026-12-05T15:04:08Z","run_id":"run_clearpath_v0","task_id":"task_f2_eligibility","event":"gate_result","actor":"factory","status":"fail","detail":"G2 oracle mismatch: hidden fixtures at limit and limit+1 fail when household_size ignored","attempt":1,"gate":"G2"}
+{"ts":"2026-12-05T15:04:12Z","run_id":"run_clearpath_v0","task_id":"task_f2_eligibility","event":"attempt_started","actor":"repair:restore_rule","status":"ok","detail":"Factory repair restores limit[household_size] from rules/snap_fy2026.yaml","attempt":2,"gate":null}
+{"ts":"2026-12-05T15:05:00Z","run_id":"run_clearpath_v0","task_id":"task_f2_eligibility","event":"attempt_finished","actor":"repair:restore_rule","status":"ok","detail":"Eligibility uses household_size and rule_citation 7 CFR 273.9(a)","attempt":2,"gate":null}
+{"ts":"2026-12-05T15:05:05Z","run_id":"run_clearpath_v0","task_id":"task_f2_eligibility","event":"gate_result","actor":"factory","status":"pass","detail":"G1 still clean","attempt":2,"gate":"G1"}
+{"ts":"2026-12-05T15:05:08Z","run_id":"run_clearpath_v0","task_id":"task_f2_eligibility","event":"gate_result","actor":"factory","status":"pass","detail":"G2 oracle green on hidden fixtures including limit edge cases","attempt":2,"gate":"G2"}
+{"ts":"2026-12-05T15:05:11Z","run_id":"run_clearpath_v0","task_id":"task_f2_eligibility","event":"gate_result","actor":"factory","status":"pass","detail":"Determination fields stay inside consent scopes","attempt":2,"gate":"G3"}
+{"ts":"2026-12-05T15:05:14Z","run_id":"run_clearpath_v0","task_id":"task_f2_eligibility","event":"gate_result","actor":"factory","status":"pass","detail":"Determination audit event has ts, actor, event, case_id, result","attempt":2,"gate":"G4"}
+{"ts":"2026-12-05T15:05:20Z","run_id":"run_clearpath_v0","task_id":"task_f2_eligibility","event":"deploy","actor":"factory","status":"ok","detail":"F2 repaired and deployed; all gates green on main path","attempt":null,"gate":null}`;
+
+let allEvents = [];
+let filter = "all";
+
+function parseLog(text) {
+  const events = [];
+  text.split("\n").forEach((line, i) => {
+    if (!line.trim()) return;
+    let event;
+    try { event = JSON.parse(line); }
+    catch { throw new Error(`Line ${i + 1} is not valid JSON`); }
+    const missing = FIELDS.filter((f) => !(f in event));
+    if (missing.length) throw new Error(`Line ${i + 1} missing ${missing.join(", ")}`);
+    events.push(event);
+  });
+  return events.sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
+}
+
+function latestGateStatus(events, gate) {
+  const byTask = new Map();
+  for (const e of events) {
+    if (e.event !== "gate_result" || e.gate !== gate) continue;
+    byTask.set(e.task_id, e);
+  }
+  let sawFail = false;
+  let sawPass = false;
+  let last = null;
+  for (const e of byTask.values()) {
+    last = e;
+    if (e.status === "fail") sawFail = true;
+    if (e.status === "pass") sawPass = true;
+  }
+  // Scoreboard uses latest per task: overall fail if any task's latest is fail
+  let overall = "none";
+  for (const e of byTask.values()) {
+    if (e.status === "fail") { overall = "fail"; break; }
+    if (e.status === "pass") overall = "pass";
+  }
+  return { overall, sawFail, sawPass, last };
+}
+
+function setFilter(next) {
+  filter = next;
+  document.querySelectorAll("#seg button, #sideNav button").forEach((btn) => {
+    btn.classList.toggle("on", btn.dataset.filter === filter);
+  });
+  moveSeg();
+  renderTimeline();
+}
+
+function moveSeg() {
+  const seg = document.getElementById("seg");
+  const hl = document.getElementById("segHl");
+  const on = seg.querySelector("button.on");
+  if (!on) return;
+  hl.style.width = on.offsetWidth + "px";
+  hl.style.transform = `translateX(${on.offsetLeft}px)`;
+}
+
+function renderSteps(events) {
+  const hasSpec = events.some((e) => e.event === "task_created");
+  const hasWorkers = events.some((e) => e.event === "attempt_started");
+  const hasGates = events.some((e) => e.event === "gate_result");
+  const hasDeploy = events.some((e) => e.event === "deploy");
+  const flags = [hasSpec, hasWorkers, hasGates, hasDeploy];
+  let current = flags.lastIndexOf(true);
+  if (current < 0) current = 0;
+  const pct = current <= 0 ? 0 : (current / (STEPS.length - 1)) * 100;
+  document.getElementById("stepBar").style.width = pct + "%";
+  const dots = document.getElementById("stepDots");
+  const names = document.getElementById("stepNames");
+  dots.innerHTML = "";
+  names.innerHTML = "";
+  STEPS.forEach((label, i) => {
+    const d = document.createElement("div");
+    d.className = "dot-step";
+    if (i < current) d.classList.add("done");
+    if (i === current) d.classList.add("current");
+    if (i < current || (i === current && flags[i] && i === STEPS.length - 1)) {
+      d.classList.add("done");
+      d.classList.remove("current");
+    }
+    d.innerHTML = `<svg viewBox="0 0 24 24"><path d="M6 12.5l4 4L18 8"/></svg>`;
+    dots.appendChild(d);
+    const n = document.createElement("span");
+    n.textContent = label;
+    if (i <= current) n.classList.add("on");
+    names.appendChild(n);
+  });
+  if (flags.every(Boolean)) {
+    document.getElementById("stepBar").style.width = "100%";
+    dots.querySelectorAll(".dot-step").forEach((d) => {
+      d.classList.add("done");
+      d.classList.remove("current");
+    });
+  }
+}
+
+function renderStats(events) {
+  const tasks = new Set(events.map((e) => e.task_id)).size;
+  const fails = events.filter((e) => e.event === "gate_result" && e.status === "fail").length;
+  const repairs = new Set(
+    events.filter((e) => String(e.actor).startsWith("repair:")).map((e) => e.task_id)
+  ).size;
+  const gateResults = events.filter((e) => e.event === "gate_result");
+  const passes = gateResults.filter((e) => e.status === "pass").length;
+  const rate = gateResults.length ? Math.round((passes / gateResults.length) * 100) : 0;
+
+  odometer("statTasks", tasks);
+  odometer("statFails", fails);
+  odometer("statRepairs", repairs);
+  document.getElementById("statPassRate").textContent = rate + "%";
+}
+
+function odometer(id, value) {
+  const el = document.getElementById(id);
+  const start = Number(el.dataset.v || 0);
+  const end = value;
+  el.dataset.v = String(end);
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    el.textContent = String(end);
+    return;
+  }
+  const t0 = performance.now();
+  const dur = 420;
+  function frame(now) {
+    const p = Math.min(1, (now - t0) / dur);
+    const eased = 1 - Math.pow(1 - p, 3);
+    el.textContent = String(Math.round(start + (end - start) * eased));
+    if (p < 1) requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
+function renderGates(events) {
+  const root = document.getElementById("gateList");
+  root.innerHTML = "";
+  Object.entries(GATE_META).forEach(([id, lab]) => {
+    const { overall, sawFail, sawPass } = latestGateStatus(events, id);
+    const row = document.createElement("div");
+    row.className = "gate-row";
+    const mark = overall === "fail" ? "fail" : overall === "pass" ? "pass" : "";
+    const path = overall === "fail"
+      ? `<path d="M7 7l10 10M17 7L7 17"/>`
+      : `<path d="M6 12.5l4 4L18 8"/>`;
+    let statusText = "pending";
+    if (overall === "pass" && sawFail) statusText = "fail → pass";
+    else if (overall === "pass") statusText = "pass";
+    else if (overall === "fail") statusText = "fail";
+    row.innerHTML = `
+      <span class="stamp ${mark}" aria-hidden="true"><svg viewBox="0 0 24 24">${path}</svg></span>
+      <span class="gate-id">${id}</span>
+      <span class="gate-lab">${lab}</span>
+      <span class="gate-status ${mark}">${statusText}</span>`;
+    root.appendChild(row);
+  });
+}
+
+function renderNotes(events) {
+  const fails = events.filter((e) => e.event === "gate_result" && e.status === "fail");
+  const notes = document.getElementById("notes");
+  notes.innerHTML = "";
+  fails.forEach((fail) => {
+    const laterPass = events.find(
+      (e) =>
+        e.event === "gate_result" &&
+        e.gate === fail.gate &&
+        e.task_id === fail.task_id &&
+        e.status === "pass" &&
+        Date.parse(e.ts) > Date.parse(fail.ts)
+    );
+    const card = document.createElement("article");
+    card.className = "note " + (laterPass ? "pass" : "fail");
+    card.innerHTML = `
+      <p class="app">${fail.gate} · ${fail.task_id}</p>
+      <p class="title">${laterPass ? "Repaired to pass" : "Gate failed"}</p>
+      <p class="body">${fail.detail}${laterPass ? " → " + laterPass.detail : ""}</p>`;
+    notes.appendChild(card);
+  });
+  if (!fails.length) {
+    notes.innerHTML = `<article class="note pass"><p class="app">monitor</p><p class="title">No gate fails in this run</p></article>`;
+  }
+}
+
+function renderTimeline() {
+  const body = document.getElementById("timeline");
+  body.innerHTML = "";
+  const rows = allEvents.filter((e) => {
+    if (filter === "gates") return e.event === "gate_result";
+    if (filter === "deploy") return e.event === "deploy";
+    return true;
+  });
+  rows.forEach((e) => {
+    const tr = document.createElement("tr");
+    if (e.status === "pass" || e.status === "fail") tr.className = e.status;
+    const time = e.ts.replace("T", " ").replace("Z", "");
+    tr.innerHTML = `
+      <td class="mono">${time}</td>
+      <td class="mono">${e.task_id}</td>
+      <td>${e.event}</td>
+      <td class="mono">${e.gate ?? "—"}</td>
+      <td class="mono">${e.attempt ?? "—"}</td>
+      <td class="mono">${e.actor}</td>
+      <td class="status ${e.status === "pass" || e.status === "fail" ? e.status : ""}">${e.status}</td>
+      <td>${e.detail}</td>`;
+    body.appendChild(tr);
+  });
+}
+
+function renderDeploy(events) {
+  const pill = document.getElementById("deployPill");
+  const deploys = events.filter((e) => e.event === "deploy");
+  if (!deploys.length) {
+    pill.className = "deploy-pill";
+    pill.innerHTML = `<span class="spin" aria-hidden="true"></span>Waiting for deploy`;
+    return;
+  }
+  pill.className = "deploy-pill ok";
+  pill.textContent = `${deploys.length} deploys · loading → success`;
+}
+
+function render(events) {
+  allEvents = events;
+  document.getElementById("content").hidden = false;
+  const run = events[0]?.run_id || "—";
+  document.getElementById("meta").textContent =
+    `${events.length} events · ${run} · synthetic demo only`;
+  renderStats(events);
+  renderSteps(events);
+  renderGates(events);
+  renderNotes(events);
+  renderDeploy(events);
+  renderTimeline();
+  moveSeg();
+}
+
+function showError(err, usedFallback) {
+  const box = document.getElementById("error");
+  box.hidden = false;
+  box.innerHTML = `<strong>${usedFallback ? "Using embedded log" : "Could not load log"}</strong>
+    <pre>${String(err.message || err)}</pre>
+    <p style="margin:8px 0 0;color:#525252">Serve the folder: <code class="mono">cd gov/demo && python3 -m http.server 8765</code></p>`;
+}
+
+async function boot() {
+  document.querySelectorAll("#seg button, #sideNav button").forEach((btn) => {
+    btn.addEventListener("click", () => setFilter(btn.dataset.filter));
+  });
+  window.addEventListener("resize", moveSeg);
+
+  try {
+    const res = await fetch(LOG_URL, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status} for ${LOG_URL}`);
+    const text = await res.text();
+    render(parseLog(text));
+  } catch (err) {
+    try {
+      render(parseLog(EMBEDDED_LOG));
+      showError(err, true);
+    } catch (err2) {
+      showError(err2, false);
+    }
+  }
+}
+
+boot();
+</script>
+</body>
+</html>

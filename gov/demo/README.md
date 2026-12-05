@@ -1,0 +1,53 @@
+# ClearPath demo kit
+
+Synthetic factory demo for ClearPath (consent-first SNAP income verification). Demo only. No real PII.
+
+## Files
+
+| File | Role |
+| --- | --- |
+| `script.md` | ~2 min English demo script + shot list |
+| `pitch.md` | Who pays + judge Q&A |
+| `sample-log.jsonl` | Synthetic factory events for the dashboard |
+| `dashboard.html` | Static gate scoreboard + red→green timeline |
+
+## Factory JSONL schema
+
+Main had no log contract when this pack landed. Each line is one JSON object:
+
+```json
+{
+  "ts": "ISO-8601",
+  "run_id": "run_…",
+  "task_id": "task_…",
+  "event": "task_created|attempt_started|attempt_finished|gate_result|deploy",
+  "actor": "factory|worker:w_01|repair:mask_pii",
+  "status": "ok|pass|fail",
+  "detail": "short human string",
+  "attempt": 1,
+  "gate": null
+}
+```
+
+Rules:
+
+- `gate` is `"G1"`…`"G5"` only when `event` is `gate_result`. Otherwise `null`.
+- `attempt` is an integer on `attempt_*` and `gate_result`. Otherwise `null`.
+- Logs must not contain SSN-like strings, full names, or raw income. Use `[REDACTED]` when referring to a caught leak.
+
+## Run the dashboard
+
+No build step.
+
+```bash
+cd gov/demo
+python3 -m http.server 8765
+```
+
+Open `http://127.0.0.1:8765/dashboard.html`.
+
+`dashboard.html` fetches `./sample-log.jsonl`. If fetch fails, it falls back to an embedded copy of the same events.
+
+## UI rules for workers
+
+See [`../design/UI.md`](../design/UI.md) for Motion component picks and the unslop pass.
