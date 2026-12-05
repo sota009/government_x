@@ -1,0 +1,117 @@
+"""受付の本体: 要求 → 整形（Claude Code）→ 確認 → GitHub Issue 作成。
+
+重複防止:
+- 要求の識別子は「作成先 + 正規化した要求文」のハッシュ。同じ要求は同じ識別子になる。
+- 識別子ごとのロックの中で状態を見てから動くので、並行送信でも整形・作成は1回だけ。
+- Issue 本文に識別子のマーカーを入れる。作成の結果が分からないまま失敗した場合
+  （タイムアウトなど）は、次の試行でまず GitHub 側を、最初の試行以降の Issue を
+  最後のページまで辿ってマーカーで探し、あればそれを使う。確認しきれなければ作成しない。
+"""
+from __future__ import annotations
+
+import threading
+import time
+from typing import Protocol
+
+from .errors import IntakeError
+from .formatter import Formatted, marker_for, render_issue_body
+from .github_client import IssueRef
+from .safety import (
+    MAX_REQUEST_CHARS,
+    MIN_REQUEST_CHARS,
+    find_secret_kinds,
+    normalize_request,
+    request_id_for,
+)
+from .store import Store, is_request_id
+
+
+class FormatterLike(Protocol):
+    def format(self, request_text: str) -> Formatted: ...
+
+
+class IssueClientLike(Protocol):
+    def create_issue(self, title: str, body: str) -> IssueRef: ...
+    def find_issue_by_marker(self, marker: str, since_epoch: float): ...
+
+
+class IntakeService:
+    def __init__(self, formatter: FormatterLike, issue_client: IssueClientLike, store: Store, scope: str,
+                 max_parallel_agents: int = 2):
+        self._formatter = formatter
+        self._client = issue_client
+        self._store = store
+        self._scope = scope  # 作成先を表す文字列（識別子の一部になる。ブラウザへは返さない）
+        self._agent_slots = threading.BoundedSemaphore(max_parallel_agents)
+
+    # --- 1. 整形 -----------------------------------------------------------
+    def prepare(self, text: object, public_ok: object) -> dict:
+        if public_ok is not True:
+            raise IntakeError("not_public", "公開してよい内容であることを確認し、チェックを入れてください。")
+        if not isinstance(text, str):
+            raise IntakeError("bad_request", "開発要求を入力してください。")
+        normalized = normalize_request(text)
+        if len(normalized) < MIN_REQUEST_CHARS:
+            raise IntakeError("too_short", f"開発要求は{MIN_REQUEST_CHARS}文字以上で入力してください。")
+        if len(normalized) > MAX_REQUEST_CHARS:
+            raise IntakeError("too_long", f"開発要求は{MAX_REQUEST_CHARS}文字以内で入力してください。")
+        kinds = find_secret_kinds(normalized)
+        if kinds:
+            raise IntakeError(
+                "secret_detected",
+                "資格情報らしき文字列（" + "・".join(kinds) + "）が含まれているため受け付けません。"
+                "公開可能な開発要求だけを入力してください。",
+            )
+        request_id = request_id_for(self._scope, normalized)
+        with self._store.lock(request_id):
+            record = self._store.get(request_id)
+            reused = record is not None
+            if record is None:
+                with self._agent_slots:
+                    formatted = self._formatter.format(normalized)
+                record = {"status": "formatted", "formatted": formatted.to_dict()}
+                self._store.put(request_id, record)
+        return self._view(request_id, record, reused)
+
+    # --- 2. Issue 作成 -----------------------------------------------------
+    def create(self, request_id: object) -> dict:
+        if not isinstance(request_id, str) or not is_request_id(request_id):
+            raise IntakeError("bad_request", "受付番号が正しくありません。もう一度整形からやり直してください。")
+        with self._store.lock(request_id):
+            record = self._store.get(request_id)
+            if record is None:
+                raise IntakeError("unknown_request", "この要求はまだ整形されていません。整形からやり直してください。", 404)
+            if record["status"] == "created":
+                return self._view(request_id, record, reused=True)
+            formatted = Formatted.from_dict(record["formatted"])
+            marker = marker_for(request_id)
+            issue = None
+            if record["status"] == "creating":
+                # 前回の試行の結果が分からない。先に GitHub 側を確認して二重作成を避ける。
+                # 確認できなければ例外になり、作成には進まない。
+                issue = self._client.find_issue_by_marker(marker, record["creating_since"])
+            recovered = issue is not None
+            if issue is None:
+                # 最初の試行の時刻を残す（後の確認はこの時刻以降の Issue を全部見る）。
+                record = dict(record, status="creating", creating_since=record.get("creating_since") or time.time())
+                self._store.put(request_id, record)
+                # 本文はサーバに保存した整形結果から組み立てる（ブラウザから本文は受け取らない）。
+                issue = self._client.create_issue(formatted.title, render_issue_body(formatted, request_id))
+            record = dict(record, status="created", issue=issue.to_dict())
+            self._store.put(request_id, record)
+        return self._view(request_id, record, reused=recovered)
+
+    def _view(self, request_id: str, record: dict, reused: bool) -> dict:
+        formatted = Formatted.from_dict(record["formatted"])
+        view = {
+            "request_id": request_id,
+            "status": "created" if record["status"] == "created" else "formatted",
+            "duplicate": reused,
+            "title": formatted.title,
+            "sections": {"goal": list(formatted.goal), "spec": list(formatted.spec), "done": list(formatted.done)},
+            "body": render_issue_body(formatted, request_id),
+            "issue": None,
+        }
+        if record["status"] == "created":
+            view["issue"] = IssueRef.from_dict(record["issue"]).to_dict()
+        return view
