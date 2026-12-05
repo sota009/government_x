@@ -14,7 +14,8 @@ answered by two things in app/:
             until the control is used.
 
 The manifest, the screen and (when the app declares the shared API)
-`app/service.json` must name the same procedures. A manifest or a file that is
+`app/service.json` (read with runner/service_contract.py, which owns that file
+and the API route) must name the same procedures. A manifest or a file that is
 a whole copy of one checked in under gov/ is refused: the demonstration's
 output is never passed off as a request's. Sharing a name or a procedure with
 a sample is not a copy and is allowed.
@@ -39,16 +40,15 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from gov.capabilities.loader import catalog_by_id
-from gov_api.contract import PROCEDURE_IDS, parse_service_config
+
+from .service_contract import API_CAPABILITY, KNOWN_PROCEDURES, SERVICE_PATH, ContractError, read_service
+from .service_contract import parse_service as parse_service_declaration
 
 CHECK = "gov-output"
 MANIFEST_FILE = "gov-manifest.json"  # below app/
 MANIFEST_PATH = "app/" + MANIFEST_FILE
-SERVICE_FILE = "service.json"  # below app/; its shape belongs to gov_api/contract.py
-SERVICE_PATH = "app/" + SERVICE_FILE
 SCREEN_FILE = "index.html"
 SCREEN_PATH = "app/" + SCREEN_FILE
-API_CAPABILITY = "citizen-agent-mcp"  # the catalog id whose procedures come from app/service.json
 MAX_MANIFEST_BYTES = 64_000
 MAX_SCREEN_BYTES = 200_000
 MAX_SHOWN = 12  # findings of one kind
@@ -268,14 +268,6 @@ def parse_manifest(raw: bytes) -> dict[str, Any]:
     return doc
 
 
-def parse_service(raw: bytes) -> dict[str, Any]:
-    """`app/service.json` as gov_api/contract.py accepts it (the one definition of its shape)."""
-    try:
-        return parse_service_config(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
-        raise OutputContractError("gov_api/contract.py の検証を通りません") from None
-
-
 def listed_capabilities(manifest: Mapping[str, Any]) -> list[str]:
     items = manifest.get("capabilities")
     return [i["id"] for i in items if isinstance(i, dict) and isinstance(i.get("id"), str)] if isinstance(items, list) else []
@@ -452,10 +444,9 @@ def _manifest_findings(app_dir: str, manifest: dict[str, Any]) -> list[str]:
         out.append(_finding(MANIFEST_PATH, f"agent_interface.tools は、capability {API_CAPABILITY} がないときは空の配列にします"))
     service = None
     try:
-        raw = _read_regular(os.path.join(app_dir, SERVICE_FILE), MAX_MANIFEST_BYTES)
-        service = parse_service(raw) if raw is not None else None
-    except OutputContractError as error:
-        out.append(_finding(SERVICE_PATH, f"{error}。手続きを照合できません"))
+        service = read_service(app_dir)  # the one reader of the declaration (runner/service_contract.py)
+    except ContractError:
+        out.append(_finding(SERVICE_PATH, "宣言として読めないため、手続きを照合できません"))
     if service is not None:
         if API_CAPABILITY not in capabilities:
             out.append(_finding(MANIFEST_PATH, f"{SERVICE_PATH} がありますが、capabilities に {API_CAPABILITY} がありません"))
@@ -569,7 +560,8 @@ def rules(selected_ids: Iterable[str], procedures: Sequence[str] | None = None) 
         f"`current_app_files` の `{MANIFEST_PATH}` がすでに持つ ID は残してよい。それ以外の ID は足さない。",
         "   - 選択された機能ごとに、下の「機能ごとの設定」のキーを同じ形で書く。選択されていない機能の設定は書かない。"
         f"`{_PLACEHOLDER_PREFIX}` で始まる値は仮の値なので、この Issue の手続きに置き換える。",
-        "   - `data_fields` と `consents` には、この画面が実際に扱う項目だけを書く（扱わなければ空の配列）。"
+        "   - `data_fields`・`consents`・`agent_interface.tools` は、ほかの規則が値を指定していればそれに従う。指定がなければ、"
+        "この画面が実際に扱う項目だけを書く（扱わなければ空の配列）。"
         + ("" if API_CAPABILITY in selected else "`agent_interface.tools` は空の配列にする。"),
         f"2. 画面 `{SCREEN_PATH}`: 住民が 1 回操作して結果を確かめられる 1 画面。画面を増やさない。",
         f"   - 選択された機能ごとに、その機能を表す要素へ `{ATTR_CAPABILITY}=\"<ID>\"` を付ける。"
@@ -584,7 +576,7 @@ def rules(selected_ids: Iterable[str], procedures: Sequence[str] | None = None) 
     if API_CAPABILITY in selected:
         lines.append(
             f"3. `{API_CAPABILITY}` の手続きの出所は `{SERVICE_PATH}`（行政手続き API の宣言。使える ID は "
-            + " / ".join(f'"{p}"' for p in PROCEDURE_IDS) + f"）。`{SERVICE_PATH}` を書くとき、`programs` には"
+            + " / ".join(f'"{p}"' for p in KNOWN_PROCEDURES) + f"）。`{SERVICE_PATH}` を書くとき、`programs` には"
             "その `procedures` と同じ ID を同じ順で書き、宣言に題名（workflows の title）があればその題名を画面に表示する。")
     if procedures:
         lines.append("   - この Issue が求める手続きは " + "、".join(f'"{p}"' for p in procedures)
@@ -637,10 +629,10 @@ def provenance(selected_ids: Iterable[str] | None, files: Mapping[str, bytes | N
     raw = files.get(SERVICE_PATH)
     if raw is not None:
         try:
-            doc = parse_service(raw)
+            doc = parse_service_declaration(raw)
             service.update(status="ok", version=doc["version"], procedures=list(doc["procedures"]),
                            titles={p: w["title"] for p, w in (doc.get("workflows") or {}).items()} or None)
-        except OutputContractError:
+        except ContractError:
             service["status"] = "invalid"
     out["service"] = service
     screen: dict[str, Any] = {"source": SCREEN_PATH, "sha256": _digest(files.get(SCREEN_PATH)), "status": "missing",

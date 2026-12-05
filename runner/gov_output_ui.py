@@ -1,24 +1,38 @@
 """Open a generated app in a real browser, operate it once, and see that a result appears.
 
-    python3 -m runner.gov_output_ui --app app [--browser /path/to/chromium]
+    python3 -m runner.gov_output_ui --app app [--browser /path/to/chromium] [--required]
 
 The static rules of runner/gov_output.py say that the screen has a control and
 an empty result region. Only a browser can tell that using the control fills
 the region. This is that check, for a person or a job that has Chromium:
 
+  0. Nothing is executed unless app/ passes the runner's fixed tests
+     (runner/checks.py: no fetch, XMLHttpRequest, WebSocket, external URL...)
+     and the static rules of runner/gov_output.py.
   1. app/ is copied to a temporary directory; the copy's index.html gets a
      probe script appended (the files under test are never changed).
-  2. Headless Chromium loads the copy from disk with every host name
-     unresolvable, so nothing can be fetched.
+  2. Headless Chromium loads the copy from disk. Its own sandbox stays on, no
+     host name resolves, every connection (loopback included) is sent to a
+     proxy address where nothing listens, and WebRTC may not open sockets of
+     its own. Its environment holds PATH and a temporary HOME only: no token.
   3. The probe uses each enabled `data-gov-action` control the way a resident
      would (a change on select/checkbox/radio, then a click on each button)
      and records the text of every `data-gov-result` region before and after.
   4. The run passes when no script error occurred and at least one region
      that was empty now has text.
 
-Exit codes: 0 passed, 1 failed, 2 not run (no browser found). "Not run" is
-not a pass. This executes generated JavaScript, which the runner's fixed
-tests never do: run it only on an app that already passed them.
+An app whose `gov-manifest.json` lists no capability (or that has none)
+declares no government screen: there is nothing to operate and the command
+says so and exits 0.
+
+Exit codes: 0 passed or nothing declared, 1 failed, 2 not run (no browser, or
+it could not start). "Not run" is not a pass: with `--required`, the form for
+a gate, it is exit 1.
+
+This executes generated JavaScript, which the runner's fixed tests never do.
+The flags above are a browser-level guard, not an operating-system sandbox:
+run it where a leak would cost nothing (a CI job without secrets), not next to
+credentials.
 """
 from __future__ import annotations
 
@@ -33,13 +47,19 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
-from .gov_output import ATTR_ACTION, ATTR_RESULT, SCREEN_FILE
+from .checks import run_fixed_checks
+from .gov_output import ATTR_ACTION, ATTR_RESULT, MANIFEST_FILE, SCREEN_FILE, listed_capabilities, parse_manifest, tree_findings
 
 PROBE_ATTRIBUTE = "data-gov-ui-probe"
 BROWSER_ENV = "GOV_OUTPUT_UI_BROWSER"
 _BROWSER_NAMES = ("chrome-headless-shell", "chromium", "chromium-browser", "google-chrome", "google-chrome-stable")
 _CACHES = ("Library/Caches/ms-playwright", ".cache/ms-playwright")  # below the home directory
 TIMEOUT_SECONDS = 60
+DEAD_PROXY = "127.0.0.1:9"  # the discard port: nothing listens, so every proxied connection is refused
+
+
+class BrowserUnavailable(RuntimeError):
+    """The browser could not be started or did not finish: the page was not judged."""
 
 PROBE = """
 <script>
@@ -133,45 +153,92 @@ def judge(probe: dict[str, Any] | None) -> list[str]:
     return problems
 
 
+def declares_screen(app_dir: str | os.PathLike[str]) -> bool:
+    """True when the app's manifest lists a capability (then gov_output requires the operable screen).
+    An unreadable manifest counts as declared: the static rules report it, nothing is waved through."""
+    try:
+        with open(os.path.join(os.fspath(app_dir), MANIFEST_FILE), "rb") as handle:
+            return bool(listed_capabilities(parse_manifest(handle.read(200_000))))
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+
+
+def static_problems(app_dir: str | os.PathLike[str]) -> list[str]:
+    """Why this app may not be executed: the fixed tests and the static screen rules, read-only."""
+    found, _ = run_fixed_checks(os.fspath(app_dir), node="")
+    return [str(f) for f in found] + tree_findings(app_dir)
+
+
+def browser_command(browser: str, profile: Path, url: str) -> list[str]:
+    return [
+        browser, "--headless", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+        "--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update",
+        "--disable-crash-reporter", f"--crash-dumps-dir={profile.parent / 'crashes'}",
+        "--host-resolver-rules=MAP * ~NOTFOUND",  # no host name resolves
+        f"--proxy-server={DEAD_PROXY}", "--proxy-bypass-list=<-loopback>",  # literal addresses and loopback go nowhere too
+        "--webrtc-ip-handling-policy=disable_non_proxied_udp", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        f"--user-data-dir={profile}", "--virtual-time-budget=5000", "--dump-dom", url,
+    ]
+
+
 def run(app_dir: str | os.PathLike[str], browser: str) -> tuple[list[str], dict[str, Any] | None]:
-    """(problems, probe) for one app directory. The directory itself is only read."""
+    """(problems, probe) for one app directory. The directory itself is only read.
+
+    Raises BrowserUnavailable when the browser did not produce a page: that is "not run", never a verdict."""
     source = Path(app_dir)
-    if not (source / SCREEN_FILE).is_file():
-        return [f"{SCREEN_FILE} がありません"], None
+    blocked = static_problems(source)
+    if blocked:
+        return ["静的な検査に合格していないため、ブラウザでは実行しません", *blocked[:10]], None
     with tempfile.TemporaryDirectory(prefix="gov-output-ui-") as tmp:
         copy = Path(tmp) / "app"
         shutil.copytree(source, copy, symlinks=False, ignore_dangling_symlinks=True)
         page = copy / SCREEN_FILE
         page.write_text(page.read_text(encoding="utf-8") + PROBE, encoding="utf-8")
-        command = [
-            browser, "--headless", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
-            "--host-resolver-rules=MAP * ~NOTFOUND",  # the page is local; no name resolves
-            f"--user-data-dir={Path(tmp) / 'profile'}", "--virtual-time-budget=5000", "--dump-dom",
-            page.as_uri(),
-        ]
+        home = Path(tmp) / "home"
+        home.mkdir()
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
+               "XDG_CACHE_HOME": str(home / ".cache"), "TMPDIR": tmp}
         try:
-            proc = subprocess.run(command, capture_output=True, text=True, timeout=TIMEOUT_SECONDS,
-                                  env={"PATH": os.environ.get("PATH", ""), "HOME": tmp})
+            proc = subprocess.run(browser_command(browser, Path(tmp) / "profile", page.as_uri()), capture_output=True,
+                                  text=True, timeout=TIMEOUT_SECONDS, env=env, cwd=tmp)
         except (OSError, subprocess.TimeoutExpired) as error:
-            return [f"ブラウザを実行できませんでした: {type(error).__name__}"], None
+            raise BrowserUnavailable(f"ブラウザを実行できませんでした: {type(error).__name__}") from None
     if proc.returncode != 0:
-        return [f"ブラウザが終了コード {proc.returncode} で終わりました"], None
+        said = " | ".join(line.strip()[:200] for line in proc.stderr.splitlines() if line.strip())[-600:]
+        raise BrowserUnavailable(f"ブラウザが終了コード {proc.returncode} で終わりました: {said}")
     probe = read_probe(proc.stdout)
     return judge(probe), probe
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python3 -m runner.gov_output_ui", description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(prog="python3 -m runner.gov_output_ui", description=(__doc__ or "").split("\n")[0])
     parser.add_argument("--app", default="app", help="確かめる app ディレクトリ")
     parser.add_argument("--browser", default="", help=f"Chromium の実行ファイル（既定: ${BROWSER_ENV}、PATH、Playwright のキャッシュ）")
+    parser.add_argument("--required", action="store_true", help="検査の関門として使う: 未実行（ブラウザがない・起動しない）を失敗にする")
     args = parser.parse_args(argv)
+
+    def report(status: str, problems: list[str], probe: dict[str, Any] | None = None) -> None:
+        print(json.dumps({"app": args.app, "status": status, "problems": problems, "probe": probe}, ensure_ascii=False, indent=1))
+
+    if not declares_screen(args.app):
+        report("not-declared", [])  # no government capability in app/: no screen is required, nothing to operate
+        return 0
+    not_run = ""
     browser = find_browser(args.browser)
     if browser is None:
-        print("NOT RUN: Chromium が見つかりません。これは合格ではありません", file=sys.stderr)
-        return 2
-    problems, probe = run(args.app, browser)
-    print(json.dumps({"app": args.app, "passed": not problems, "problems": problems, "probe": probe},
-                     ensure_ascii=False, indent=1))
+        not_run = "Chromium が見つかりません"
+    else:
+        try:
+            problems, probe = run(args.app, browser)
+        except BrowserUnavailable as error:
+            not_run = str(error)
+    if not_run:
+        report("not-run", [not_run])
+        print("NOT RUN: " + not_run + "（合格ではありません）", file=sys.stderr)
+        return 1 if args.required else 2
+    report("failed" if problems else "passed", problems, probe)
     return 1 if problems else 0
 
 

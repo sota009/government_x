@@ -3,21 +3,23 @@
 The "model outputs" here are built by `model_output` from a request's own name, capabilities and
 procedures. They stand for what a generator returns; nothing is read from gov/'s demonstration and
 nothing is written to this repository's app/. No network, no GitHub, no model."""
+import contextlib
+import io
 import json
 import os
+import pathlib
 import unittest
 
 from gov.capabilities.loader import catalog_by_id
-from gov_api import contract as service_contract
-from intake.capabilities import load_catalog, parse_capability_ids_from_body, render_capabilities_section
+from intake.capabilities import load_catalog, render_capabilities_section
 from runner import gov_output, gov_output_ui
 from runner.generator import build_prompts
 from runner.issue_spec import parse_issue_body
 from runner.safe_write import audit_tree, validate_plan, write_plan
+from runner.service_contract import declaration_findings, read_route, selected_capabilities
 from runner.tests.helpers import ISSUE_BODY, TempDirMixin
 
 GOV_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "gov")
-HAS_WORKFLOWS = hasattr(service_contract, "WORKFLOW_CONTRACT_VERSION")  # app/service.json version 2 (#52)
 
 
 def issue_body(capabilities, procedures=()):
@@ -117,8 +119,8 @@ class TwoRequestsTest(Case):
 
     def build(self, request, number):
         body = issue_body(request["capabilities"], request["programs"] if "service" in request else ())
-        selected = parse_capability_ids_from_body(body)  # the marker the intake wrote, not free text
-        rules = gov_output.rules(selected)
+        selected = selected_capabilities(body)  # the marker the intake wrote, as the runner reads it; not free text
+        rules = gov_output.rules(selected, read_route(body).procedures)
         system, user = build_prompts(number, request["name"], parse_issue_body(body), [], rules)
         root = os.path.join(self.tmp, f"issue-{number}")
         os.makedirs(root)
@@ -301,6 +303,15 @@ class ServiceTest(Case):
         self.edit(app, "service.json", lambda _t: '{"version": 1, "procedures": ["passport"]}')
         self.assertFinding(gov_output.tree_findings(app), "app/service.json", "照合できません")
 
+    def test_agrees_with_the_api_route_of_the_runner(self):
+        # the same candidate satisfies both this contract and the route's own rule (runner/service_contract.py)
+        body = issue_body(AGENT["capabilities"], AGENT["programs"])
+        route = read_route(body)
+        app = self.write(model_output(**AGENT))
+        self.assertEqual(declaration_findings(app, route, ["app/service.json"]), [])
+        self.assertEqual(gov_output.findings(app, selected_capabilities(body), route.procedures, base_manifest=None), [])
+        self.assertIn('"move-in"、"childbirth"', gov_output.rules(selected_capabilities(body), route.procedures))
+
     def test_a_declaration_needs_the_capability(self):
         app = self.write(model_output(NURSERY["name"], NURSERY["capabilities"], ["move-in"],
                                       service={"version": 1, "procedures": ["move-in"]}))
@@ -311,7 +322,6 @@ class ServiceTest(Case):
         app = self.write(model_output(AGENT["name"], AGENT["capabilities"], AGENT["programs"]))
         self.assertEqual(gov_output.tree_findings(app), [])
 
-    @unittest.skipUnless(HAS_WORKFLOWS, "app/service.json version 2 (#52) is not in this tree")
     def test_workflow_titles_of_version_2_are_shown_on_the_screen(self):
         service = {"version": 2, "procedures": ["move-in"],
                    "workflows": {"move-in": {"title": "転入の届出", "reuse": ["identity", "address"], "persist": []}}}
@@ -397,11 +407,40 @@ class UiProbeTest(Case):
         self.assertIsNone(gov_output_ui.read_probe("<html><body></body></html>"))
 
     def test_no_browser_is_not_a_pass(self):
-        self.assertIsNone(gov_output_ui.find_browser(environ={"PATH": self.tmp}, home=__import__("pathlib").Path(self.tmp)))
+        self.assertIsNone(gov_output_ui.find_browser(environ={"PATH": self.tmp}, home=pathlib.Path(self.tmp)))
         self.assertIsNone(gov_output_ui.find_browser(os.path.join(self.tmp, "missing")))
+
+    def test_nothing_is_executed_that_the_static_checks_refuse(self):
+        app = self.write(model_output(**NURSERY))
+        self.edit(app, "index.html", lambda t: t.replace("var chosen", 'fetch("x"); var chosen'))
+        problems, probe = gov_output_ui.run(app, os.path.join(self.tmp, "no-such-browser"))  # never started
+        self.assertIsNone(probe)
+        self.assertTrue(any("fetch()" in p for p in problems), problems)
+        self.assertTrue(gov_output_ui.declares_screen(app))
+
+    def test_command_as_a_gate(self):
+        missing = os.path.join(self.tmp, "no-such-browser")
+        static = os.path.join(self.tmp, "static")
+        os.makedirs(static)
+        with open(os.path.join(static, "index.html"), "w", encoding="utf-8") as fh:
+            fh.write("<!doctype html><title>t</title>")
+        app = self.write(model_output(**NURSERY))
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            # an app that declares no government capability has no screen to operate, browser or not
+            self.assertEqual(gov_output_ui.main(["--app", static, "--browser", missing, "--required"]), 0)
+            self.assertIn('"not-declared"', out.getvalue())
+            # a declared screen without a browser: not run, which a gate counts as failed
+            self.assertEqual(gov_output_ui.main(["--app", app, "--browser", missing]), 2)
+            self.assertEqual(gov_output_ui.main(["--app", app, "--browser", missing, "--required"]), 1)
+            # a manifest that cannot be read is not waved through as "nothing declared"
+            self.edit(app, "gov-manifest.json", lambda _t: "{")
+            self.assertEqual(gov_output_ui.main(["--app", app, "--browser", missing, "--required"]), 1)
+        self.assertIn(gov_output_ui.DEAD_PROXY, " ".join(gov_output_ui.browser_command("b", pathlib.Path(self.tmp), "file:///x")))
+        self.assertNotIn("--no-sandbox", gov_output_ui.browser_command("b", pathlib.Path(self.tmp), "file:///x"))
 
     @unittest.skipUnless(gov_output_ui.find_browser(), "no Chromium on this machine: the interaction was NOT run")
     def test_a_resident_operates_each_generated_screen_once_and_sees_a_result(self):
+        # A browser that is found but cannot start fails this test with what it said: it is not skipped.
         browser = gov_output_ui.find_browser()
         for number, request in enumerate((NURSERY, AGENT)):
             with self.subTest(request["name"]):
@@ -417,12 +456,17 @@ class UiProbeTest(Case):
                 self.assertIn("click:button", probe["operated"])
                 with open(os.path.join(app, "index.html"), "rb") as fh:
                     self.assertEqual(fh.read(), before)  # the files under test are not changed
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(gov_output_ui.main(["--app", app, "--browser", browser, "--required"]), 0)
+                self.assertIn('"passed"', out.getvalue())
         # a screen whose control does nothing fails in the browser although its markup is complete
         app = self.write(model_output(**NURSERY))
         self.edit(app, "index.html", lambda t: t.replace('addEventListener("click"', 'addEventListener("dblclick"'))
         self.assertEqual(gov_output.tree_findings(app), [])
         problems, _ = gov_output_ui.run(app, browser)
         self.assertTrue(any("空のまま" in p for p in problems), problems)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(gov_output_ui.main(["--app", app, "--browser", browser, "--required"]), 1)
 
 
 if __name__ == "__main__":
