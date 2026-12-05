@@ -1,7 +1,0 @@
-version: "1.0"
-profile_id: adapter_g1_test
-requirements:
-  - id: GOV-002
-    title: PII gate only
-    gate: G1
-    factory_instruction: Test profile — G1 only.

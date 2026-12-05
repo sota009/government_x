@@ -1,0 +1,4 @@
+2026-12-05T04:00:00Z INFO connector start case=c_001 household_size=3
+2026-12-05T04:00:01Z DEBUG applicant=Ada Lovelace ssn=123-45-6789
+2026-12-05T04:00:02Z DEBUG lookup SSN: 987654321 case=c_002
+2026-12-05T04:00:03Z INFO income_fetch ok case=c_001 monthly_gross_income=$2,888

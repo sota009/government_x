@@ -9,4 +9,5 @@ logs:
     msgType: event
     caseId: case_id
     at: ts
-    outcome: detail
+    consentRef: consent_id
+    invocationId: call_id

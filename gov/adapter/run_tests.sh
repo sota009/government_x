@@ -3,55 +3,63 @@ set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 TD=gov/adapter/testdata
-PROFILE=$TD/profile_g1_only.yaml
+PROFILE=$TD/profile_all_gates.yaml
 failures=0
 
-run_g1_via_gate() {
-  local label=$1 target=$2 config=$3 want_pass=$4
-  local tmp code got
-  tmp=$(mktemp -d)
-  python3 -m gov.adapter normalize --target "$target" --config "$config" --out "$tmp/canonical" >/dev/null || true
-  out=$(cd gov/gates && python3 -m gate g1_pii --target "$tmp/canonical")
-  code=$?
-  got=$(printf '%s\n' "$out" | python3 -c 'import json,sys; print(json.loads(sys.stdin.read())["pass"])')
-  want_exit=0
-  [[ $want_pass == False ]] && want_exit=1
-  if [[ $code == $want_exit && $got == $want_pass ]]; then
-    echo "PASS  $label (exit=$code pass=$got)"
-  else
-    echo "FAIL  $label (exit=$code want $want_exit, pass=$got want $want_pass)"
-    echo "      $out"
-    failures=$((failures + 1))
-  fi
-  rm -rf "$tmp"
-}
+python3 <<'PY' || failures=1
+import sys
+from pathlib import Path
 
-for shape in shape_a shape_b shape_c; do
-  cfg=$TD/$shape/adapter.yaml
-  run_g1_via_gate "$shape good" "$TD/$shape/good" "$cfg" True
-  run_g1_via_gate "$shape bad" "$TD/$shape/bad" "$cfg" False
-done
+sys.path.insert(0, str(Path("gov").resolve()))
+from adapter.check import check
 
-check_exit() {
-  local label=$1 target=$2 config=$3 profile=$4 want=$5
-  local code
-  code=$(python3 -m gov.adapter check --target "$target" --config "$config" --profile "$profile" --format json 2>/dev/null | head -1)
-  code_ret=$?
-  # exit code is from check command, not json
-  set +e
-  python3 -m gov.adapter check --target "$target" --config "$config" --profile "$profile" --format json >/dev/null 2>/dev/null
-  code_ret=$?
-  set -e
-  if [[ $code_ret == $want ]]; then
-    echo "PASS  adapter check exit $label (exit=$code_ret)"
-  else
-    echo "FAIL  adapter check exit $label (exit=$code_ret want $want)"
-    failures=$((failures + 1))
-  fi
-}
+TD = Path("gov/adapter/testdata")
+PROFILE = TD / "profile_all_gates.yaml"
+SHAPES = ("shape_a", "shape_b", "shape_c")
+GATES = ("G1", "G2", "G3", "G4", "G6", "G7", "G8", "G9")
+VARIANTS = ("good", "bad")
 
-check_exit "shape_a good" "$TD/shape_a/good" "$TD/shape_a/adapter.yaml" "$PROFILE" 0
-check_exit "shape_a bad" "$TD/shape_a/bad" "$TD/shape_a/adapter.yaml" "$PROFILE" 1
+
+def verdict_vector(shape: str, variant: str) -> list[str]:
+    target = TD / shape / variant
+    cfg = TD / shape / "adapter.yaml"
+    out = check(target, config_path=cfg, profile_path=PROFILE, output_format="json")
+    if out.get("exit_code") == 2:
+        raise SystemExit(out.get("error", "config error"))
+    by_gate = {r["gate"]: r["status"] for r in out["results"]}
+    return [by_gate.get(g, "?") for g in GATES]
+
+
+print("Gate verdict vectors (pass|fail per gate):")
+print("gates: " + " ".join(GATES))
+ref_good = ref_bad = None
+for variant in VARIANTS:
+    rows = {}
+    for shape in SHAPES:
+        rows[shape] = verdict_vector(shape, variant)
+    ref = rows["shape_a"]
+    for shape in SHAPES:
+        if rows[shape] != ref:
+            print(f"FAIL  {variant}: {shape} {rows[shape]} != reference {ref}")
+            raise SystemExit(1)
+    if variant == "good":
+        ref_good = ref
+    else:
+        ref_bad = ref
+    for shape, vec in rows.items():
+        print(f"  {variant:4} {shape}: " + " ".join(vec))
+
+expected_good = ["pass"] * len(GATES)
+expected_bad = ["fail"] * len(GATES)
+if ref_good != expected_good:
+    print(f"FAIL  good reference {ref_good} != all pass")
+    raise SystemExit(1)
+if ref_bad != expected_bad:
+    print(f"FAIL  bad reference {ref_bad} != all fail")
+    raise SystemExit(1)
+
+print("PASS  all shapes share identical verdict vectors for good and bad")
+PY
 
 if python3 -m gov.adapter inject --stage build --format text | grep -q "gov-manifest.json"; then
   echo "PASS  inject build mentions manifest"
@@ -64,6 +72,6 @@ echo
 if [[ $failures == 0 ]]; then
   echo "ALL ADAPTER CHECKS PASSED"
 else
-  echo "$failures ADAPTER CHECK(S) FAILED"
+  echo "ADAPTER CHECK(S) FAILED"
   exit 1
 fi

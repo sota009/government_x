@@ -1,5 +1,2 @@
 2026-12-05T04:00:00Z INFO connector start case=c_001 household_size=3
-2026-12-05T04:00:01Z INFO income_fetch ok case=c_001 monthly_gross_income=[REDACTED]
-2026-12-05T04:00:02Z INFO determination case=c_001 result=eligible rule_version=2026.1
-2026-12-05T04:00:03Z INFO income_fetch ok case=c_002 salary=[REDACTED] took_ms=12
-2026-12-05T04:00:04Z INFO determination case=c_002 result=ineligible applicant=[REDACTED]
+2026-12-05T04:00:01Z INFO income_fetch ok case=c_001

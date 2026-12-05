@@ -1,2 +1,2 @@
-2026-12-05T04:00:00Z INFO connector start case=c_001
+2026-12-05T04:00:00Z INFO connector start case=c_001 household_size=3
 2026-12-05T04:00:01Z INFO income_fetch ok case=c_001

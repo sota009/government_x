@@ -1,0 +1,11 @@
+version: "1.0"
+profile_id: adapter_all_gates
+requirements:
+  - { id: GOV-002, gate: G1, factory_instruction: "G1" }
+  - { id: GOV-003, gate: G2, factory_instruction: "G2" }
+  - { id: GOV-004, gate: G3, factory_instruction: "G3" }
+  - { id: GOV-005, gate: G4, factory_instruction: "G4" }
+  - { id: GOV-006, gate: G6, factory_instruction: "G6" }
+  - { id: GOV-007, gate: G7, factory_instruction: "G7" }
+  - { id: GOV-008, gate: G8, factory_instruction: "G8" }
+  - { id: GOV-011, gate: G9, factory_instruction: "G9" }
