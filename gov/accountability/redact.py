@@ -8,10 +8,9 @@ import json
 import sys
 from pathlib import Path
 
-from redact_lib import load_policy, redact_record
+from redact_lib import GOV_ROOT, load_policy, redact_record, scan_leaks
 
-ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_POLICY_PATH = ROOT / "profile" / "disclosure_policy.yaml"
+DEFAULT_POLICY_PATH = GOV_ROOT / "profile" / "disclosure_policy.yaml"
 
 
 def main(argv=None) -> int:
@@ -19,13 +18,15 @@ def main(argv=None) -> int:
     parser.add_argument("--audience", required=True, choices=["public", "agency", "vendor_internal"])
     parser.add_argument("--in", dest="in_path", required=True, help="source record JSON")
     parser.add_argument("--out", dest="out_path", required=True, help="redacted output JSON")
-    parser.add_argument("--policy", default=str(DEFAULT_POLICY_PATH), help="disclosure policy YAML")
+    parser.add_argument(
+        "--policy",
+        default=str(DEFAULT_POLICY_PATH),
+        help="disclosure policy YAML (default gov/profile/disclosure_policy.yaml)",
+    )
     args = parser.parse_args(argv)
 
     policy_path = Path(args.policy)
-    if not policy_path.is_file():
-        policy_path = None
-    policy = load_policy(policy_path)
+    policy = load_policy(policy_path if policy_path.is_file() else DEFAULT_POLICY_PATH)
 
     doc = json.loads(Path(args.in_path).read_text(encoding="utf-8"))
     if not isinstance(doc, dict):
@@ -35,6 +36,9 @@ def main(argv=None) -> int:
     out = Path(args.out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(redacted, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    leaks = scan_leaks(out.read_text(encoding="utf-8"), args.audience, policy)
+    if leaks and args.audience != "vendor_internal":
+        print(f"warning: output may still contain {','.join(leaks)}", file=sys.stderr)
     return 0
 
 

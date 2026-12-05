@@ -3,8 +3,6 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import Optional
-
 from .result import Finding
 
 ACCOUNTABILITY_DIR = Path(__file__).resolve().parents[2] / "accountability"
@@ -13,26 +11,17 @@ if str(ACCOUNTABILITY_DIR) not in sys.path:
 
 from redact_lib import load_policy, redact_record, scan_leaks  # noqa: E402
 
-SCHEMA_CANDIDATES = [
-    Path(__file__).resolve().parents[2] / "contracts" / "accountability-record.schema.json",
-    Path(__file__).resolve().parents[1] / "testdata" / "accountability-record.schema.json",
-]
-POLICY_PATH = Path(__file__).resolve().parents[2] / "profile" / "disclosure_policy.yaml"
+GOV_ROOT = Path(__file__).resolve().parents[2]
+SCHEMA_PATH = GOV_ROOT / "contracts" / "accountability-record.schema.json"
+POLICY_PATH = GOV_ROOT / "profile" / "disclosure_policy.yaml"
 RESOLVED_STATUSES = {"resolved", "monitoring"}
 HARMFUL = {"delayed", "wrong_decision", "data_exposure"}
 
 
-def _schema_path() -> Optional[Path]:
-    for p in SCHEMA_CANDIDATES:
-        if p.is_file():
-            return p
-    return None
-
-
 def _validate_schema(doc: dict, path: str) -> list[Finding]:
-    schema_path = _schema_path()
-    if schema_path is None:
-        return [Finding(path, 0, "missing_schema", "accountability-record.schema.json not found")]
+    if not SCHEMA_PATH.is_file():
+        return [Finding(str(SCHEMA_PATH), 0, "missing_schema", "accountability-record.schema.json not found")]
+    schema_path = SCHEMA_PATH
     try:
         import jsonschema
     except ImportError:
@@ -54,9 +43,13 @@ def _minimal_validate(doc: dict, path: str) -> list[Finding]:
         "status",
         "impact",
         "timeline",
+        "root_cause",
+        "fix",
         "verification",
         "remediation",
+        "improvement",
         "classification",
+        "approvals",
     ]
     findings = []
     for key in required:
@@ -92,8 +85,9 @@ def _verification_ok(doc: dict, path: str) -> list[Finding]:
     for g in gates:
         if str(g.get("status", "")).lower() != "pass":
             findings.append(Finding(path, 0, "gate_not_passed", f"verification gate {g.get('gate')} not pass"))
-    if not ver.get("regression_cases_rerun"):
-        findings.append(Finding(path, 0, "no_regression_rerun", "verification.regression_cases_rerun must be true"))
+    rerun = ver.get("regression_cases_rerun")
+    if not isinstance(rerun, int) or rerun < 1:
+        findings.append(Finding(path, 0, "no_regression_rerun", "verification.regression_cases_rerun must be >= 1"))
     return findings
 
 
@@ -108,8 +102,9 @@ def _remediation_ok(doc: dict, path: str) -> list[Finding]:
     if not rem:
         findings.append(Finding(path, 0, "missing_remediation", "remediation required when citizen_harm != none"))
         return findings
-    if not rem.get("cases_to_reprocess"):
-        findings.append(Finding(path, 0, "missing_remediation", "cases_to_reprocess required"))
+    ctr = rem.get("cases_to_reprocess")
+    if not isinstance(ctr, int) or ctr < 1:
+        findings.append(Finding(path, 0, "missing_remediation", "cases_to_reprocess must be >= 1"))
     if not rem.get("notices_required"):
         findings.append(Finding(path, 0, "missing_remediation", "notices_required must be true"))
     if harm == "wrong_decision" and not rem.get("appeal_rights_notice"):
@@ -119,7 +114,9 @@ def _remediation_ok(doc: dict, path: str) -> list[Finding]:
 
 def _published_ok(root: Path, record: dict, rid: str) -> list[Finding]:
     findings = []
-    policy = load_policy(POLICY_PATH if POLICY_PATH.is_file() else None)
+    if not POLICY_PATH.is_file():
+        return [Finding(str(POLICY_PATH), 0, "missing_policy", "disclosure_policy.yaml not found")]
+    policy = load_policy(POLICY_PATH)
     for audience in ("public", "agency"):
         pub = root / "published" / audience / f"{rid}.json"
         if pub.is_file():

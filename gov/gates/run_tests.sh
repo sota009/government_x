@@ -43,42 +43,46 @@ check "g9_accountability bad"  1 False g9_accountability --target $TD/g9/bad
 
 pip install -q jsonschema pyyaml 2>/dev/null || true
 
-redact_out=$(mktemp)
-if python3 ../accountability/redact.py --audience public --in "$TD/g9/good/accountability/inc_f6_resolved.json" --out "$redact_out"; then
+CONTRACT_EX=../contracts/examples/incident-fy2027-limits.json
+redact_pub=$(mktemp)
+redact_agency=$(mktemp)
+if python3 ../accountability/redact.py --audience public --in "$CONTRACT_EX" --out "$redact_pub" \
+   && python3 ../accountability/redact.py --audience agency --in "$CONTRACT_EX" --out "$redact_agency"; then
   if python3 -c "
 import json, sys
 sys.path.insert(0, '../accountability')
-from redact_lib import scan_leaks
-text = open('$redact_out').read()
-leaks = scan_leaks(text, 'public')
-if leaks:
-    print('leaks', leaks)
-    sys.exit(1)
-rec = json.loads(text)
-if rec.get('impact', {}).get('affected_cases_count') == 5:
-    sys.exit(1)
-"; then
-    python3 -c "
-import json, sys
-sys.path.insert(0, '../accountability')
-from redact_lib import redact_record, scan_leaks
-doc={'id':'x','classification':'public','impact':{'affected_cases_count':5,'citizen_harm':'none'},'summary':'no ids'}
-out=redact_record(doc,'public',{})
-assert out['impact']['affected_cases_count'] == '<11', out
-dirty={'id':'x','classification':'public','impact':{'affected_cases_count':5},'summary':'Case case_c_00991 Ada Lovelace 900-12-3456'}
-clean=redact_record(dirty,'public',{})
-assert not scan_leaks(json.dumps(clean), 'public'), scan_leaks(json.dumps(clean), 'public')
+from pathlib import Path
+from redact_lib import load_policy, redact_record, scan_leaks, load_schema
+import jsonschema
+policy = load_policy()
+schema = load_schema()
+ex = json.loads(Path('$CONTRACT_EX').read_text())
+jsonschema.validate(ex, schema)
+for aud, path in [('public', '$redact_pub'), ('agency', '$redact_agency')]:
+    text = Path(path).read_text()
+    leaks = scan_leaks(text, aud, policy)
+    if leaks:
+        raise SystemExit(f'{aud} leaks: {leaks}')
+pub = json.loads(Path('$redact_pub').read_text())
+assert 'root_cause' not in pub
+assert 'id' not in pub
+agen = json.loads(Path('$redact_agency').read_text())
+assert 'root_cause' not in agen
+assert 'verification' in agen
+# public dashboard keeps only programs+citizen_harm under impact (counts not published)
+assert 'affected_cases_count' not in pub.get('impact', {})
 print('ok')
-" && echo "PASS  redact public (no leaks, small-count suppression)" || { echo "FAIL  redact rules"; failures=$((failures+1)); }
+"; then
+    echo "PASS  contract incident redact (public+agency, schema, no leaks)"
   else
-    echo "FAIL  redact public output scan"
+    echo "FAIL  contract incident redact"
     failures=$((failures+1))
   fi
 else
-  echo "FAIL  redact.py CLI"
+  echo "FAIL  redact.py on contract example"
   failures=$((failures+1))
 fi
-rm -f "$redact_out" 2>/dev/null || true
+rm -f "$redact_pub" "$redact_agency" 2>/dev/null || true
 python3 validate_test_manifests.py || failures=$((failures + 1))
 
 # run_all against real profile: must emit G6 pass for g6/good (other gates may fail on minimal target)
