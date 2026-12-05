@@ -198,6 +198,23 @@ class SiteCheckTest(TempRepo):
         self.assertEqual(rules(got), {"forbidden-file", "symlink", "index-missing"})
 
 
+    def test_nothing_under_app_escapes_the_scan(self) -> None:
+        for rel, text in self.good().items():
+            write(self.root, f"app/{rel}", text)
+        write(self.root, "app/.ENV", "A=1\n")
+        write(self.root, "app/Server.PEM", "x\n")
+        write(self.root, "app/notes.bin", "token " + FAKE_TOKEN + "\n")
+        write(self.root, "app/tests/sample.txt", "token " + FAKE_TOKEN + "\n")
+        (self.root / "app" / "logo.png").write_bytes(b"\x89PNG\x00\x00" + FAKE_TOKEN.encode() + b"\x00")
+        (self.root / "app" / "blob.json").write_bytes(b"{\x00}")
+        (self.root / "app" / "ok.png").write_bytes(b"\x89PNG\x00\x00")
+        got = {(f.rule, f.path) for f in site_check.run(self.root)[0]}
+        self.assertEqual(got, {
+            ("forbidden-file", "app/.ENV"), ("forbidden-file", "app/Server.PEM"),
+            ("unknown-file-type", "app/notes.bin"), ("secret-github-token", "app/tests/sample.txt"),
+            ("secret-github-token", "app/logo.png"), ("not-text", "app/blob.json")})
+
+
 class SuiteRunnerTest(TempRepo):
     PASSING = "import unittest\n\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n"
     FAILING = "import unittest\n\nclass T(unittest.TestCase):\n    def test_bad(self):\n        self.assertEqual(1, 2)\n"

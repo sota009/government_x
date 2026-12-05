@@ -16,6 +16,7 @@ FORBIDDEN_NAMES = (".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.sqli
                    "id_rsa*", "*.bak", "*.orig", ".DS_Store", ".git", ".gitignore", "*.jsonl", "*.log")
 TEXT_SUFFIXES = (".html", ".htm", ".js", ".mjs", ".css", ".json", ".txt", ".md", ".svg", ".xml", ".csv",
                  ".webmanifest", ".map", ".yaml", ".yml")
+BINARY_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".woff", ".woff2", ".ttf", ".otf")
 # Only reserved documentation domains may appear in addresses: the demo data is fictional.
 _EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b")
 _SAFE_EMAIL_DOMAIN = re.compile(r"(^|\.)example\.(com|org|net|jp)$|\.(example|test|invalid)$", re.I)
@@ -144,19 +145,30 @@ def run(root: Path) -> tuple[list[Finding], list[str]]:
         if p.is_symlink():
             findings.append(Finding(CHECK, "symlink", "symlinks are not publishable", path))
             continue
-        if any(fnmatch.fnmatch(part, pat) for part in rel.split("/") for pat in FORBIDDEN_NAMES):
+        if any(fnmatch.fnmatchcase(part.lower(), pat.lower()) for part in rel.split("/") for pat in FORBIDDEN_NAMES):
             findings.append(Finding(CHECK, "forbidden-file", "this file type must not be published", path))
             continue
         if p.stat().st_size > MAX_FILE_BYTES:
             findings.append(Finding(CHECK, "file-too-large", f"{p.stat().st_size} bytes", path))
             continue
-        if p.suffix.lower() not in TEXT_SUFFIXES:
+        suffix = p.suffix.lower()
+        if suffix in BINARY_SUFFIXES:
+            # Images and fonts are not parsed, but their bytes are still scanned for credentials.
+            raw = p.read_bytes().decode("latin-1")
+            for name, rx in SECRET_PATTERNS:
+                if re.search(rx, raw):
+                    findings.append(Finding(CHECK, "secret-" + name, "credential-shaped string in public file", path))
+            continue
+        if suffix not in TEXT_SUFFIXES:
+            findings.append(Finding(CHECK, "unknown-file-type",
+                                    "only known text, image and font types are publishable", path))
             continue
         text = read_text(p, limit=MAX_FILE_BYTES)
         if text is None:
+            findings.append(Finding(CHECK, "not-text", "file with a text extension is not readable as text", path))
             continue
         findings += check_text(rel, text)
-        if p.suffix.lower() in (".html", ".htm"):
+        if suffix in (".html", ".htm"):
             html_count += 1
             findings += check_html(site, rel, text)
     if not (site / "index.html").is_file():

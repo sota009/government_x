@@ -3,7 +3,7 @@
 > このファイルとフォルダ `_dev_share/` は開発中の参照用です。**提出前に削除**してください。
 > 提出物・README・デモ・ファクトリーのプロンプトからは参照しないこと。
 
-最終更新: 2026-12-05 13:42 JST（聡汰側 / Dev Lead が随時更新）
+最終更新: 2026-12-05 14:00 JST（聡汰側 / Dev Lead が随時更新）
 
 ---
 
@@ -41,6 +41,19 @@ Python から使う場合：`from gov.adapter import inject, check`。イベン�
 manifest の場所（ビルド結果の JSON の中に埋め込まれていても可）、ログの形（JSONL、JSON、プレーンテキスト）、フィールド名の対応は `adapter.yaml` に書くだけで済む。何も指定しなければ、上の 2. と同じ配置として扱う。
 フックの例は `gov/adapter/examples/core_hook.py`、詳細は `gov/adapter/README.md`。
 確認済み：形の違う架空のコア出力3種類（`gov/adapter/testdata/shape_{a,b,c}`）すべてで、G1〜G4 と G6〜G9 の判定が一致した（良い例では全部 pass、悪い例では全部 fail）。`gov/adapter/run_tests.sh` でこの一致を検査している。
+
+### 2.2 チームメイトのコアの構成（13:57 に聡汰から共有）
+- プロンプトを主に使うのは「仕様作成（spec）」「開発（develop）」「レビュー（review）」の3工程 → `inject --stage spec|develop|review` で、それぞれの工程にルールを足す。
+- アプリレベルのテストは開発環境で行い、合格したものが本番環境に進む → `check --url <開発環境の URL>` と `promote-check`（本番に進めるかどうかの判定。不合格なら止めて、説明用の記録の下書きを自動で出す）で対応する ✅（`8aebf7f`）。
+```bash
+python3 -m gov.adapter inject --stage spec|develop|review          # plan→spec、build/repair→develop も可
+python3 -m gov.adapter check --url <開発環境の URL> [--config adapter.yaml]   # 認証は環境変数だけ（例：GOV_DEV_AUTH）
+python3 -m gov.adapter promote-check --url <開発環境の URL> --app <id> --version <sha> [--draft-out path.json]
+#   終了コード：0 は本番に進めてよい、1 は止める、2 は設定の誤り。判定の JSON を標準出力に出す
+#   止めたときは、説明用の記録の下書き（status: detected）と promotion_decision / incident_opened のイベントを出す
+```
+manifest は既定で `/.well-known/gov-manifest.json` から取る。ログの URL や検査の設定は `adapter.yaml` の `remote:` に書く。
+開発環境の偽物は `gov/adapter/testdata/fake_dev_server.py`、spec → develop → review → promote-check のつなぎ方の例は `gov/adapter/examples/core_hook.py`。
 
 ## 3. ゲート（行政向けの検査）
 
@@ -100,6 +113,7 @@ manifest の場所（ビルド結果の JSON の中に埋め込まれていて�
 
 | 時刻 (JST) | 内容 | 状態 |
 |---|---|---|
+| 13:59 | 変換の層をコアの構成に合わせた：spec / develop / review の工程名、開発環境の URL への検査、本番に進めるかどうかの判定（`8aebf7f`） | ✅ |
 | 13:41 | ダッシュボードの作り直し：専用ページをやめて、その場で開く Explain パネルと ⌘K にした。UI を英語に統一（`b534908`） | ✅ |
 | 13:39 | 変換の層のテストを広げ、全ゲート（G1〜G4、G6〜G9）が3種類の出力で同じ判定になることを確認（`eb2e1a9`） | ✅ |
 | 13:37 | `gov/adapter/`：どんなコアにも挿せる入口（inject / check / normalize / events）と、3種類の架空のコア出力でのテスト（`ea2d77c`, `fdb22f8`） | ✅ |
