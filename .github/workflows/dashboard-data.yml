@@ -1,0 +1,154 @@
+name: dashboard-data
+
+# Snapshots of the evidence that the portal's /dashboard/ shows, so that a
+# visitor's browser does not depend on GitHub's anonymous API quota.
+# How it works and how the page reads it: factory_portal/README.md
+#
+# It is separate from the deployment of the portal site (factory-portal.yml):
+# nothing here builds or deploys the site and no Cloudflare setting is read.
+# The snapshots go to the branch `dashboard-data` of this public repository
+# and are read from raw.githubusercontent.com.
+#
+# Every trigger below runs this file and the collector from main. The code of
+# a pull request is never checked out or executed: its files are only read as
+# data through the API. Pushes made with the workflow token start no workflow,
+# and this workflow does not listen to itself or to the data branch.
+
+on:
+  issues:
+    types: [opened, edited, labeled, unlabeled, closed, reopened]
+  issue_comment:
+    types: [created]
+  workflow_run:
+    workflows: [pr-checks, release]
+    types: [requested, completed]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "4,19,34,49 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+# One run at a time. While one runs, GitHub keeps only the newest waiting run,
+# so a burst of events costs one more collection, not one per event.
+concurrency:
+  group: dashboard-data
+  cancel-in-progress: false
+
+env:
+  DATA_BRANCH: dashboard-data
+  REPO: ${{ github.repository }}
+
+jobs:
+  # Reads GitHub with a read-only token and runs the collector. Cannot write.
+  collect:
+    name: collect
+    if: github.repository == 'sota009/government_x'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      checks: read
+      actions: read
+      deployments: read
+    outputs:
+      state: ${{ steps.collect.outputs.state }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      # The last published files are the collector's starting state: what cannot
+      # be read this time stays as it was, with the time it was read.
+      - name: Read the published snapshots
+        run: |
+          mkdir -p "$RUNNER_TEMP/data"
+          if git fetch --quiet --depth=1 origin "refs/heads/$DATA_BRANCH"; then
+            git archive FETCH_HEAD | tar -x -C "$RUNNER_TEMP/data"
+            if ! node factory_portal/dashboard_data.js verify "$RUNNER_TEMP/data"; then
+              rm -r "$RUNNER_TEMP/data"
+              mkdir "$RUNNER_TEMP/data"
+            fi
+          fi
+
+      - name: Collect
+        id: collect
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f factory_portal/static/dashboard.js ]; then
+            echo "::notice::waiting: factory_portal/static/dashboard.js is not on main yet"
+            echo "state=waiting" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          node factory_portal/dashboard_data.js collect --out "$RUNNER_TEMP/data" --refresh-seconds 900
+          node factory_portal/dashboard_data.js verify "$RUNNER_TEMP/data"
+          echo "state=ready" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: steps.collect.outputs.state == 'ready'
+        with:
+          name: dashboard-data
+          path: ${{ runner.temp }}/data
+          if-no-files-found: error
+          retention-days: 1
+
+  # Holds the only write permission. It runs no collector: it checks that the
+  # files are snapshots and nothing else, then commits them to the data branch.
+  publish:
+    name: publish
+    needs: collect
+    if: needs.collect.outputs.state == 'ready'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: dashboard-data
+          path: ${{ runner.temp }}/data
+
+      - name: Check that the files are snapshots and nothing else
+        run: node factory_portal/dashboard_data.js verify "$RUNNER_TEMP/data"
+
+      - name: Commit the snapshots to the data branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pub="$RUNNER_TEMP/pub"
+          git init --quiet "$pub"
+          cd "$pub"
+          git remote add origin "https://github.com/$REPO.git"
+          if git fetch --quiet --depth=1 origin "refs/heads/$DATA_BRANCH"; then
+            git checkout --quiet -B "$DATA_BRANCH" FETCH_HEAD
+            git rm --quiet -r --ignore-unmatch .
+          else
+            git checkout --quiet --orphan "$DATA_BRANCH"
+          fi
+          cp "$RUNNER_TEMP"/data/*.json .
+          git add --all
+          if git diff --cached --quiet; then
+            echo "nothing changed"
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --quiet -m "Update the dashboard snapshots"
+          git push --quiet "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" "HEAD:refs/heads/$DATA_BRANCH"

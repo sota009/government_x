@@ -277,6 +277,35 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(states(view_of(site))["pr"], "failed")
         self.assertEqual(states(view_of(Site().say(render.start_comment("mallory", "factory/issue-42", "r"), user="mallory")))["pr"], "waiting")
 
+    def test_a_stop_by_the_local_checks_and_its_retry(self):
+        """#69: the stop may name the revision of the checks, and a retry is announced when they change."""
+        gate, body = "0123456789ab", "f" * 12
+        start = render.start_comment(OPERATOR, "factory/issue-42", "r")
+        stop = (f"<!-- factory-flow-parked issue=42 body={body} reason=runner gate={gate} -->\n"
+                "🤖 factory: 実装の自動試行が上限（2 回）に達したため、この Issue の自動処理を止めました。")
+        retry = (f"<!-- factory-flow-gate-retry issue=42 body={body} gate={gate} -->\n"
+                 "🤖 factory: 前回はローカル検査で止まりました。")
+        if hasattr(rules, "gate_retry_comment"):  # the same text the factory writes, once #69 is in this tree
+            stop, retry = rules.park_comment(42, body, 2, gate), rules.gate_retry_comment(42, body, gate, 2)
+        site = Site().say(start).say(render.failure_comment("factory/issue-42", "r", "test", "4 件の指摘", [], True))
+        self.assertEqual(states(view_of(site))["pr"], "failed")
+        view = view_of(site.say(stop))
+        self.assertEqual(states(view)["pr"], "failed")
+        self.assertIn("検査が更新されると", stage(view, "pr")["detail"])
+        self.assertEqual(stage(view, "pr")["evidence"], [{"label": "失敗の記録", "url": f"{WEB}/issues/42#issuecomment-3"}])
+        self.assertNotIn("検査が更新されると", stage(view_of(Site().say(rules.park_comment(42, body, 2))), "pr")["detail"])
+        # Announced retry: queued, not the earlier failure; then running once the runner starts; then the PR.
+        view = view_of(site.say(retry))
+        self.assertStates(view, "done done waiting waiting waiting waiting waiting")
+        self.assertEqual(stage(view, "pr")["evidence"], [{"label": "やり直しの記録", "url": f"{WEB}/issues/42#issuecomment-4"}])
+        self.assertEqual(view["summary"], "現在の位置: 3/7 実装PR（待ち）")
+        self.assertEqual(states(view_of(site.say(start)))["pr"], "running")
+        self.assertEqual(states(view_of(site.pull()))["pr"], "done")
+        # Not a record: the same marker from somebody else, for another issue, or not on the first line.
+        for other in (Site().say(stop).say(retry, user="mallory"), Site().say(stop).say(retry.replace("issue=42", "issue=43")),
+                      Site().say(stop).say("x\n" + retry)):
+            self.assertEqual(states(view_of(other))["pr"], "failed")
+
     def test_only_the_runners_own_pull_request_counts(self):
         for kwargs in ({"user": "mallory"}, {"repo": "mallory/government_x"}, {"marker": False}):
             view = view_of(Site().pull(**kwargs).passed().verdict())

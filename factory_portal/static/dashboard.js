@@ -129,8 +129,14 @@
     const first = unix.split("\n", 1)[0].trim();
     let m = /^<!-- factory-form-accepted issue=(\d+) request=([0-9a-f]{24}) spec=([0-9a-f]{12}) -->$/.exec(first);
     if (m && Number(m[1]) === issueNumber) return { kind: "accepted", requestId: m[2], spec: m[3] };
-    m = /^<!-- factory-flow-parked issue=(\d+) body=[0-9a-f]{12} reason=([a-z-]{1,45}) -->$/.exec(first);
-    if (m && Number(m[1]) === issueNumber) return { kind: m[2].startsWith("form-") ? "form-parked" : "runner-parked" };
+    // `gate=<revision of the local checks>` is added when the last attempt was refused by the local checks.
+    m = /^<!-- factory-flow-parked issue=(\d+) body=[0-9a-f]+ reason=([a-z-]{1,45})(?: gate=([0-9a-f]+))? -->$/.exec(first);
+    if (m && Number(m[1]) === issueNumber) {
+      return { kind: m[2].startsWith("form-") ? "form-parked" : "runner-parked", gate: Boolean(m[3]) };
+    }
+    // The checks changed since such a stop: the factory will try the implementation once more.
+    m = /^<!-- factory-flow-gate-retry issue=(\d+) body=[0-9a-f]+ gate=[0-9a-f]+ -->$/.exec(first);
+    if (m && Number(m[1]) === issueNumber) return { kind: "gate-retry" };
     if (unix.startsWith("🤖 factory runner が着手しました")) return { kind: "started" };
     if (unix.startsWith("🤖 factory runner は PR を作成できませんでした")) return { kind: "runner-failed" };
     return null;
@@ -702,9 +708,12 @@
     else if (pr && pr.state === "open") stage("pr", "done", `PR #${pr.number} が作成されています（最新コミット ${short(pr.head)}${pr.draft ? "、ドラフト" : ""}）。`, [prLink], [pulls]);
     else if (pr) stage("pr", "failed", `PR #${pr.number} はマージされずに閉じられました。`, [prLink], [pulls]);
     else {
-      const last = own.filter((c) => ["started", "runner-failed", "runner-parked"].includes(c.kind)).pop();
-      if (last && last.kind === "started") stage("pr", "running", `runner が着手しました（ブランチ factory/issue-${n}）。PR はまだありません。`, [link("着手の記録", last.url)], [pulls, comments]);
-      else if (last) stage("pr", "failed", last.kind === "runner-parked" ? "実装に繰り返し失敗したため、自動処理が止まっています。" : "runner は PR を作成できませんでした。", [link("失敗の記録", last.url)], [pulls, comments]);
+      const last = own.filter((c) => ["started", "runner-failed", "runner-parked", "gate-retry"].includes(c.kind)).pop();
+      if (last && last.kind === "gate-retry") stage("pr", "waiting", "前回はローカル検査で止まりました。検査が更新されたため、実装のやり直しを待っています。", [link("やり直しの記録", last.url)], [pulls, comments]);
+      else if (last && last.kind === "started") stage("pr", "running", `runner が着手しました（ブランチ factory/issue-${n}）。PR はまだありません。`, [link("着手の記録", last.url)], [pulls, comments]);
+      else if (last) stage("pr", "failed", last.kind === "runner-parked"
+        ? `実装に繰り返し失敗したため、自動処理が止まっています。${last.gate ? "ローカル検査で止まったので、検査が更新されると 1 度やり直します。" : ""}`
+        : "runner は PR を作成できませんでした。", [link("失敗の記録", last.url)], [pulls, comments]);
       else stage("pr", "waiting", `ブランチ factory/issue-${n} の PR はまだありません。`, [], [pulls, comments]);
     }
 
