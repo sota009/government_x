@@ -62,6 +62,7 @@ const mime = { ".html": "text/html", ".css": "text/css", ".js": "application/jav
 function injectHtml(text, apiOrigin, port) {
   return text
     .replace(/data-gov-live-src=""/, 'data-gov-live-src="/live/status.js"')
+    .replace(/data-gov-live-reset=""/, 'data-gov-live-reset="/live/reset.js"')
     .replace(/data-gov-api-base=""/, `data-gov-api-base="${apiOrigin}"`);
 }
 
@@ -77,6 +78,24 @@ const main = async () => {
         const upstreamRes = await fetch(upstream, { headers: { authorization: `Bearer ${token}` }, redirect: "error" });
         const body = await upstreamRes.text();
         res.writeHead(upstreamRes.status, { "content-type": "application/javascript; charset=utf-8", "cache-control": "no-store" });
+        res.end(body);
+        return;
+      }
+      if (url.pathname === "/live/reset.js") {
+        const cb = /^[$A-Z_][0-9A-Z_$]*$/i.test(url.searchParams.get("callback") || "")
+          ? url.searchParams.get("callback")
+          : "__govReset";
+        const resetRes = await fetch(`${apiOrigin}/resident/reset`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}` },
+          redirect: "error",
+        });
+        const payload = resetRes.ok ? await resetRes.json() : { error: "reset_failed" };
+        const body = `${cb}(${JSON.stringify(payload)});`;
+        res.writeHead(resetRes.ok ? 200 : resetRes.status, {
+          "content-type": "application/javascript; charset=utf-8",
+          "cache-control": "no-store",
+        });
         res.end(body);
         return;
       }

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-gov-live-src="" data-gov-api-base="">
+<html lang="en" data-gov-live-src="" data-gov-live-reset="" data-gov-api-base="">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -17,6 +17,7 @@
       <span class="badge">Signed in</span>
       <strong id="resident-name">Sample Ichiro (fictional)</strong>
       <span id="resident-signin">My Number (mock sign-in)</span>
+      <button type="button" class="reset-demo" id="reset-demo" hidden>Reset demo</button>
     </div>
   </header>
 
@@ -34,7 +35,7 @@
       <h2>Move-in notification</h2>
       <p class="desc">Simulated move-in at the fictional city counter.</p>
       <div class="status-row">
-        <span class="pill" data-status-pill>Available</span>
+        <span class="pill" data-status-pill>Not started</span>
         <span class="pill consent" data-consent-pill hidden>Consent</span>
         <span class="receipt" data-receipt hidden></span>
       </div>
@@ -43,7 +44,7 @@
       <h2>Birth registration</h2>
       <p class="desc">Simulated birth registration and related child allowance request.</p>
       <div class="status-row">
-        <span class="pill" data-status-pill>Available</span>
+        <span class="pill" data-status-pill>Not started</span>
         <span class="pill consent" data-consent-pill hidden>Consent</span>
         <span class="receipt" data-receipt hidden></span>
       </div>

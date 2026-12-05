@@ -105,7 +105,7 @@ class ConfigurationGuards(unittest.TestCase):
         self.assertEqual(health["sha"], h.SHA)
         self.assertEqual(health["procedures"], ["move-in", "childbirth"])
         self.assertEqual((health["schema_version"], health["expected_schema_version"]), (1, 1))
-        self.assertEqual(len(reply["result"]["tools"]), 9)
+        self.assertEqual(len(reply["result"]["tools"]), 10)
 
     def test_missing_declaration_serves_nothing(self):
         health = self.assert_blocked("service_config", config=h.UNSET)
@@ -236,8 +236,8 @@ class Protocol(WorkerCase):
         _, reply = h.rpc(self.w.url, self.w.token_a, "tools/list")
         tools = {t["name"]: t for t in reply["result"]["tools"]}
         self.assertEqual(sorted(tools), ["get_consent_status", "get_receipt", "get_reusable_fields", "grant_consent",
-                                         "list_procedures", "list_receipts", "prepare_submission", "revoke_consent",
-                                         "submit_application"])
+                                         "list_procedures", "list_receipts", "prepare_submission", "reset_demo",
+                                         "revoke_consent", "submit_application"])
         for tool in tools.values():
             schema = tool["inputSchema"]
             self.assertEqual((schema["type"], schema["additionalProperties"]), ("object", False))

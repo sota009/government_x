@@ -60,7 +60,8 @@
       { "name": "grant_consent", "writes": true, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": true, "delegation": "user-consented" },
       { "name": "revoke_consent", "writes": true, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": true, "delegation": "user-consented" },
       { "name": "prepare_submission", "writes": false, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": false, "delegation": "user-consented" },
-      { "name": "submit_application", "writes": true, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": true, "delegation": "user-consented" }
+      { "name": "submit_application", "writes": true, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": true, "delegation": "user-consented" },
+      { "name": "reset_demo", "writes": true, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": true, "delegation": "user-consented" }
     ]
   },
   "audit": {

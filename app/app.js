@@ -3,6 +3,7 @@
 
   var root = document.documentElement;
   var liveSrc = (root.getAttribute("data-gov-live-src") || "").trim();
+  var resetSrc = (root.getAttribute("data-gov-live-reset") || "").trim();
   var apiBase = (root.getAttribute("data-gov-api-base") || "").trim().replace(/\/$/, "");
   var resultEl = document.getElementById("live-result");
   var island = window.MotionResident && window.MotionResident.initIsland(document.getElementById("live-island"));
@@ -37,7 +38,7 @@
   function updateCard(proc) {
     var card = document.querySelector('[data-procedure-card="' + proc.procedure_id + '"]');
     if (!card) return;
-    card.classList.remove("phase-in_progress", "phase-submitted", "phase-available");
+    card.classList.remove("phase-in_progress", "phase-submitted", "phase-available", "phase-reset");
     card.classList.add("phase-" + proc.phase);
     var pill = card.querySelector("[data-status-pill]");
     if (pill) {
@@ -90,9 +91,22 @@
     );
   }
 
-  window.__govStatus = function (payload) {
+  function ingestStatus(payload) {
     if (!payload || payload.error) return;
     applyPayload(payload);
+  }
+
+  window.__govStatus = ingestStatus;
+
+  window.__govReset = function (payload) {
+    if (!payload || payload.error) return;
+    var cards = document.querySelectorAll("[data-procedure-card]");
+    for (var i = 0; i < cards.length; i++) cards[i].classList.add("phase-reset");
+    if (island) island.set("run", "Reset");
+    setTimeout(function () {
+      ingestStatus(payload);
+      for (var j = 0; j < cards.length; j++) cards[j].classList.remove("phase-reset");
+    }, 280);
   };
 
   function loadLive() {
@@ -109,9 +123,20 @@
       setResult("Open this app through the local serve script to enable live status.");
       return;
     }
+    var resetBtn = document.getElementById("reset-demo");
+    if (resetBtn) resetBtn.hidden = !resetSrc;
     loadLive();
     if (pollTimer) clearInterval(pollTimer);
     pollTimer = setInterval(loadLive, 2000);
+  }
+
+  function runReset() {
+    if (!resetSrc) return;
+    var s = document.createElement("script");
+    s.src = resetSrc + (resetSrc.indexOf("?") === -1 ? "?" : "&") + "callback=__govReset&t=" + Date.now();
+    s.async = true;
+    document.head.appendChild(s);
+    setResult("Resetting demo…");
   }
 
   document.querySelectorAll("[data-copy]").forEach(function (btn) {
@@ -125,6 +150,9 @@
       }
     });
   });
+
+  var resetDemo = document.getElementById("reset-demo");
+  if (resetDemo) resetDemo.addEventListener("click", runReset);
 
   var refresh = document.getElementById("refresh-status");
   if (refresh) {

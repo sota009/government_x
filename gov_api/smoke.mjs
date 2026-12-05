@@ -25,7 +25,7 @@ const PROTOCOL_VERSION = "2025-06-18";
 const KNOWN_SCOPES = ["identity", "address", "household", "contact"];
 const EXPECTED_TOOLS = [
   "get_consent_status", "get_receipt", "get_reusable_fields", "grant_consent", "list_procedures",
-  "list_receipts", "prepare_submission", "revoke_consent", "submit_application",
+  "list_receipts", "prepare_submission", "reset_demo", "revoke_consent", "submit_application",
 ];
 
 // Bearer of the smoke-test resident paired with a demo token (same derivation as worker.mjs).

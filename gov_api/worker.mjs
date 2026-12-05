@@ -10,6 +10,7 @@
 //
 // Bindings: DB (D1), SERVICE_CONFIG, RELEASE_SHA, GOV_DEMO_AGENT_TOKEN_A, GOV_DEMO_AGENT_TOKEN_B.
 // Routes:   GET /health (no credentials), GET /resident/status (bearer, read-only dashboard),
+//           POST /resident/reset (bearer, clears calling resident demo data only),
 //           POST /mcp (MCP Streamable HTTP, stateless, JSON replies).
 // Contract and client examples: gov_api/README.md.
 
@@ -790,6 +791,18 @@ const TOOLS = {
       return { receipts: rows.results.map((row) => receiptView(ctx, row)) };
     },
   },
+
+  reset_demo: {
+    description:
+      "Clear this resident's synthetic demo state (consents, drafts, receipts, stored fields) so procedures can be filed again. Demo only; requires resident_confirmed: true.",
+    idempotent: true,
+    properties: { resident_confirmed: { type: "boolean" } },
+    async run(ctx, raw) {
+      const args = checkArgs(raw, this.properties);
+      requireConfirmed(args.resident_confirmed);
+      return resetResidentPayload(ctx);
+    },
+  },
 };
 
 function toolList(config) {
@@ -806,7 +819,7 @@ function toolList(config) {
       inputSchema: { type: "object", properties, required: Object.keys(properties), additionalProperties: false },
       annotations: {
         readOnlyHint: Boolean(tool.readOnly),
-        destructiveHint: false,
+        destructiveHint: name === "reset_demo",
         idempotentHint: Boolean(tool.readOnly || tool.idempotent),
         openWorldHint: false,
       },
@@ -960,7 +973,23 @@ function procedurePhase(consentRow, submissionRow) {
   if (consentRow && !consentRow.revoked_at) {
     return { phase: "consent_only", receipt_number: null, label: "Consent granted — ready to file" };
   }
-  return { phase: "available", receipt_number: null, label: "Available" };
+  return { phase: "available", receipt_number: null, label: "Not started" };
+}
+
+async function resetResidentDemo(ctx) {
+  const p = ctx.persona;
+  await ctx.db.batch([
+    ctx.db.prepare("DELETE FROM audit_events WHERE persona_id = ?").bind(p),
+    ctx.db.prepare("DELETE FROM resident_fields WHERE persona_id = ?").bind(p),
+    ctx.db.prepare("DELETE FROM submissions WHERE persona_id = ?").bind(p),
+    ctx.db.prepare("DELETE FROM consents WHERE persona_id = ?").bind(p),
+  ]);
+}
+
+async function resetResidentPayload(ctx) {
+  await resetResidentDemo(ctx);
+  const status = await buildResidentStatus(ctx);
+  return { reset: true, ...status };
 }
 
 async function buildResidentStatus(ctx) {
@@ -1034,6 +1063,25 @@ async function handleResidentStatus(request, env, config, sha) {
   return json(200, payload, cors);
 }
 
+async function handleResidentReset(request, env, config, sha) {
+  if (request.method === "OPTIONS") {
+    return json(204, null, {
+      allow: "POST, OPTIONS",
+      "access-control-allow-methods": "POST, OPTIONS",
+      "access-control-allow-headers": "authorization, content-type",
+      "access-control-max-age": "86400",
+    });
+  }
+  if (request.method !== "POST") return json(405, { error: "method_not_allowed" }, { allow: "POST" });
+  const slot = await authenticate(request, env);
+  if (!slot) return json(401, { error: "unauthorized" }, { "www-authenticate": 'Bearer realm="gov-demo"' });
+  const persona = await personaId(slot);
+  const payload = await resetResidentPayload({ db: env.DB, config, sha, slot, persona });
+  const origin = request.headers.get("origin");
+  const cors = origin ? { "access-control-allow-origin": origin, vary: "Origin" } : {};
+  return json(200, payload, cors);
+}
+
 async function handleHealth(env) {
   const config = parseServiceConfig(env.SERVICE_CONFIG);
   const sha = releaseSha(env);
@@ -1076,6 +1124,16 @@ export default {
         const schema = await schemaVersion(env);
         if (schema !== SCHEMA_VERSION) return json(503, { error: "service_not_configured", detail: "database not migrated" });
         return await handleResidentStatus(request, env, config, sha);
+      }
+      if (pathname === "/resident/reset") {
+        const config = parseServiceConfig(env.SERVICE_CONFIG);
+        const sha = releaseSha(env);
+        if (!config || !sha || !tokensConfigured(env)) {
+          return json(503, { error: "service_not_configured", detail: "see GET /health" });
+        }
+        const schema = await schemaVersion(env);
+        if (schema !== SCHEMA_VERSION) return json(503, { error: "service_not_configured", detail: "database not migrated" });
+        return await handleResidentReset(request, env, config, sha);
       }
       if (pathname === "/mcp") return await handleMcp(request, env);
       return json(404, { error: "not_found" });
