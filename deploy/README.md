@@ -174,8 +174,8 @@ python3 deploy/release.py plan --event schedule --app app  # 未設定なら wai
 | 種類 | 名前 | 既定値 / 説明 |
 |---|---|---|
 | variable | `CLOUDFLARE_ACCOUNT_ID` | `release` と同じ（未設定なら `waiting`） |
-| variable（任意） | `FACTORY_DEMO_PAGES_PROJECT` | 既定 `clearpath-factory` |
-| variable（任意） | `FACTORY_DEMO_URL` | 既定 `https://clearpath-factory.pages.dev` |
+| variable（任意） | `FACTORY_DEMO_PAGES_PROJECT` | 既定 `civicworks-factory` |
+| variable（任意） | `FACTORY_DEMO_URL` | 既定 `https://civicworks-factory.pages.dev` |
 | secret | `CLOUDFLARE_API_TOKEN` | **production** Environment（`release` と同じトークンで可） |
 
 `FACTORY_DEMO_*` を省略してもマージ後に配備が走る（プロジェクト未作成時は workflow が `wrangler pages project create` を試みる）。ステージ成果物に `.py` や開発用共有フォルダ、トークン文字列が含まれていないことも自動で検査する。
