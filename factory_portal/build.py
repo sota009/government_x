@@ -106,8 +106,30 @@ def issue_form_url() -> str:
     return f"https://github.com/{REPO}/issues/new?template={ISSUE_TEMPLATE}"
 
 
-def portal_config() -> dict:
+CI_WORKFLOW_PATH = ".github/workflows/pr-checks.yml"
+CI_GATE_JOB = "factory-ci"
+
+
+def ci_children(root: Path | None = None) -> list[str]:
+    """The jobs the gate job of pr-checks.yml waits for, as that workflow names them ([] if it is not in the tree).
+
+    The dashboard shows GitHub Actions at work when one of them runs on a pull request's commit before the
+    gate job exists; read from the workflow so that a job added there is known here without another edit.
+    """
+    path = (root or default_root()) / CI_WORKFLOW_PATH
+    if not path.is_file():
+        return []
+    job = re.search(rf"(?ms)^  {re.escape(CI_GATE_JOB)}:\n(.*?)(?=^  \S|\Z)", path.read_text(encoding="utf-8"))
+    needs = re.search(r"(?m)^    needs:\s*\[([^\]\n]*)\]\s*$", job.group(1)) if job else None
+    names = [name.strip() for name in needs.group(1).split(",")] if needs else []
+    if not names or not all(re.fullmatch(r"[A-Za-z0-9_-]{1,60}", name) for name in names):
+        raise BuildError(f"{CI_WORKFLOW_PATH}: the job {CI_GATE_JOB} must list its jobs as needs: [a, b]")
+    return names
+
+
+def portal_config(root: Path | None = None) -> dict:
     return {
+        "ciChildren": ci_children(root),
         "repo": REPO,
         "operator": OPERATOR,
         "issueFormUrl": issue_form_url(),
@@ -196,7 +218,7 @@ def build(out: Path, root: Path | None = None, *, require_issue_form: bool = Fal
         if dest == MONITOR:
             data = monitor_page(data.decode("utf-8")).encode("utf-8")
         target.write_bytes(data)
-    config = json.dumps(portal_config(), ensure_ascii=True, sort_keys=True)
+    config = json.dumps(portal_config(root), ensure_ascii=True, sort_keys=True)
     (out / "static" / "config.js").write_text(f"window.FACTORY_PORTAL_CONFIG = {config};\n", encoding="utf-8")
     return sorted([*ASSETS, *GENERATED])
 

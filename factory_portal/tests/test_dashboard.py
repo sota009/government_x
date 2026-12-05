@@ -376,6 +376,21 @@ class DashboardTest(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/pr-checks.yml").read_text(encoding="utf-8")
         jobs = re.findall(r"^  ([a-z0-9-]+):\n    name: \1\n", workflow, re.M)
         self.assertEqual(sorted(jobs), sorted([*out["ciChildren"], out["ciCheck"]]))
+        # The build hands the page the workflow's own list, so a job added to pr-checks.yml is shown without an edit here.
+        self.assertEqual(sorted([*build.ci_children(), out["ciCheck"]]), sorted(jobs))
+        self.assertEqual(build.portal_config()["ciChildren"], build.ci_children())
+        self.assertEqual(build.ci_children(HERE), [])  # no workflow in that tree: the page keeps its own list
+        newer = {**CONFIG, "ciChildren": ["ci-static", "ci-gov"]}
+        added = Site().pull().verdict().checks((1, "ci-gov", "in_progress", None, app))
+        dropped = Site().pull().verdict().checks((1, "ci-unit", "in_progress", None, app))
+        for site, state in ((added, "running"), (dropped, "waiting")):
+            view = run([{"issue": 42, "rounds": [site.round()]}], config=newer)["sessions"][0]["rounds"][0]["view"]
+            self.assertEqual(states(view)["review"], state)
+        self.assertIn("ci-gov。判定はこのあとの factory-ci", stage(run([{"issue": 42, "rounds": [added.round()]}], config=newer)["sessions"][0]["rounds"][0]["view"], "review")["detail"])
+        # A list that is not a list of job names is ignored, never trusted.
+        for bad in ("ci-unit", [], ["<b>"], [1]):
+            view = run([{"issue": 42, "rounds": [dropped.round()]}], config={**CONFIG, "ciChildren": bad})["sessions"][0]["rounds"][0]["view"]
+            self.assertEqual(states(view)["review"], "running")
 
     # ------------------------------------------------------------ release: no false "verified"
 

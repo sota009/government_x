@@ -26,7 +26,11 @@
   const ACTIONS_APP = "github-actions";
   const ACTIONS_NAME = "GitHub Actions";
   const DETAIL_PATH = "/dashboard/detail/";
-  const CI_CHILDREN = ["ci-static", "ci-unit", "ci-e2e", "ci-site"]; // jobs of pr-checks.yml that factory-ci waits for
+  // Jobs of pr-checks.yml that factory-ci waits for. The build passes the workflow's own list (config.ciChildren);
+  // this one is used where there is no build (the snapshot collector, an older config).
+  const CI_CHILDREN = ["ci-static", "ci-unit", "ci-e2e", "ci-site", "ci-gov-ui"];
+  const childJobs = (list) => (Array.isArray(list) && list.length && list.every((name) => typeof name === "string" && /^[A-Za-z0-9_-]{1,60}$/.test(name))
+    ? list : CI_CHILDREN);
   const BASE_BRANCH = "main";
   // Names in .github/workflows/release.yml (factory_portal/tests check that they still match).
   const RELEASE = {
@@ -551,7 +555,8 @@
   }
 
   // Only the newest run of each GitHub Actions job counts and only `factory-ci` decides (repair/signals.py).
-  function ciStatus(checks) {
+  function ciStatus(checks, childNames) {
+    const names = childJobs(childNames);
     let gate = null;
     for (const run of checks) {
       if (run.app === ACTIONS_APP && run.name === CI_CHECK && (!gate || run.id > gate.id)) gate = run;
@@ -559,7 +564,7 @@
     if (!gate) {
       // The gate job appears only after its child jobs. A child of pr-checks on this commit shows that GitHub
       // Actions is at work; whatever the children conclude, only `factory-ci` decides the result.
-      const children = checks.filter((run) => run.app === ACTIONS_APP && CI_CHILDREN.includes(run.name))
+      const children = checks.filter((run) => run.app === ACTIONS_APP && names.includes(run.name))
         .sort((a, b) => b.id - a.id);
       const active = children.find((run) => run.status !== "completed") || children[0];
       return active ? { state: "children", url: active.url, at: active.at || "", names: [...new Set(children.map((run) => run.name))].sort() }
@@ -738,7 +743,7 @@
     if (!pr) stage("review", upstream, noPr, [], []);
     else {
       const checks = snap.checks || {};
-      const ci = have(checks) ? ciStatus(checks.data) : { state: "unavailable", url: "" };
+      const ci = have(checks) ? ciStatus(checks.data, options.ciChildren) : { state: "unavailable", url: "" };
       const verdict = reviewVerdict(pr.head, operator, (snap.prComments || {}).data, (snap.reviews || {}).data);
       const reviewRead = have(snap.prComments) && have(snap.reviews);
       const review = verdict ? verdict.kind : reviewRead ? "none" : "unavailable";
@@ -1076,7 +1081,7 @@
         const snapshots = (await published(`issue-${issue}.json`)).map((payload) => readSnapshot(payload, repo, issue)).filter(Boolean);
         snapshots.forEach((known) => tracker.seed(known));
         const snapshot = snapshots.length > 0;
-        const view = derive(await tracker.collect(), { repo, operator });
+        const view = derive(await tracker.collect(), { repo, operator, ciChildren: config.ciChildren });
         save(key, tracker.known);
         save(limitKey, view.limitedUntil);
         failures = view.errors.length ? failures + 1 : 0;

@@ -513,7 +513,7 @@
       if (!known.length) return;
       const tracker = F.createTracker({ repo, operator, issue: item.number, fetch: () => Promise.reject(new Error("not read")), now: () => Date.now(), digest: F.digest, limitedUntil: Infinity });
       known.forEach((value) => tracker.seed(value));
-      const view = F.derive(await tracker.collect(), { repo, operator });
+      const view = F.derive(await tracker.collect(), { repo, operator, ciChildren: config.ciChildren });
       if (view.stages.length) state.views.set(item.number, view);
     }));
     update();
@@ -538,7 +538,7 @@
       due = false;
       const snapshots = (await published(`issue-${number}.json`)).map((payload) => F.readSnapshot(payload, repo, number)).filter(Boolean);
       snapshots.forEach((known) => tracker.seed(known));
-      const view = F.derive(await tracker.collect(), { repo, operator });
+      const view = F.derive(await tracker.collect(), { repo, operator, ciChildren: config.ciChildren });
       if (gen !== generation) return;
       save(key, tracker.known);
       save(limitKey, view.limitedUntil);
