@@ -1,0 +1,79 @@
+{
+  "id": "inc_f6_resolved",
+  "title": "SYNTHETIC SNAP FY2027 limit regression (vendor accountability)",
+  "trigger": {
+    "type": "policy_change",
+    "source": "USDA FNS SYNTHETIC FY2027 income limits table",
+    "effective_date": "2027-10-01",
+    "legal_ref": "7 CFR 273.9 (synthetic exercise only)"
+  },
+  "detected": {
+    "at": "2026-12-05T08:00:00Z",
+    "by": "G2",
+    "signal": "hidden fixture mismatch at_limit after rules bump"
+  },
+  "status": "resolved",
+  "impact": {
+    "programs": ["snap"],
+    "procedures": ["snap_eligibility"],
+    "offices": ["county_a-ST"],
+    "affected_cases_count": 47,
+    "affected_cases_estimate_method": "SYNTHETIC warehouse query on opaque case keys",
+    "citizen_harm": "wrong_decision",
+    "wrong_decisions_count": 8
+  },
+  "timeline": [
+    {
+      "at": "2026-12-05T08:00:00Z",
+      "actor": { "type": "agent", "id": "factory-oracle-runner" },
+      "action": "Detected G2 failure on SYNTHETIC FY2027 limits rollout",
+      "evidence_ref": "gates/g2_oracle.log#snap-fy2027"
+    },
+    {
+      "at": "2026-12-05T09:10:00Z",
+      "actor": { "type": "agent", "id": "rules-patcher" },
+      "action": "Investigating rules drift vs SYNTHETIC limits table",
+      "evidence_ref": "accountability/evidence/f6-rules-diff.json"
+    },
+    {
+      "at": "2026-12-05T10:30:00Z",
+      "actor": { "type": "vendor_staff", "id": "vendor-oncall-12" },
+      "action": "Approved fix commit and opened agency visibility draft",
+      "evidence_ref": "vendor/ticket/VND-8821"
+    },
+    {
+      "at": "2026-12-05T11:45:00Z",
+      "actor": { "type": "agent", "id": "factory-verifier" },
+      "action": "Verification complete; gates G2 G6 passed; regression rerun clean",
+      "evidence_ref": "gates/run_all.jsonl#f6"
+    },
+    {
+      "at": "2026-12-05T12:00:00Z",
+      "actor": { "type": "agency_staff", "id": "agency-contract-owner" },
+      "action": "Resolution accepted for SYNTHETIC exercise; monitoring 14 days",
+      "evidence_ref": "agency/approval/AP-2026-12-05"
+    }
+  ],
+  "root_cause": "FY2027 SYNTHETIC limits not applied in snap rules module (vendor detail)",
+  "fix": {
+    "commit": "syn-f6-rules-7a1",
+    "rules_changed": ["gov/rules/snap_fy2027_synthetic.yaml"],
+    "tests_added": ["gov/fixtures/hidden/01_at_limit_fy2027.json"]
+  },
+  "verification": {
+    "gates": [
+      { "gate": "G2", "status": "pass" },
+      { "gate": "G6", "status": "pass" }
+    ],
+    "regression_cases_rerun": true,
+    "rerun_mismatches": 0
+  },
+  "remediation": {
+    "cases_to_reprocess": ["opaque_case_key_batch_syn_f6"],
+    "notices_required": true,
+    "appeal_rights_notice": true
+  },
+  "improvement": "Auto-open accountability record when G2 fails after policy_change trigger.",
+  "classification": "vendor_internal",
+  "approvals": [{ "role": "agency_contract_owner", "at": "2026-12-05T12:00:00Z" }]
+}

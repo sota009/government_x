@@ -1,4 +1,4 @@
-# Factory gates G1 to G8
+# Factory gates G1 to G9
 
 Stdlib-only Python package (G5 a11y optional / not shipped here). Each gate reads a target, prints one JSON line, and exits 0 on pass or 1 on fail. All sample data under `testdata/` is synthetic.
 
@@ -19,6 +19,7 @@ python3 -m gate <name> --target <path-or-url> [--fixtures DIR] [--determine-cmd 
 | `g6_reuse_provenance` | Reused fields carry fresh provenance per manifest | App dir with `gov-manifest.json` and `logs/*.jsonl` |
 | `g7_purpose_limitation` | `data_used` matches consent purpose and lifetime | Same |
 | `g8_agent_interface` | MCP manifest + human confirmation on agent writes | Same |
+| `g9_accountability` | Incident records + redacted public/agency publish views | App dir with `accountability/*.json` |
 
 Run all gates from a profile (JSONL `gate_result` events):
 

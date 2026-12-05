@@ -38,8 +38,47 @@ check "g7_purpose good" 0 True  g7_purpose_limitation --target $TD/g7/good
 check "g7_purpose bad"  1 False g7_purpose_limitation --target $TD/g7/bad
 check "g8_agent good"   0 True  g8_agent_interface --target $TD/g8/good
 check "g8_agent bad"    1 False g8_agent_interface --target $TD/g8/bad
+check "g9_accountability good" 0 True  g9_accountability --target $TD/g9/good
+check "g9_accountability bad"  1 False g9_accountability --target $TD/g9/bad
 
 pip install -q jsonschema pyyaml 2>/dev/null || true
+
+redact_out=$(mktemp)
+if python3 ../accountability/redact.py --audience public --in "$TD/g9/good/accountability/inc_f6_resolved.json" --out "$redact_out"; then
+  if python3 -c "
+import json, sys
+sys.path.insert(0, '../accountability')
+from redact_lib import scan_leaks
+text = open('$redact_out').read()
+leaks = scan_leaks(text, 'public')
+if leaks:
+    print('leaks', leaks)
+    sys.exit(1)
+rec = json.loads(text)
+if rec.get('impact', {}).get('affected_cases_count') == 5:
+    sys.exit(1)
+"; then
+    python3 -c "
+import json, sys
+sys.path.insert(0, '../accountability')
+from redact_lib import redact_record, scan_leaks
+doc={'id':'x','classification':'public','impact':{'affected_cases_count':5,'citizen_harm':'none'},'summary':'no ids'}
+out=redact_record(doc,'public',{})
+assert out['impact']['affected_cases_count'] == '<11', out
+dirty={'id':'x','classification':'public','impact':{'affected_cases_count':5},'summary':'Case case_c_00991 Ada Lovelace 900-12-3456'}
+clean=redact_record(dirty,'public',{})
+assert not scan_leaks(json.dumps(clean), 'public'), scan_leaks(json.dumps(clean), 'public')
+print('ok')
+" && echo "PASS  redact public (no leaks, small-count suppression)" || { echo "FAIL  redact rules"; failures=$((failures+1)); }
+  else
+    echo "FAIL  redact public output scan"
+    failures=$((failures+1))
+  fi
+else
+  echo "FAIL  redact.py CLI"
+  failures=$((failures+1))
+fi
+rm -f "$redact_out" 2>/dev/null || true
 python3 validate_test_manifests.py || failures=$((failures + 1))
 
 # run_all against real profile: must emit G6 pass for g6/good (other gates may fail on minimal target)
