@@ -1,4 +1,4 @@
-# Gov pack demo script (~2 min)
+# CivicWorks demo script (~2 min)
 
 Spoken word count target: under 250. Brackets are placeholders, not claims.
 

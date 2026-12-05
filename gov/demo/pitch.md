@@ -1,4 +1,4 @@
-# Gov pack pitch notes
+# CivicWorks pitch notes
 
 ## Who pays
 

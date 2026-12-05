@@ -1,5 +1,5 @@
 {
-  "app_name": "ClearPath OnceOnly Benefits",
+  "app_name": "CivicWorks OnceOnly Benefits",
   "programs": ["snap_fy2026", "medicaid_adult_expansion_2026"],
   "data_fields": [
     {

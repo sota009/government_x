@@ -16,8 +16,10 @@ def main() -> int:
         browser = p.chromium.launch()
         page = browser.new_page(viewport={"width": 1280, "height": 900})
         page.goto(URL, wait_until="networkidle")
+        page.wait_for_selector("#content:not([hidden])", timeout=15000)
+        page.locator('button[data-view="overview"]').click()
         page.wait_for_timeout(400)
-        page.locator("#runList .run-card").filter(has_text="Ward-office").click()
+        page.locator('[data-run-id="run_ward_office_procedures"]').click()
         page.wait_for_timeout(400)
         cap_shot = OUT / "dashboard-capabilities-ward.png"
         page.locator("#capabilitiesPanel").screenshot(path=str(cap_shot))
@@ -35,6 +37,16 @@ def main() -> int:
         paths.append(mobile)
         page.set_viewport_size({"width": 1280, "height": 900})
 
+        page.locator('button[data-view="factory-hub"]').click()
+        page.wait_for_timeout(400)
+        hub = OUT / "dashboard-factory-gov.png"
+        page.screenshot(path=str(hub), full_page=True)
+        paths.append(hub)
+
+        page.locator('button[data-view="overview"]').click()
+        page.wait_for_timeout(400)
+        page.locator('[data-run-id="run_once_only_benefits"]').click()
+        page.wait_for_timeout(400)
         name = "dashboard-overview.png"
         page.screenshot(path=str(OUT / name), full_page=True)
         paths.append(OUT / name)

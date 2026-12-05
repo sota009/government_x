@@ -1,6 +1,6 @@
-# Gov pack demo kit
+# CivicWorks demo kit
 
-Synthetic **factory monitor** for the government pack: injected requirements, an app settings file, nine automated compliance checks, and built-in demo failures. Generated apps (once-only benefits, certificate request) are examples only. No real personal data.
+Synthetic **CivicWorks compliance monitor** for the government pack: injected requirements, an app settings file, nine automated compliance checks, and built-in demo failures. Generated apps (once-only benefits, certificate request) are examples only. No real personal data.
 
 ## Files
 
@@ -9,8 +9,8 @@ Synthetic **factory monitor** for the government pack: injected requirements, an
 | `demo-copy.js` | Plain-English names for checks and demo failures (UI source of truth) |
 | `script.md` | ~2 min English demo script + shot list |
 | `pitch.md` | Who pays + judge Q&A |
-| `sample-log.jsonl` | Synthetic factory events for the dashboard |
-| `dashboard.html` | Factory monitor (runs, pipeline, compliance matrix, journey, consent, settings file, evidence) |
+| `sample-log.jsonl` | Synthetic CivicWorks events for the dashboard |
+| `dashboard.html` | CivicWorks monitor (runs, pipeline, compliance matrix, journey, consent, settings file, evidence) |
 | `dashboard-app.js` | Dashboard logic · loads `data/*` + `sample-log.jsonl` |
 | `screenshots/` | Headless UI captures |
 
