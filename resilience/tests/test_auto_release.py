@@ -224,7 +224,7 @@ class AutoReleaseFeedbackLoopTest(AgentCase, unittest.TestCase):
         self.cycle(**NO_FILES)
         body = self.gh.issues[0]["body"]
         self.assertIn(f"ページ `/` に次の文言がすべて表示される（PR 15 の公開後確認）: `{TEXT}`", body)
-        self.assertEqual(len(parse_issue_body(body).criteria), 2)
+        self.assertEqual(len(parse_issue_body(body).criteria), 3)
         runner, _, _ = self.generate("受付時間を見直しました。", 8)
         self.assertEqual(runner.run()["status"], "pr_opened")  # one failure is not yet a lesson
 

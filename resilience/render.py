@@ -9,6 +9,9 @@ The incident issue is the contract with the resident agent (#30):
   author   the factory's own GitHub account
   body     the three sections every development issue has
            (## 達成したいこと / ## 仕様・制約 / ## 完了条件 with numbered criteria)
+  release  exactly one criterion is the fixed acceptance sentence the automatic
+           release reads (acceptance.py): the pull request that closes this issue
+           is verified on dev against it, like any pull request of an intake issue.
 """
 from __future__ import annotations
 
@@ -17,6 +20,8 @@ import re
 from repair.signals import finding_text
 from runner.render import inline
 
+from .acceptance import acceptance_line, repair_text
+
 _SHA = r"[0-9a-f]{40}"
 _MARKER = re.compile(
     rf"^<!-- factory-incident v=1 key=([0-9a-f]{{12}}) class=(app) workflow=([a-z0-9-]{{1,40}}) "
@@ -24,7 +29,7 @@ _MARKER = re.compile(
 )
 LEARNED_MARKER = "<!-- factory-incident-learned -->"
 RESOLVED_MARKER = "<!-- factory-incident-resolved -->"
-MAX_CRITERIA = 12
+MAX_CRITERIA = 10  # findings and released texts listed; the runner accepts 30 criteria in all
 
 
 def incident_marker(key, workflow, run_id, sha):
@@ -68,21 +73,25 @@ def incident_body(incident, release_checks):
         "- 変更は `app/` の中だけ。",
         "- 指摘に関係のない箇所は変えない（最小の差分）。公開済みの画面の文言と動作は残す。",
         "- 本番環境は最後に成功した版のままです。この Issue の修正は通常の検査・レビュー・開発環境での確認を通ってから進みます。",
+        "- 完了条件にある修正の記録は、トップページの本文の末尾に、そのままの文字列で小さく表示する。",
     ]
     lines += ["", "## 完了条件", ""]
     k = 0
     for f in incident["findings"][:MAX_CRITERIA]:
         k += 1
         lines.append(f"{k}. 次の指摘を解消する: {inline(finding_text(f), 400)}")
-    for pr, checks in sorted(release_checks.items()):
-        for check in checks[:MAX_CRITERIA]:
-            k += 1
-            texts = " ".join(inline(t, 300) for t in check["contains"])
-            lines.append(f"{k}. ページ {inline(check['path'], 200)} に次の文言がすべて表示される（PR {int(pr)} の公開後確認）: {texts}")
+    listed = [(pr, check) for pr, checks in sorted(release_checks.items()) for check in checks]
+    # Not as acceptance sentences: these stay the checks of the pull requests that own them.
+    for pr, check in listed[:MAX_CRITERIA]:
+        k += 1
+        texts = " ".join(inline(t, 300) for t in check["contains"])
+        lines.append(f"{k}. ページ {inline(check['path'], 200)} に次の文言がすべて表示される（PR {int(pr)} の公開後確認）: {texts}")
     if incident["reason"] == "stage":
         k += 1
         lines.append(f"{k}. `app/` が静的ファイルだけで構成され、`app/index.html` がある")
-    lines.append(f"{k + 1}. マージ後の `main` で `{workflow}` が成功する（自動で再検証されます）")
+    # The one check that is this repair's own when it is verified on dev.
+    lines.append(f"{k + 1}. {acceptance_line(repair_text(incident['key'], incident['run_id']))}")
+    lines.append(f"{k + 2}. マージ後の `main` で `{workflow}` が成功する（自動で再検証されます）")
     return "\n".join(lines) + "\n"
 
 

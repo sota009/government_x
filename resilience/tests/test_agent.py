@@ -179,8 +179,10 @@ class AppFaultTest(AgentCase, unittest.TestCase):
                                   "run": 1, "sha": SHA})
         self.assertTrue(issue["body"].startswith("<!-- factory-incident v=1 key="))
         spec = parse_issue_body(issue["body"])  # the runner takes it like any development issue
-        self.assertEqual(len(spec.criteria), 2)
+        self.assertEqual(len(spec.criteria), 3)
         self.assertIn("ci-site/pii-email app/index.html:3", spec.criteria[0].text)
+        self.assertEqual(spec.criteria[1].text, "トップページのHTMLに「不具合修正 %s-1 を反映済み」がそのまま書かれ、画面に表示される"
+                         % marker["key"])
         self.assertEqual(self.incident(1)["status"], "repair-requested")
         self.assertEqual(self.gh.count("rerun"), 0)
 

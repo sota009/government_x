@@ -1,40 +1,63 @@
-"""What a pull request must show on the dev site when no declaration file exists.
+"""What a pull request must show on the dev site, as the automatic release decides it.
 
-The automatic release (#34) derives these checks from the issue a pull request
-closes: the fixed acceptance sentence that the intake writes under
-"## 完了条件". This module resolves them the same way, so that a failed dev
-verification can be turned into a repair request and a regression check even
-though no file under deploy/release-checks/ names the expectation.
+The release (deploy/release.py) verifies every pull request on dev against the
+fixed acceptance sentence that the issue it closes carries under "## 完了条件".
+This module is the incident agent's side of that contract:
 
-The rules are those of deploy/release.py (issue_checks / resolve_checks):
-the issue must be written by a member of the repository, before the pull
-request existed, and only the fixed sentence is read. On top of that the text
-must pass the intake's own limits, because here it is stored and later shown
-to the generating model.
+  resolve()       the checks a failed verification ran, for a pull request without
+                  a declaration file. The decision who may define them and how the
+                  sentence is read is the release script's own (issue_checks); on
+                  top of that every text must pass the intake's limits, because
+                  here it is stored and later shown to the generating model.
+  repair_text()   the one sentence a repair must show on the top page. An incident
+                  issue is closed by a generated pull request like any other issue,
+                  so without an acceptance line of its own that pull request could
+                  never be released. It must not reuse the text of the pull request
+                  that failed: both are in the same release, and the release refuses
+                  a pull request whose every check is shared with another one.
 """
 from __future__ import annotations
 
 import re
 
-TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
-MAX_ISSUES_PER_PR = 5
-MAX_CHECKS = 3
+MAX_CHECKS = 3  # checks stored with one lesson
 MIN_TEXT, MAX_TEXT = 4, 60
+# The sentence of intake/formatter.py VERIFY_LINE, which deploy/release.py ACCEPTANCE_LINE reads.
+ACCEPTANCE_SENTENCE = "トップページのHTMLに「{}」がそのまま書かれ、画面に表示される"
 
-_HEADING = re.compile(r"(?m)^## 完了条件[ \t]*$")
-_LINE = re.compile(
-    r"^\s*(?:[-*+]\s+)?(?:\[[ xX]\]\s+)?(?:\d{1,3}[.)]\s+)?"
-    r"トップページのHTMLに「([^「」]+)」がそのまま書かれ、画面に表示される。?\s*$"
-)
-_CLOSING = re.compile(
-    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b[:\s]+((?:#\d+)(?:\s*(?:,|and)?\s*#\d+)*)", re.IGNORECASE)
-_UNSAFE = re.compile(r"[「」『』<>&\"'`\\@​]")
+_UNSAFE = re.compile(r"[「」『』<>&\"'`\\@\u200b]")
 _PATH = re.compile(r"^/[A-Za-z0-9._~/-]{0,100}$")
+
+
+def _release():
+    from .lessons import release_module  # lessons imports this module
+
+    return release_module()
 
 
 def safe_text(text):
     return (isinstance(text, str) and MIN_TEXT <= len(text) <= MAX_TEXT and text == text.strip()
             and text.isprintable() and not _UNSAFE.search(text))
+
+
+def repair_text(key, run_id):
+    """Visible on the page once the repair is live; unique to one incident issue."""
+    return f"不具合修正 {key}-{int(run_id)} を反映済み"
+
+
+def acceptance_line(text):
+    return ACCEPTANCE_SENTENCE.format(text)
+
+
+def body_texts(body):
+    """The acceptance texts the release would read from an issue body written by a member."""
+    release = _release()
+    try:
+        checks = release.issue_checks(
+            {"number": 0, "body": body, "author_association": "OWNER", "created_at": "1"}, {"created_at": "2"})
+    except release.GuardError:
+        return []
+    return [text for check in checks for text in check["contains"]]
 
 
 def clean_checks(checks):
@@ -50,45 +73,27 @@ def clean_checks(checks):
     return out[:MAX_CHECKS]
 
 
-def closing_issues(pull):
-    numbers = []
-    for match in _CLOSING.finditer(f"{pull.get('title') or ''}\n{pull.get('body') or ''}"):
-        for number in re.findall(r"#(\d+)", match.group(1)):
-            if int(number) not in numbers:
-                numbers.append(int(number))
-    return numbers
-
-
-def issue_texts(issue, pull):
-    """Acceptance texts of one issue, or [] when it may not define the expectation."""
-    if issue.get("is_pull") or issue.get("author_association") not in TRUSTED_ASSOCIATIONS:
-        return []
-    created, opened = str(issue.get("created_at") or ""), str(pull.get("created_at") or "")
-    if not created or not opened or created >= opened:
-        return []
-    parts = _HEADING.split(issue.get("body") or "", maxsplit=1)
-    section = re.split(r"(?m)^#{1,2}\s", parts[1])[0] if len(parts) == 2 else ""
-    texts = []
-    for line in section.splitlines():
-        match = _LINE.match(line)
-        if match and safe_text(match.group(1)) and match.group(1) not in texts:
-            texts.append(match.group(1))
-    return texts
-
-
 def resolve(gh, number):
     """Issue-derived checks of one merged pull request of this repository, or [].
-    Every closed issue must supply a line; a partial answer is no answer."""
+    All or nothing: every closed issue must supply lines and every text must be storable."""
+    release = _release()
     pull = gh.get_pull(number)
     if not pull.get("merged") or pull.get("repo") != gh.repo:
         return []
-    issues = closing_issues(pull)
-    if not issues or len(issues) > MAX_ISSUES_PER_PR:
+    issues = release.referenced_issues(f"{pull.get('title') or ''}\n{pull.get('body') or ''}", release.CLOSING_REF)
+    if not issues or len(issues) > release.MAX_ISSUES_PER_PR:
         return []
-    texts = []
+    checks = []
     for issue_number in issues:
-        found = issue_texts(gh.get_issue_record(issue_number), pull)
-        if not found:
+        record = gh.get_issue_record(issue_number)
+        issue = {key: record.get(key) for key in ("number", "body", "created_at", "author_association")}
+        if record.get("is_pull"):
+            issue["pull_request"] = {}
+        try:
+            found = release.issue_checks(issue, pull)
+        except release.GuardError:
             return []
-        texts += [t for t in found if t not in texts]
-    return [{"name": f"完了条件「{t}」", "path": "/", "status": 200, "contains": [t]} for t in texts[:MAX_CHECKS]]
+        checks += [check for check in found if check not in checks]
+    if len(checks) > release.MAX_CHECKS_PER_PR or not all(safe_text(t) for c in checks for t in c["contains"]):
+        return []
+    return checks

@@ -29,8 +29,9 @@ from pathlib import Path
 
 from repair.signals import HANDOFF_MARKER, ci_status, parse_attempts, parse_check_results, parse_fix_marker
 from runner.checks import _SECRETS
-from runner.errors import PreconditionError
+from runner.errors import PreconditionError, RunnerError
 from runner.github import GitHubError
+from runner.issue_spec import parse_issue_body
 
 from . import acceptance, render
 from .classify import APP, EXTERNAL, FAILED, TRANSIENT, UNKNOWN, diagnose, idle_mode, reach, workflow_name
@@ -421,11 +422,21 @@ class Agent:
             incident["checks"] = {str(pr): value for pr, value in checks.items()}
         if incident["reason"] == "dev-verification" and not checks:
             return self._set(incident, "parked", "no-evidence")
+        title = render.incident_title(incident["workflow"], incident["reason"])
+        body = render.incident_body(incident, checks)
+        # The pull request that closes this issue is released only if the release can read
+        # this repair's own acceptance line from it, and the runner only takes a valid issue.
+        # An issue that cannot lead to a release is not opened.
+        try:
+            parse_issue_body(body)
+            own = acceptance.body_texts(body)
+        except RunnerError:
+            own = []
+        if own != [acceptance.repair_text(incident["key"], incident["run_id"])]:
+            return self._set(incident, "parked", "no-acceptance")
         if self.new_issues >= p.max_new_issues:
             return self._set(incident, "detected", "issue-budget")
         self.new_issues += 1
-        title = render.incident_title(incident["workflow"], incident["reason"])
-        body = render.incident_body(incident, checks)
         if not self.dry_run:
             created = self.gh.create_issue(title, body)
             incident["issue"] = created["number"]
