@@ -1,0 +1,108 @@
+# Audience-based masking for accountability records and dashboards.
+# Vendor publishes redacted views; canonical records stay vendor_internal until approved.
+
+version: "1.0"
+policy_id: gov_disclosure_policy
+
+audiences:
+  - public
+  - agency
+  - vendor_internal
+
+# Map schema x-audience to what each viewer may receive (inclusive downward).
+audience_includes:
+  public: [public]
+  agency: [public, agency]
+  vendor_internal: [public, agency, vendor_internal]
+
+identifier_handling:
+  drop_always:
+    - ssn
+    - full_name
+    - date_of_birth
+    - street_address
+    - email
+    - phone
+  case_id:
+    public: remove
+    agency: salted_hash
+    vendor_internal: as_stored
+  hash_salt_env: GOV_DISCLOSURE_CASE_SALT_SYNTHETIC
+
+fti:
+  rule: never_leaves_vendor_internal
+  legal_ref:
+    name: IRS Publication 1075
+    url: https://www.irs.gov/pub/irs-pdf/p1075.pdf
+  fields_containing_fti:
+    - tax_year_income
+    - fti_indicator
+    - irs_match_payload
+
+small_count_suppression:
+  style: cms_cell_size
+  public:
+    min_display: 11
+    display_template: "<11"
+  agency:
+    min_display: 1
+  applies_to_paths:
+    - impact.affected_cases_count
+    - impact.wrong_decisions_count
+    - remediation.cases_to_reprocess
+
+free_text_redaction:
+  apply_to_paths:
+    - title
+    - root_cause
+    - improvement
+    - timeline[].action
+  patterns:
+    - name: ssn
+      regex: "\\b\\d{3}-\\d{2}-\\d{4}\\b"
+      replacement: "[REDACTED-SSN]"
+    - name: ssn_fragment
+      regex: "\\b\\d{3}-\\d{2}-\\d{0,4}\\b"
+      replacement: "[REDACTED-SSN]"
+    - name: case_id_token
+      regex: "(?i)\\bcase[_-]?[a-z0-9]{4,}\\b"
+      replacement: "[REDACTED-CASE]"
+    - name: email
+      regex: "[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}"
+      replacement: "[REDACTED-EMAIL]"
+
+security_content:
+  vendor_internal_only_paths:
+    - root_cause
+    - timeline[].evidence_ref
+  vendor_internal_only_keywords:
+    - exploit
+    - CVE-
+    - kubectl
+    - terraform state
+
+agent_artifacts:
+  vendor_internal_only:
+    - raw_prompts
+    - raw_model_completions
+    - unredacted_gate_stdout
+
+public_dashboard:
+  allowed_top_level_fields:
+    - title
+    - status
+    - improvement
+  allowed_nested:
+    trigger:
+      fields: [type, effective_date]
+    impact:
+      fields: [programs, citizen_harm]
+      note: counts suppressed per small_count_suppression
+
+tooling:
+  redact_cli: python3 gov/accountability/redact.py --audience {audience} --in record.json --out out.json
+  gate: G9
+
+seeded_failures:
+  F6: policy_change_snap_fy2027_limits_synthetic
+  F7: leaky_public_report_case_id_or_small_count

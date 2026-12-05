@@ -131,3 +131,40 @@ requirements:
     factory_instruction: >
       Eligibility and adverse decisions ship citizen-readable notices. Set notices.plain_language and
       notices.appeal_info true in gov-manifest; include appeal deadline and contact in ineligible/denial flows.
+
+  - id: GOV-011
+    title: Accountability record for every detected incident or policy change
+    legal_refs:
+      - name: Privacy Act of 1974 — accountability and SORN
+        url: https://www.justice.gov/opcl/privacy-act-1974
+      - name: FAR 52.212-4 — contractor records (illustrative for vendor-operated systems)
+        url: https://www.acquisition.gov/far/subpart-52.2
+        unverified: true
+      - name: デジタル社会形成基本法 — 国・地方自治体の DX 推進
+        url: https://elaws.e-gov.go.jp/document?lawid=502AC0000000021
+        unverified: true
+    gate: G9
+    factory_instruction: >
+      The vendor-operated factory MUST write a JSON accountability record under <app>/accountability/
+      for every gate failure, monitor alert, or reported policy change. Records validate against
+      gov/contracts/accountability-record.schema.json and include a timeline from detection through
+      resolution, fix metadata, verification (gates re-run + regression counts), and remediation when
+      citizen_harm is not none. Seeded demo F6 (SYNTHETIC SNAP FY2027 limits) is the reference shape.
+
+  - id: GOV-012
+    title: Audience-based disclosure for published accountability views
+    legal_refs:
+      - name: IRS Publication 1075 — FTI confidentiality
+        url: https://www.irs.gov/pub/irs-pdf/p1075.pdf
+      - name: CMS cell suppression / small cell sizes in public reporting
+        url: https://www.cms.gov/research-statistics-data-systems/medicare-provider-utilization-data/cms-cell-size-suppression-policy
+        unverified: true
+      - name: 個人情報保護法 — 第三者提供・開示制限
+        url: https://www.ppc.go.jp/personalinfo/legal/
+    gate: G9
+    factory_instruction: >
+      Apply gov/profile/disclosure_policy.yaml before publishing dashboards: redact PII in free text,
+      hash case IDs for agency views, remove identifiers from public views, suppress counts 1–10 as
+      "<11" for public, and keep FTI and security exploit detail vendor_internal only. Use
+      python3 gov/accountability/redact.py --audience public|agency for exports. Gate G9 fails leaky
+      public/agency renders (seeded F7).

@@ -13,6 +13,11 @@
 | **Notices** | Template snippets in prompts | GOV-010 + `notices` in manifest | Plain-language eligibility/denial with appeal info |
 | **Identity / auth** | Scaffold only | NIST 800-63 refs in profile; synthetic IdP in fixtures | Integrates Login.gov-class flow (synthetic in hackathon) |
 | **Policy rules** | Reads worker output | `gov/rules/`, `gov/programs/*/rules/`, fixtures | Loads rule YAML; passes **G2** oracle |
-| **Verification** | Invokes `python3 gov/gates/run_all.py --profile … --target <app_dir>` | Implements gates G1–G8 + runner | Must pass gates before ship |
+| **Verification** | Invokes `python3 gov/gates/run_all.py --profile … --target <app_dir>` | Implements gates G1–G9 + runner | Must pass gates before ship |
+| **Accountability** | Detects policy/eligibility regressions, auto-fixes rules/code, **emits** `accountability/*.json` per incident | Defines schema, disclosure policy, **G9** gate, redaction CLI contract | Stores records under `accountability/`; dashboard consumes redacted views |
+| **Disclosure / audience** | Runs `redact.py` before publishing status to agency or public | `profile/disclosure_policy.yaml`, `x-audience` on schema fields | Never publishes raw canonical records citizen-facing |
+| **Approvals** | May attach agent actions to timeline | Requires `approvals[]` roles in schema | Agency COR / program owner acknowledges impact |
 
-**Rule of thumb:** the factory **runs** the pipeline; the gov pack **constrains** what any gov app must be; the generated app **is** the citizen-facing service (including its MCP server).
+**Operating model:** the **agency** contracts a **vendor** to build and operate the factory. **Caseworkers** use **generated apps**. When policy changes break eligibility (F6), the factory core detects (G2), fixes, and writes an accountability record; the **vendor** redacts and publishes; the **agency** receives the agency-tier view.
+
+**Rule of thumb:** the factory **runs** the pipeline and **documents** incidents; the gov pack **defines and gates** accountability; the generated app **hosts** runtime behavior and accountability artifacts.

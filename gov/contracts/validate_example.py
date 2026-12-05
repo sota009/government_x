@@ -7,8 +7,14 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SCHEMA = ROOT / "gov-manifest.schema.json"
-EXAMPLE = ROOT / "examples" / "once-only-app.gov-manifest.json"
+
+PAIRS = [
+    ("gov-manifest.schema.json", "examples/once-only-app.gov-manifest.json"),
+    (
+        "accountability-record.schema.json",
+        "examples/incident-fy2027-limits.json",
+    ),
+]
 
 
 def main() -> int:
@@ -18,10 +24,14 @@ def main() -> int:
         print("jsonschema required: pip install jsonschema", file=sys.stderr)
         return 2
 
-    schema = json.loads(SCHEMA.read_text())
-    doc = json.loads(EXAMPLE.read_text())
-    jsonschema.validate(doc, schema)
-    print(json.dumps({"ok": True, "example": str(EXAMPLE)}))
+    results = []
+    for schema_name, example_name in PAIRS:
+        schema = json.loads((ROOT / schema_name).read_text())
+        example_path = ROOT / example_name
+        doc = json.loads(example_path.read_text())
+        jsonschema.validate(doc, schema)
+        results.append({"ok": True, "schema": schema_name, "example": str(example_path)})
+    print(json.dumps({"validated": results}))
     return 0
 
 
