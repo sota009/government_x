@@ -81,7 +81,9 @@ class Model:
         extra = f"<p>修正 {len(self.calls)}</p>" if repair else "<p>夏祭り（架空）</p>"
         files = [{"path": f"app/issue-{number}.html", "content": page(extra)}]
         if "`app/service.json` を必ず" in system and not self.static_only:
-            files.append({"path": "app/service.json", "content": '{"version": 1, "procedures": ["move-in"]}\n'})
+            files.append({"path": "app/service.json", "content": (
+                '{"version": 2, "procedures": ["move-in"], "workflows": {"move-in": '
+                '{"title": "転入の届出", "reuse": ["identity", "address"], "persist": ["current_address"]}}}\n')})
         return {"summary": "作りました", "criteria": [], "files": files}
 
 
