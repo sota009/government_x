@@ -58,7 +58,7 @@ workflow は `.github/workflows/factory-portal.yml`、判定は `deploy/factory_
 - `static/config.js` の `dataUrls` が、このリポジトリのスナップショット `https://raw.githubusercontent.com/<リポジトリ>/<ブランチ>/` をちょうど1つ指す。
 - `/demo/` がある。
 - どのファイルにも認証情報（秘密鍵、GitHub のトークン、`CLOUDFLARE_API_TOKEN`、`CF_ACCESS_CLIENT_SECRET` という名前）が含まれていない。
-- HTML が読み込む自サイトの script、stylesheet、画像、iframe が成果物に含まれている。`<base href>` があるページは、ブラウザと同じく最初の `<base>` より後の参照をその場所から解決する。`<base>` が自サイトの外（別のホスト、`http:`、`//host/`、`javascript:` など）を指す成果物は配備しない。
+- HTML が読み込む自サイトの script、stylesheet、画像、iframe が成果物に含まれている。`<base href>` があるページは、ブラウザと同じく最初の `<base>` より後の参照をその場所から解決する。`<base>` に書けるのは自サイトのパスだけで、スキーム付き、`//` で始まるもの、バックスラッシュや制御文字を含むものは配備しない。同じ形の参照は自サイトのファイルとして数えない。
 - Pages の制御ファイル（`_worker.js`、`_headers`、`_redirects`、`_routes.json`、`functions/`）、ドットファイル、シンボリックリンク、2MB を超えるファイルがない。
 
 本番がすでに同じ SHA・同じ成果物を返しているときは、build のあと何も配備せずに終わる。
