@@ -1,0 +1,21 @@
+{
+  "summary": "架空の商店街の夏祭り紹介ページを追加した。",
+  "criteria": [
+    {"number": 1, "how": "app/index.html の「日程と場所」に表示している。"},
+    {"number": 2, "how": "app/app.js が出店 8 件を一覧に描画している。"}
+  ],
+  "files": [
+    {
+      "path": "app/index.html",
+      "content": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>みなと坂商店街 夏祭り（架空のデモ）</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<main>\n<h1>みなと坂商店街 夏祭り</h1>\n<p>このページの内容はすべて架空のデモデータです。</p>\n<h2>日程と場所</h2>\n<p>8月の第1土曜日 16時から20時、みなと坂通り（架空）</p>\n<h2>出店の一覧</h2>\n<ul id=\"stalls\"></ul>\n</main>\n<script src=\"app.js\"></script>\n</body>\n</html>\n"
+    },
+    {
+      "path": "app/style.css",
+      "content": "body { font-family: sans-serif; margin: 0; color: #1a1a1a; background: #ffffff; }\nmain { max-width: 40rem; margin: 0 auto; padding: 1rem; }\nli { padding: 0.25rem 0; }\n"
+    },
+    {
+      "path": "app/app.js",
+      "content": "const stalls = [\"焼きそば\", \"かき氷\", \"たこ焼き\", \"わたあめ\", \"射的\", \"金魚すくい\", \"ラムネ\", \"焼きとうもろこし\"];\nconst list = document.getElementById(\"stalls\");\nfor (const name of stalls) {\n  const item = document.createElement(\"li\");\n  item.textContent = name + \"（架空の店）\";\n  list.appendChild(item);\n}\n"
+    }
+  ]
+}
