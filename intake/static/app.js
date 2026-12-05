@@ -22,7 +22,7 @@
     $("format").disabled = busy || !$("public_ok").checked || !$("text").value.trim();
     $("format").classList.toggle("primary", !hasDraft);
     $("create").classList.toggle("primary", hasDraft && !created);
-    $("create").disabled = busy;
+    $("create").disabled = busy || !$("public_ok").checked;   // チェックを外したら作成できない
     show($("create").parentElement, !created);
     show($("preview"), hasDraft);
     show($("result"), hasDraft && created);
@@ -92,11 +92,12 @@
   $("format").addEventListener("click", () => run("整形中…", async () => {
     const text = $("text").value;
     const data = await post("/api/format", { text, public_ok: $("public_ok").checked });
-    if ($("text").value === text) showDraft(data);   // 待っている間に書き換えられた下書きは出さない
+    // 待っている間に書き換えられた・チェックを外された下書きは出さない
+    if ($("text").value === text && $("public_ok").checked) showDraft(data);
   }));
   $("create").addEventListener("click", () => run("作成中…", async () => {
     const id = requestId;
-    if (!id) return;
+    if (!id || !$("public_ok").checked) return;
     const data = await post("/api/issues", { request_id: id });
     if (requestId === id) showResult(data, data.duplicate);
   }));
