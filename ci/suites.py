@@ -9,6 +9,29 @@ from pathlib import Path
 
 from .common import LINT_EXCLUDED_DIRS, Finding
 
+def _ensure_unit_requirements(root: Path) -> list[str]:
+    """Install ci/requirements-unit.txt when ward pipeline tests need PyYAML."""
+    req = root / "ci" / "requirements-unit.txt"
+    if not req.is_file():
+        return []
+    try:
+        import yaml  # noqa: F401
+    except ImportError:
+        pass
+    else:
+        return []
+    proc = subprocess.run(
+        [sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "-r", str(req)],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if proc.returncode != 0:
+        tail = (proc.stderr or proc.stdout or "").strip()[-500:]
+        return [f"pip install -r ci/requirements-unit.txt failed: {tail or proc.returncode}"]
+    return []
+
 # A component directory that exists must ship tests; this ratchets as tracks land.
 COMPONENTS = ("intake", "runner", "repair", "reviewer", "deploy", "ci")
 E2E_DIR = "e2e"
@@ -69,6 +92,8 @@ def run_unit(root: Path) -> tuple[list[Finding], list[str]]:
     check = "ci-unit"
     findings: list[Finding] = []
     notes: list[str] = []
+    for msg in _ensure_unit_requirements(root):
+        findings.append(Finding(check, "unit-deps", msg, "ci/requirements-unit.txt"))
     dirs = discover_test_dirs(root)
     for comp in COMPONENTS:
         if (root / comp).is_dir() and f"{comp}/tests" not in dirs:
