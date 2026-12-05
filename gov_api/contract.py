@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable, TypeGuard
 
 CONTRACT_VERSION = 1  # procedures only; each runs its whole reviewed envelope
 WORKFLOW_CONTRACT_VERSION = 2  # adds one declared workflow per procedure
@@ -40,8 +40,10 @@ TITLE_PATTERN = "^[A-Za-z\u3005\u3041-\u3096\u30a1-\u30fa\u30fb\u30fc\u4e00-\u9f
 _TITLE = re.compile(TITLE_PATTERN[1:-1])
 
 
-def _distinct_from(value: Any, allowed) -> bool:
-    return (isinstance(value, list) and all(isinstance(v, str) and v in allowed for v in value)
+def _distinct_from(value: Any, allowed: Iterable[str]) -> TypeGuard[list[str]]:
+    """`value` is a list of distinct strings, each one of `allowed`."""
+    choices = set(allowed)
+    return (isinstance(value, list) and all(isinstance(v, str) and v in choices for v in value)
             and len(set(value)) == len(value))
 
 
@@ -58,15 +60,17 @@ def workflow_errors(procedure: str, workflow: Any) -> list[str]:
     if (not isinstance(title, str) or not _TITLE.fullmatch(title) or title != title.strip(" ") or "  " in title):
         errors.append(f"{where}.title must be 1-{MAX_TITLE_CHARS} letters (ASCII, kana, kanji) with single spaces, "
                       "hyphens or parentheses only: no digits, URLs or other symbols")
-    reuse = workflow.get("reuse")
-    reuse_ok = _distinct_from(reuse, limits["reuse"]) and MANDATORY_SCOPE in reuse
-    if not reuse_ok:
+    declared_reuse = workflow.get("reuse")
+    reuse: list[str] | None = None
+    if _distinct_from(declared_reuse, limits["reuse"]) and MANDATORY_SCOPE in declared_reuse:
+        reuse = declared_reuse
+    else:
         errors.append(f"{where}.reuse must be distinct scopes from [{', '.join(limits['reuse'])}] "
                       f"and include {MANDATORY_SCOPE}")
     persist = workflow.get("persist")
     if not _distinct_from(persist, limits["persist"]):
         errors.append(f"{where}.persist must be distinct fields from [{', '.join(limits['persist'])}] (may be empty)")
-    elif reuse_ok:
+    elif reuse is not None:
         for field in persist:
             if limits["persist"][field] not in reuse:
                 errors.append(f"{where}.persist: {field} needs scope {limits['persist'][field]} in reuse")
@@ -90,7 +94,7 @@ def contract_errors(doc: Any) -> list[str]:
         else:
             errors.append(f"version must be {wanted}" + (" when workflows are declared" if workflows else ""))
     procedures = doc.get("procedures")
-    procedures_ok = False
+    offered: list[str] | None = None  # the declared procedures, once they are known to be valid
     if not isinstance(procedures, list) or not procedures:
         errors.append("procedures must be a non-empty array")
     elif any(not isinstance(p, str) or p not in PROCEDURE_IDS for p in procedures):
@@ -98,15 +102,15 @@ def contract_errors(doc: Any) -> list[str]:
     elif len(set(procedures)) != len(procedures):
         errors.append("procedures must not repeat")
     else:
-        procedures_ok = True
+        offered = procedures
     if workflows:
         declared = doc["workflows"]
         if not isinstance(declared, dict):
             errors.append("workflows must be an object with one entry per procedure")
-        elif procedures_ok:
-            if set(declared) != set(procedures):
-                errors.append("workflows must have exactly one entry per declared procedure: " + ", ".join(procedures))
-            for procedure in procedures:
+        elif offered is not None:
+            if set(declared) != set(offered):
+                errors.append("workflows must have exactly one entry per declared procedure: " + ", ".join(offered))
+            for procedure in offered:
                 if procedure in declared:
                     errors.extend(workflow_errors(procedure, declared[procedure]))
     return errors

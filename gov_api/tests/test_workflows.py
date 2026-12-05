@@ -12,7 +12,7 @@ from pathlib import Path
 
 import helpers as h
 from gov_api import contract
-from test_runtime import BIRTH, MOVE_IN, ConfigurationGuards, SmokeClient, WorkerCase
+from test_runtime import MOVE_IN, ConfigurationGuards, SmokeClient, WorkerCase
 
 
 def declaration(move_in=None, childbirth=None) -> str:
