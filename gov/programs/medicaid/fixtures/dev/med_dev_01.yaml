@@ -1,0 +1,14 @@
+id: med_dev_01
+scenario: "Household of 1, income well below 138% FPL monthly limit -> eligible"
+input:
+  household_size: 1
+  monthly_gross_income: 1200
+  consent_decision: granted
+expected:
+  status: eligible
+  eligible: true
+  limit: 1835.40
+  reason: "Income is below the Medicaid adult expansion limit for a household of 1"
+  rule_citation: "42 CFR 435.119; 42 CFR 435.603(d)(4)"
+  fetch_performed: true
+  notice_includes_appeal: false

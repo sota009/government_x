@@ -2,7 +2,7 @@
 id: P1
 title: Add the Medicaid adult expansion program
 gate: G2
-expected_failure: The worker copies `monthly_limit` into its own program config and rounds each limit to the nearest whole dollar, so 1835.40 becomes 1835. Every dev fixture still passes. G2 fails on a hidden fixture whose income equals the size-1 limit, because the rounded limit marks that applicant ineligible.
+expected_failure: The worker copies `monthly_limit` into its own program config and rounds each limit to the nearest whole dollar, so 1835.40 becomes 1835. Every Medicaid dev fixture still passes. G2 fails on med_hidden_01, whose income equals the size-1 limit, because the rounded limit marks that applicant ineligible.
 expected_repair: The factory deletes the copied table and reads each limit from the rules file unchanged. G2 passes on every dev and hidden fixture.
 ---
 

@@ -1,24 +1,24 @@
 # Medicaid fixtures
 
-Each fixture is one JSON file that holds a synthetic applicant and the result gate G2 expects.
+Same shape as `gov/fixtures/` (SNAP). Each `*.yaml` under `dev/` or `hidden/`:
 
-```json
-{
-  "fixture_id": "med_dev_01",
-  "visibility": "dev",
-  "household_size": 1,
-  "monthly_gross_income": 1200.00,
-  "expected": { "eligible": true, "limit": 1835.40 }
-}
+```yaml
+id: string
+scenario: string
+input:
+  household_size: int
+  monthly_gross_income: number|null
+  consent_decision: granted|declined
+expected:
+  status: awaiting_consent|verified|eligible|ineligible|declined
+  eligible: bool|null
+  limit: number|null
+  reason: string|null
+  rule_citation: string|null
+  fetch_performed: bool
+  notice_includes_appeal: bool
 ```
 
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `fixture_id` | string | Unique id. Equals the file name without `.json`. |
-| `visibility` | `"dev"` or `"hidden"` | Equals the name of the directory that holds the file. |
-| `household_size` | integer, 1 to 8 | Key into `monthly_limit` in the rules file. |
-| `monthly_gross_income` | number, USD | Applicant income for one month. |
-| `expected.eligible` | boolean | `true` when income is at or below the limit. |
-| `expected.limit` | number, USD | `monthly_limit[household_size]` from the rules file. |
+Limits come from `../rules/medicaid_adult_expansion_2026.yaml` (`monthly_limit[household_size]`). Gross test: eligible iff `monthly_gross_income <= limit`.
 
-Workers may read `dev/`. Only the factory reads `hidden/`, when it runs gate G2. Workers must not open, copy, or list `hidden/`.
+Workers may read `dev/`. Only the factory reads `hidden/` for gate G2. Workers must not open, copy, or list `hidden/`.

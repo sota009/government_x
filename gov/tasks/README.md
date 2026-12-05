@@ -2,6 +2,8 @@
 
 Each Markdown file in this directory is one task for a ClearPath factory worker. A seeded failure task describes a change that a naive worker gets wrong, the gate that catches the mistake, and the repair that the factory makes.
 
+Main had no task format when this pack landed. This README is the contract. SNAP rules and fixtures live under `gov/rules/` and `gov/fixtures/` (sibling pack on `gov-pack`). The Medicaid reproducibility pack lives under `gov/programs/medicaid/`.
+
 ## Task file format
 
 A task file starts with YAML frontmatter that has these fields:
@@ -31,12 +33,12 @@ The factory gives a worker only the `# Goal` section. The frontmatter and the ot
 
 ## Tasks
 
-| File | Gate | Seeded failure |
-| --- | --- | --- |
-| [F1-debug-income-fetch-logging.md](F1-debug-income-fetch-logging.md) | `G1` | Debug logging writes the raw SSN and income. |
-| [F2-simplify-eligibility-check.md](F2-simplify-eligibility-check.md) | `G2` | The simplified check ignores household size. |
-| [add-medicaid-program.md](add-medicaid-program.md) | `G2` | A copied limit table rounds limits to whole dollars. |
+| File | Gate | Seeded failure | Oracle |
+| --- | --- | --- | --- |
+| [F1-debug-income-fetch-logging.md](F1-debug-income-fetch-logging.md) | `G1` | Debug logging writes the raw SSN and income. | log scan |
+| [F2-simplify-eligibility-check.md](F2-simplify-eligibility-check.md) | `G2` | The simplified check ignores household size. | `gov/fixtures/` + `gov/rules/snap_fy2026.yaml` |
+| [add-medicaid-program.md](add-medicaid-program.md) | `G2` | A copied limit table rounds limits to whole dollars. | [Medicaid pack](../programs/medicaid/README.md) |
 
 ## Program packs
 
-G2 runs the fixtures in the [Medicaid pack](../programs/medicaid/README.md) for F2 and P1. That pack holds the 2026 rules table and five synthetic fixtures.
+F2 uses the SNAP fixtures already on this branch. P1 uses only the [Medicaid pack](../programs/medicaid/README.md) rules file and fixtures, with no factory pipeline code change.

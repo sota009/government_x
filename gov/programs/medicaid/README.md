@@ -1,10 +1,10 @@
 # Medicaid adult expansion pack
 
-This pack lets a ClearPath worker add the Medicaid adult expansion program from data alone. It has one rules table and five synthetic fixtures.
+This pack lets a ClearPath worker add the Medicaid adult expansion program from data alone. It has one rules table and five synthetic fixtures in the same shape as `gov/fixtures/`.
 
 - `rules/medicaid_adult_expansion_2026.yaml` holds the 2026 monthly income limits at 138% FPL for household sizes 1 to 8.
 - `fixtures/dev/` holds 3 fixtures that workers may read.
-- `fixtures/hidden/` holds 2 fixtures that only the factory reads, when it runs gate G2. Workers must not open, copy, or list this directory.
+- `fixtures/hidden/` holds 2 fixtures that only the factory reads when it runs gate G2. Workers must not open, copy, or list this directory.
 
 The fixture schema is in [fixtures/README.md](fixtures/README.md). The task that uses this pack is [gov/tasks/add-medicaid-program.md](../../tasks/add-medicaid-program.md).
 
