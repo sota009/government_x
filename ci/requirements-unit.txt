@@ -1,0 +1,2 @@
+# Gov ward pipeline tests import gov.adapter (PyYAML). Pinned; not shipped with app/.
+PyYAML==6.0.3
