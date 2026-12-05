@@ -155,3 +155,27 @@ python3 deploy/release.py plan --event schedule --app app  # 未設定なら wai
 ```
 
 テストは架空の値と模擬の環境だけを使い、Cloudflare にも GitHub にも接続しない。`test_api_release.py` は、リリースが作った束から `gov_api/worker.mjs` を Node で起動し、環境ごとの SQLite を D1 の代わりにして、束の中の `smoke.mjs` を実際に走らせる（Node が必要）。
+
+## Factory dashboard（gov/demo）の Pages 配備
+
+`app/` とは別の Cloudflare Pages プロジェクトに、静的な **Gov factory ダッシュボード**（`gov/demo/`）だけを配備する。workflow は `.github/workflows/release-factory.yml`。`main` で `pr-checks` が成功したあと、同じコミットがそのまま配備される（`app/` の dev→本番パイプラインとは無関係）。
+
+| きっかけ | 動き |
+|---|---|
+| `main` の CI（`pr-checks`）が成功 | `gov/demo` をステージして専用プロジェクトへ Direct Upload |
+| Actions の `release-factory` を手動実行 | 同じ処理を今すぐ行う |
+
+ステージ時は `.html` / `.js` / `.json` / `.jsonl` / 画像などの静的ファイルだけをコピーする。同フォルダ内の `.py` や `.md`、提出前用の開発メモ類は含めない。サイトのルートは `index.html`（`dashboard.html` へ誘導）。
+
+### 設定（公開サイト）
+
+行政アプリ（`release.yml`）と違い、**ログイン不要の公開サイト**として配備する。Cloudflare Access は使わない。配備後に `/` と `/dashboard.html` が **認証なしで HTTP 200** になることを確認する。
+
+| 種類 | 名前 | 既定値 / 説明 |
+|---|---|---|
+| variable | `CLOUDFLARE_ACCOUNT_ID` | `release` と同じ（未設定なら `waiting`） |
+| variable（任意） | `FACTORY_DEMO_PAGES_PROJECT` | 既定 `clearpath-factory` |
+| variable（任意） | `FACTORY_DEMO_URL` | 既定 `https://clearpath-factory.pages.dev` |
+| secret | `CLOUDFLARE_API_TOKEN` | **production** Environment（`release` と同じトークンで可） |
+
+`FACTORY_DEMO_*` を省略してもマージ後に配備が走る（プロジェクト未作成時は workflow が `wrangler pages project create` を試みる）。ステージ成果物に `.py` や開発用共有フォルダ、トークン文字列が含まれていないことも自動で検査する。

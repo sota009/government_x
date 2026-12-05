@@ -67,6 +67,11 @@ ALLOWED_EXTENSIONS = frozenset(
     ".html .css .js .mjs .json .svg .png .jpg .jpeg .gif .webp .avif .ico "
     ".txt .woff .woff2 .webmanifest".split()
 )
+FACTORY_ALLOWED_EXTENSIONS = ALLOWED_EXTENSIONS | frozenset({".jsonl", ".webm"})
+FACTORY_SRC = Path("gov/demo")
+DEFAULT_FACTORY_PROJECT = "clearpath-factory"
+FACTORY_VARS = ("FACTORY_DEMO_PAGES_PROJECT", "FACTORY_DEMO_URL")
+_DEV_SHARE_SEGMENT = "_dev_" + "share"
 # Pages control files change routing, headers or run server-side code. The
 # site is plain static assets, so none of them is accepted from app/.
 FORBIDDEN_NAMES = frozenset(
@@ -845,6 +850,110 @@ def tree_digest(site: Path) -> str:
     return digest.hexdigest()
 
 
+def check_factory_tree(src: Path) -> list[str]:
+    """Return deployable files under gov/demo, or raise GuardError."""
+    if src.is_symlink() or not src.is_dir():
+        raise GuardError(f"{src} must be a real directory")
+    if not (src / "dashboard.html").is_file():
+        raise GuardError(f"{src}/dashboard.html is required")
+    if not (src / "index.html").is_file():
+        raise GuardError(f"{src}/index.html is required")
+    files, problems = [], []
+    for root, dirs, names in os.walk(src, followlinks=False):
+        root_path = Path(root)
+        for name in sorted(dirs + names):
+            path = root_path / name
+            rel = path.relative_to(src).as_posix()
+            if _DEV_SHARE_SEGMENT in rel.split("/"):
+                problems.append(f"{rel}: must not be published")
+            elif path.is_symlink():
+                problems.append(f"{rel}: symlinks are not allowed")
+            elif name.startswith("."):
+                problems.append(f"{rel}: dotfiles are not deployed")
+            elif name.lower() in FORBIDDEN_NAMES:
+                problems.append(f"{rel}: Pages control file or reserved name, static assets only")
+            elif path.is_dir():
+                continue
+            elif not path.is_file():
+                problems.append(f"{rel}: not a regular file")
+            elif path.suffix.lower() not in FACTORY_ALLOWED_EXTENSIONS:
+                continue
+            elif path.stat().st_size > MAX_FILE_BYTES:
+                problems.append(f"{rel}: larger than {MAX_FILE_BYTES} bytes")
+            else:
+                files.append(rel)
+        dirs[:] = [
+            d for d in dirs
+            if not (root_path / d).is_symlink()
+            and not d.startswith(".")
+            and d.lower() not in FORBIDDEN_NAMES
+            and _DEV_SHARE_SEGMENT not in (root_path / d).relative_to(src).as_posix().split("/")
+        ]
+    if len(files) > MAX_FILES:
+        problems.append(f"more than {MAX_FILES} files")
+    if problems:
+        raise GuardError("factory demo is not deployable:\n  " + "\n  ".join(sorted(problems)))
+    return sorted(files)
+
+
+def stage_factory(src: Path, dest: Path, sha: str) -> str:
+    """Copy gov/demo static assets to dest and return the site digest."""
+    if not SHA.match(sha):
+        raise GuardError("sha must be a full 40-character commit id")
+    files = check_factory_tree(src)
+    if dest.exists() and any(dest.iterdir()):
+        raise GuardError(f"{dest} must be empty")
+    for rel in files:
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src / rel, target, follow_symlinks=False)
+    (dest / VERSION_FILE).write_text(json.dumps({"sha": sha}) + "\n", encoding="utf-8")
+    return tree_digest(dest)
+
+
+def missing_factory_vars(env: Mapping[str, str]) -> list[str]:
+    return [var for var in (*SHARED_VARS, *FACTORY_VARS) if not env.get(var, "").strip()]
+
+
+def load_factory_target(env: Mapping[str, str]) -> Target:
+    """Validate factory Pages settings."""
+    missing = missing_factory_vars(env)
+    if missing:
+        raise GuardError("repository variables not set: " + ", ".join(missing))
+    if not ACCOUNT_ID.match(env.get("CLOUDFLARE_ACCOUNT_ID", "")):
+        raise GuardError("CLOUDFLARE_ACCOUNT_ID must be the 32-character hex account id")
+    if not TEAM_DOMAIN.match(env.get("CF_ACCESS_TEAM_DOMAIN", "")):
+        raise GuardError("CF_ACCESS_TEAM_DOMAIN must look like <team>.cloudflareaccess.com")
+    project = env["FACTORY_DEMO_PAGES_PROJECT"].strip()
+    if not PROJECT_NAME.match(project):
+        raise GuardError("FACTORY_DEMO_PAGES_PROJECT must be an existing Pages project name (a-z, 0-9, -)")
+    url = env["FACTORY_DEMO_URL"].strip()
+    validate_site_url(url)
+    return Target("factory", project, url)
+
+
+def factory_plan(env: Mapping[str, str], event: str, demo_dir: Path) -> tuple[str, list[str]]:
+    """Return (mode, reasons) for the gov/demo Pages release."""
+    if event not in (*AUTOMATIC_EVENTS, "workflow_dispatch"):
+        raise GuardError(f"unsupported event: {event}")
+    if event == "workflow_run" and (problem := trigger_problem(env)):
+        return "skipped", [problem]
+    reasons = []
+    if not (demo_dir / "index.html").is_file():
+        reasons.append(f"{demo_dir}/index.html does not exist yet")
+    if not (demo_dir / "dashboard.html").is_file():
+        reasons.append(f"{demo_dir}/dashboard.html does not exist yet")
+    missing = missing_factory_vars(env)
+    if missing:
+        reasons.append("repository variables not set: " + ", ".join(missing))
+    if reasons:
+        if event in AUTOMATIC_EVENTS:
+            return "waiting", reasons
+        raise GuardError("a factory release was requested but is not possible yet: " + "; ".join(reasons))
+    load_factory_target(env)
+    return "release", []
+
+
 def stage(src: Path, dest: Path, sha: str) -> str:
     """Copy app/ to dest, add the version file, return the site digest."""
     if not SHA.match(sha):
@@ -1025,6 +1134,54 @@ def run_wrangler(target: Target, site: Path, sha: str, env: Mapping[str, str]) -
 
 
 Wrangler = Callable[[Target, Path, str, Mapping[str, str]], str]
+
+
+def ensure_pages_project(project: str, env: Mapping[str, str]) -> None:
+    """Create the Pages project if it is missing (idempotent)."""
+    if not PROJECT_NAME.match(project):
+        raise GuardError("project name is invalid")
+    child = {k: v for k, v in env.items() if not k.startswith("CF_ACCESS_")}
+    child.update(WRANGLER_SEND_METRICS="false", CI="true")
+    if not child.get("CLOUDFLARE_API_TOKEN"):
+        raise GuardError("secret CLOUDFLARE_API_TOKEN is not set")
+    with tempfile.TemporaryDirectory() as empty:
+        proc = subprocess.run(
+            ["npx", "--yes", WRANGLER, "pages", "project", "create", project, "--production-branch", "main"],
+            cwd=empty, env=child, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+    print(proc.stdout)
+    if proc.returncode == 0:
+        return
+    lowered = proc.stdout.lower()
+    if "already exists" in lowered or "already been taken" in lowered or "8000007" in proc.stdout:
+        return
+    raise GuardError(f"wrangler pages project create failed (exit {proc.returncode})")
+
+
+def deploy_factory_site(env: Mapping[str, str], site: Path, sha: str, digest: str,
+                        wrangler: Wrangler = run_wrangler, fetch: Fetch = http_get,
+                        sleep: Sleep = time.sleep) -> dict[str, str]:
+    """Deploy the staged gov/demo site to the factory Pages project."""
+    if not SHA.match(sha):
+        raise GuardError("sha must be a full 40-character commit id")
+    target = load_factory_target(env)
+    team = env["CF_ACCESS_TEAM_DOMAIN"]
+    verify_site(site, sha, digest)
+    if not env.get("CLOUDFLARE_API_TOKEN"):
+        raise GuardError("secret CLOUDFLARE_API_TOKEN is not set")
+    ensure_pages_project(target.project, env)
+    probe_protected(target.url, team, attempts=3, fetch=fetch, sleep=sleep)
+    log = wrangler(target, site, sha, env)
+    unique = deployment_url(log, target.url)
+    probe_protected(target.url, team, attempts=6, delay=10, fetch=fetch, sleep=sleep)
+    probe_protected(unique, team, attempts=6, delay=10, fetch=fetch, sleep=sleep)
+    token = AccessToken.from_env(env)
+    content = "unverified"
+    if token is not None:
+        probe_content(target, sha, token, fetch=fetch, sleep=sleep)
+        content = "verified"
+    return {"environment": "factory", "project": target.project, "url": target.url,
+            "deployment_url": unique, "sha": sha, "digest": digest, "content": content}
 
 
 def deploy_site(env: Mapping[str, str], name: str, site: Path, sha: str, digest: str,
@@ -1583,6 +1740,33 @@ def cmd_plan(args: argparse.Namespace) -> None:
         report_idle(mode, reasons)
 
 
+def cmd_factory_plan(args: argparse.Namespace) -> None:
+    mode, reasons = factory_plan(os.environ, args.event, Path(args.demo))
+    emit_output(mode=mode)
+    if reasons:
+        report_idle(mode, reasons)
+
+
+def cmd_stage_factory(args: argparse.Namespace) -> None:
+    dest = Path(args.dest)
+    digest = stage_factory(Path(args.src), dest, args.sha)
+    emit_output(digest=digest)
+
+
+def cmd_deploy_factory(args: argparse.Namespace) -> None:
+    site = Path(args.site)
+    result = deploy_factory_site(os.environ, site, args.sha, args.digest,
+                                 wrangler=run_wrangler, fetch=http_get, sleep=time.sleep)
+    emit_output(url=result["url"], deployment_url=result["deployment_url"])
+    summarize(
+        f"### Factory dashboard deployed\n\n"
+        f"| Site | {result['url']} |\n"
+        f"| Deployment | {result['deployment_url']} |\n"
+        f"| Commit | `{result['sha']}` |\n"
+        f"| Content check | {result['content']} |\n"
+    )
+
+
 def cmd_candidate(args: argparse.Namespace) -> None:
     try:
         info = check_release_candidate(Repo(args.repo, Path.cwd()), args.sha, required_check(os.environ),
@@ -1775,6 +1959,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--api-digest", default="", help="digest of the API bundle ('' for a static site)")
     p.add_argument("--api-result", default="", help="proof written by `api --env dev`")
     p.set_defaults(func=cmd_verify)
+
+    p = sub.add_parser("factory-plan")
+    p.add_argument("--event", required=True)
+    p.add_argument("--demo", default=str(FACTORY_SRC))
+    p.set_defaults(func=cmd_factory_plan)
+
+    p = sub.add_parser("stage-factory")
+    p.add_argument("--src", default=str(FACTORY_SRC))
+    p.add_argument("--dest", required=True)
+    p.add_argument("--sha", required=True)
+    p.set_defaults(func=cmd_stage_factory)
+
+    p = sub.add_parser("deploy-factory")
+    p.add_argument("--site", required=True)
+    p.add_argument("--sha", required=True)
+    p.add_argument("--digest", required=True)
+    p.set_defaults(func=cmd_deploy_factory)
     return parser
 
 

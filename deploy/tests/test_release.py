@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sys
+import shutil
 import tempfile
 import unittest
 import urllib.error
@@ -1239,8 +1240,8 @@ class WorkflowTest(unittest.TestCase):
     def test_one_deploy_workflow_only(self):
         self.assertFalse((self.workflows / "deploy-demo.yml").exists())
         deploying = sorted(p.name for p in self.workflows.glob("*.y*ml") if "CLOUDFLARE_API_TOKEN" in p.read_text())
-        # factory-portal.yml deploys the factory portal to its own projects (test_factory_portal_pages.py).
-        self.assertEqual(deploying, ["factory-portal.yml", "release.yml"])
+        # factory-portal.yml: built portal; release-factory.yml: gov/demo dashboard kit.
+        self.assertEqual(deploying, ["factory-portal.yml", "release-factory.yml", "release.yml"])
         self.assertIn("group: release\n  cancel-in-progress: false", self.head)
 
     def test_triggers_are_main_ci_schedule_and_an_input_free_manual_run(self):
@@ -1360,6 +1361,31 @@ class WorkflowTest(unittest.TestCase):
             if path.is_file() and path.suffix in (".md", ".py", ".json") and "tests" not in path.parts:
                 self.assertNotIn("_dev_" + "share", path.read_text(encoding="utf-8"), path)
         self.assertNotIn("_dev_" + "share", self.text)
+
+
+class FactoryStageTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.demo = self.tmp / "gov" / "demo"
+        self.demo.mkdir(parents=True)
+        (self.demo / "index.html").write_text("<!DOCTYPE html><title>x</title>")
+        (self.demo / "dashboard.html").write_text("<!DOCTYPE html><title>d</title>")
+        (self.demo / "dashboard-app.js").write_text("const x=1;")
+        (self.demo / "tool.py").write_text("print('dev only')")
+        (self.demo / "runs").mkdir()
+        (self.demo / "runs" / "live.jsonl").write_text("{}\n")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_stage_factory_skips_dev_scripts_and_ships_jsonl(self):
+        dest = self.tmp / "site"
+        digest = rl.stage_factory(self.demo, dest, M12)
+        self.assertTrue(digest)
+        rel = sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file())
+        self.assertIn("runs/live.jsonl", rel)
+        self.assertNotIn("tool.py", rel)
+        self.assertIn("demo-version.json", rel)
 
 
 if __name__ == "__main__":
