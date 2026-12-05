@@ -16,6 +16,7 @@ REPO = "sota009/government_x"
 # The account whose comments, pull requests and review verdicts count as the factory's own records
 # (the service login of factory/, see factory/README.md). The dashboard ignores everyone else's.
 OPERATOR = "o-shina"
+DATA_BRANCH = "dashboard-data"  # public branch that holds the dashboard's published snapshots
 ISSUE_TEMPLATE = "app-request.yml"
 ISSUE_FIELD = "request"
 ISSUE_TEMPLATE_PATH = f".github/ISSUE_TEMPLATE/{ISSUE_TEMPLATE}"
@@ -37,6 +38,7 @@ _DASHBOARD_DATA = (
     "manifests.json",
     "once-only-app.gov-manifest.json",
     "run-capabilities.json",
+    "operations.json",
     "accountability/index.json",
     "accountability/inc_f6_resolved.json",
     "accountability/inc_f7_leaky.json",
@@ -65,8 +67,10 @@ ASSETS: dict[str, str] = {
     f"{DEMO}dashboard-app.js": "gov/demo/dashboard-app.js",
     f"{DEMO}demo-copy.js": "gov/demo/demo-copy.js",
     f"{DEMO}motion-widgets.js": "gov/demo/motion-widgets.js",
+    f"{DEMO}factory-board.js": "gov/demo/factory-board.js",
     f"{DEMO}accountability-redact.js": "gov/demo/accountability-redact.js",
     f"{DEMO}sample-log.jsonl": "gov/demo/sample-log.jsonl",
+    f"{DEMO}runs/run_ward_office_live.jsonl": "gov/demo/runs/run_ward_office_live.jsonl",
     **{f"{DEMO}data/{name}": f"gov/demo/data/{name}" for name in _DASHBOARD_DATA},
 }
 GENERATED = ("static/config.js",)
@@ -96,8 +100,9 @@ def portal_config() -> dict:
         "maxUrlChars": MAX_URL_CHARS,
         "catalogUrl": "/capabilities/catalog.json",
         # Optional published snapshots (issue-<n>.json, index.json) the dashboard falls back to when the
-        # visitor's anonymous GitHub quota is used up. Nothing in this package writes them.
-        "dataUrl": "/dashboard-data/",
+        # visitor's anonymous GitHub quota is used up; the newest readable one is used. Nothing in this
+        # package writes them. Same origin: a local preview. The branch: what the hosted portal reads.
+        "dataUrls": ["/dashboard-data/", f"https://raw.githubusercontent.com/{REPO}/{DATA_BRANCH}/"],
     }
 
 

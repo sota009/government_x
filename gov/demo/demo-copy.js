@@ -120,6 +120,12 @@
     if (e.event === "incident_opened") return `Incident opened. ${stripCodes(e.detail)}`;
     if (e.event === "incident_status") return `Status update. ${stripCodes(e.detail)}`;
     if (e.event === "report_published") return `Report publish attempt. ${stripCodes(e.detail)}`;
+    if (e.event === "design_review") {
+      return `${checkStatusLabel(e.status)}: Design review. ${stripCodes(e.detail)}`;
+    }
+    if (e.event === "ci_result") {
+      return `${checkStatusLabel(e.status)}: CI before merge. ${stripCodes(e.detail)}`;
+    }
     return stripCodes(e.detail);
   }
 
@@ -139,6 +145,10 @@
     "repair:fix_provenance": "Reuse stamp repair",
     "repair:scope_purpose": "Program scope repair",
     "repair:human_confirm": "Human confirmation repair",
+    "repair:design_layout": "Design layout repair",
+    "repair:ci_lint": "CI lint repair",
+    "reviewer:design": "Design reviewer",
+    "ci:runner": "CI runner",
     "vendor:acct_team": "Vendor incident team",
     "monitor:release": "Release monitor",
   };

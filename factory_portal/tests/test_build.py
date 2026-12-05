@@ -70,8 +70,9 @@ class BuildTest(unittest.TestCase):
             app = (out / build.DEMO / "dashboard-app.js").read_text(encoding="utf-8")
             refs = set(re.findall(r'<script[^>]*\ssrc="(\./[^"]+)"', html))
             refs |= set(re.findall(r'fetch\(\s*"(\.{1,2}/[^"]+)"', app))
-            refs |= set(re.findall(r'\[\s*"(\.\./[^"]+)"\s*,\s*"(\./[^"]+)"\s*\]', app)[0])
-            refs.add(re.search(r'LOG_URL = "([^"]+)"', app).group(1))
+            for pair in re.findall(r'\[\s*"(\.\./[^"]+)"\s*,\s*"(\./[^"]+)"\s*\]', app):
+                refs.update(pair)
+            refs |= set(re.findall(r'"(\./[^"]+\.jsonl)"', app))
             index = json.loads((out / build.DEMO / "data/accountability/index.json").read_text(encoding="utf-8"))
             for incident in index["incidents"]:
                 refs.add(f"./data/accountability/{incident['file']}")
@@ -220,7 +221,15 @@ class StaticServingTest(unittest.TestCase):
                         json.loads(body)
                 # What the form and the dashboard request, resolved the way a browser would.
                 catalog = json.loads((ROOT / "gov/capabilities/catalog.json").read_text(encoding="utf-8"))
-                self.assertEqual(json.loads(get(build.portal_config()["catalogUrl"])), catalog)
+                config = build.portal_config()
+                self.assertEqual(json.loads(get(config["catalogUrl"])), catalog)
+                # Snapshots: a same-origin preview first, then this repository's public data branch. The build
+                # itself publishes neither.
+                self.assertEqual(config["dataUrls"], [
+                    "/dashboard-data/", "https://raw.githubusercontent.com/sota009/government_x/dashboard-data/"])
+                with self.assertRaises(urllib.error.HTTPError) as missing:
+                    get("/dashboard-data/index.json")
+                missing.exception.close()
                 self.assertEqual(json.loads(get("/" + build.DEMO + "../capabilities/catalog.json")), catalog)
                 for path in ("/api/status", "/api/capabilities", "/api/submit", "/app/index.html"):
                     with self.assertRaises(urllib.error.HTTPError) as caught:

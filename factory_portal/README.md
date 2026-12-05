@@ -94,10 +94,16 @@ https://github.com/sota009/government_x/issues/new?template=app-request.yml&requ
 - 会社のネットワークのように多くの人が同じ IP を使う場所では、最初の 1 回から上限に達していることがあります。
   その場合に備えて、ポータル自身が配る読み取り済みデータ（下記）があれば、それを確認時刻つきで表示します。
 
-### 配信済みデータ（任意）: `/dashboard-data/`
+### 配信済みデータ（任意）: `dashboard-data`
 
-`/dashboard-data/issue-<番号>.json` と `/dashboard-data/index.json` があれば、画面は GitHub より先にそれを読み、
-GitHub から読めた項目は新しい方を使います。無ければ（404）GitHub だけで動きます。
+`issue-<番号>.json` と `index.json` を、次の 2 か所（`build.py` の `dataUrls`）から読みます。どちらも無ければ（404）
+GitHub だけで動きます。両方あれば、項目ごとに新しい方を使います。
+
+- `/dashboard-data/`（ポータルと同じ配信元。手元での確認用）
+- `https://raw.githubusercontent.com/sota009/government_x/dashboard-data/`（公開ブランチ `dashboard-data` の直下。
+  公開ポータルが読む場所。API の回数には数えられませんが、GitHub 側のキャッシュで数分遅れることがあります）
+
+画面は GitHub より先にこれを読み、GitHub から読めた項目は新しい方を使います。
 GitHub の上限に達している間は、このファイルを約 1 分ごとに読み直します（利用者が更新を押す必要はありません）。
 一覧は、10 分以内に作られた `index.json` があれば GitHub を読まずにそれを表示します。このパッケージは
 これらのファイルを作りません（`build.py` の `ASSETS` にも入っていません）。作る側は `static/dashboard.js` を

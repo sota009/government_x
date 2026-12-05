@@ -3,6 +3,12 @@ name: release
 # Two Cloudflare Pages environments: dev and production (static app/ only).
 # Setup and operation: deploy/README.md
 #
+# An app that declares the government API (app/service.json) also gets the
+# reviewed shared runtime gov_api/ as a Worker + D1 per environment: bundled
+# once, proven on dev (migrations, commit-bound /health, smoke client) before
+# its site is uploaded there, and the same bundle again on production. An app
+# without the declaration is a static site and needs none of the GOV_* settings.
+#
 # No person starts a release. After every successful CI run on main (and on a
 # schedule, which retries and picks up settings that were added later):
 #
@@ -59,6 +65,8 @@ jobs:
       mode: ${{ steps.candidate.outputs.mode || steps.plan.outputs.mode }}
       prs: ${{ steps.candidate.outputs.prs }}
       digest: ${{ steps.stage.outputs.digest }}
+      api: ${{ steps.api.outputs.api }}
+      api_digest: ${{ steps.api.outputs.api_digest }}
     steps:
       - name: Only main is released
         if: github.ref != 'refs/heads/main'
@@ -92,12 +100,25 @@ jobs:
           REPO: ${{ github.repository }}
         run: >
           python3 deploy/release.py candidate --repo "$REPO" --sha "$SHA"
-          --out-checks "$RUNNER_TEMP/checks"
+          --out-checks "$RUNNER_TEMP/checks" --app app
 
       - name: Stage app/ only (built once, reused by every environment)
         id: stage
         if: steps.candidate.outputs.mode == 'release'
         run: python3 deploy/release.py stage --src app --dest "$RUNNER_TEMP/site" --sha "$SHA"
+
+      - name: Bundle the government API (only when app/service.json declares it)
+        id: api
+        if: steps.stage.outcome == 'success'
+        run: python3 deploy/release.py bundle-api --app app --src gov_api --dest "$RUNNER_TEMP/api" --sha "$SHA"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: steps.api.outputs.api == 'true'
+        with:
+          name: api
+          path: ${{ runner.temp }}/api
+          if-no-files-found: error
+          retention-days: 7
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: steps.candidate.outputs.mode == 'release'
@@ -132,6 +153,7 @@ jobs:
     env:
       PRS: ${{ needs.candidate.outputs.prs }}
       DIGEST: ${{ needs.candidate.outputs.digest }}
+      API_DIGEST: ${{ needs.candidate.outputs.api_digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -147,9 +169,30 @@ jobs:
           name: checks
           path: ${{ runner.temp }}/checks
 
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        if: needs.candidate.outputs.api == 'true'
+        with:
+          name: api
+          path: ${{ runner.temp }}/api
+
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
+
+      # Before the site: a page that declares the API is never on dev without the API of the same commit.
+      - name: Deploy the government API to dev and prove it
+        if: needs.candidate.outputs.api == 'true'
+        env:
+          GOV_API_WORKER: ${{ vars.GOV_API_WORKER }}
+          GOV_API_URL: ${{ vars.GOV_API_URL }}
+          GOV_D1_DATABASE_ID: ${{ vars.GOV_D1_DATABASE_ID }}
+          GOV_API_DEPLOY_TOKEN: ${{ secrets.GOV_API_DEPLOY_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GOV_DEMO_AGENT_TOKEN_A: ${{ secrets.GOV_DEMO_AGENT_TOKEN_A }}
+          GOV_DEMO_AGENT_TOKEN_B: ${{ secrets.GOV_DEMO_AGENT_TOKEN_B }}
+        run: >
+          python3 deploy/release.py api --env dev --api "$RUNNER_TEMP/api" --site "$RUNNER_TEMP/site"
+          --sha "$SHA" --digest "$DIGEST" --api-digest "$API_DIGEST" --out "$RUNNER_TEMP/api-result.json"
 
       - name: Deploy the staged artifact to dev
         env:
@@ -158,7 +201,7 @@ jobs:
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: >
           python3 deploy/release.py deploy --env dev --site "$RUNNER_TEMP/site"
-          --sha "$SHA" --digest "$DIGEST" --require-content
+          --sha "$SHA" --digest "$DIGEST" --require-content --api-result "$RUNNER_TEMP/api-result.json"
 
       - name: Verify every collected pull request on dev
         id: verify
@@ -168,6 +211,7 @@ jobs:
         run: >
           python3 deploy/release.py verify --sha "$SHA" --digest "$DIGEST"
           --prs "$PRS" --checks-dir "$RUNNER_TEMP/checks" --out "$RUNNER_TEMP/verdict.json"
+          --api-digest "$API_DIGEST" --api-result "$RUNNER_TEMP/api-result.json"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: always()
@@ -201,6 +245,7 @@ jobs:
     env:
       PRS: ${{ needs.candidate.outputs.prs }}
       DIGEST: ${{ needs.candidate.outputs.digest }}
+      API_DIGEST: ${{ needs.candidate.outputs.api_digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -216,9 +261,31 @@ jobs:
           name: verdict
           path: ${{ runner.temp }}/verdict
 
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        if: needs.candidate.outputs.api == 'true'
+        with:
+          name: api
+          path: ${{ runner.temp }}/api
+
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
+
+      # The same bundle that was proven on dev; refused without the dev verdict for exactly this bundle.
+      - name: Deploy the verified government API to production and prove it
+        if: needs.candidate.outputs.api == 'true'
+        env:
+          GOV_API_WORKER: ${{ vars.GOV_API_WORKER }}
+          GOV_API_URL: ${{ vars.GOV_API_URL }}
+          GOV_D1_DATABASE_ID: ${{ vars.GOV_D1_DATABASE_ID }}
+          GOV_API_DEPLOY_TOKEN: ${{ secrets.GOV_API_DEPLOY_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GOV_DEMO_AGENT_TOKEN_A: ${{ secrets.GOV_DEMO_AGENT_TOKEN_A }}
+          GOV_DEMO_AGENT_TOKEN_B: ${{ secrets.GOV_DEMO_AGENT_TOKEN_B }}
+        run: >
+          python3 deploy/release.py api --env production --api "$RUNNER_TEMP/api" --site "$RUNNER_TEMP/site"
+          --sha "$SHA" --digest "$DIGEST" --api-digest "$API_DIGEST" --prs "$PRS"
+          --verdict "$RUNNER_TEMP/verdict/verdict.json" --out "$RUNNER_TEMP/api-result.json"
 
       - name: Deploy the verified artifact to production
         env:
@@ -228,7 +295,7 @@ jobs:
         run: >
           python3 deploy/release.py deploy --env production --site "$RUNNER_TEMP/site"
           --sha "$SHA" --digest "$DIGEST" --prs "$PRS"
-          --verdict "$RUNNER_TEMP/verdict/verdict.json"
+          --verdict "$RUNNER_TEMP/verdict/verdict.json" --api-result "$RUNNER_TEMP/api-result.json"
 
   notify-dev-failure:
     name: notify dev verification failure

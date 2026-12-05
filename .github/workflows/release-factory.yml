@@ -1,0 +1,86 @@
+name: release-factory
+
+# Publish gov/demo (factory dashboard) to a dedicated Cloudflare Pages project.
+# Public site: no Cloudflare Access. Triggers after pr-checks succeeds on main.
+# Does not stage or deploy app/.
+
+on:
+  workflow_run:
+    workflows: [pr-checks]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-factory
+  cancel-in-progress: false
+
+env:
+  SHA: ${{ github.sha }}
+  REPO: ${{ github.repository }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+  FACTORY_DEMO_PAGES_PROJECT: ${{ vars.FACTORY_DEMO_PAGES_PROJECT }}
+  FACTORY_DEMO_URL: ${{ vars.FACTORY_DEMO_URL }}
+
+jobs:
+  factory-pages:
+    name: factory-pages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    environment:
+      name: production
+      url: https://clearpath-factory.pages.dev
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+    steps:
+      - name: Only main is published
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::release-factory only runs for main"
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Plan
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          TRIGGER_PATH: ${{ github.event.workflow.path }}
+          TRIGGER_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          TRIGGER_EVENT: ${{ github.event.workflow_run.event }}
+          TRIGGER_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          TRIGGER_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+          TRIGGER_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: python3 deploy/release.py factory-plan --event "$EVENT"
+
+      - name: Stage gov/demo
+        id: stage
+        if: steps.plan.outputs.mode == 'release'
+        run: python3 deploy/release.py stage-factory --dest "$RUNNER_TEMP/factory-site" --sha "$SHA"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: steps.plan.outputs.mode == 'release'
+        with:
+          name: factory-site
+          path: ${{ runner.temp }}/factory-site
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: steps.plan.outputs.mode == 'release'
+        with:
+          node-version: "22"
+
+      - name: Deploy factory dashboard to Cloudflare Pages
+        if: steps.plan.outputs.mode == 'release'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: >
+          python3 deploy/release.py deploy-factory --site "$RUNNER_TEMP/factory-site"
+          --sha "$SHA" --digest "${{ steps.stage.outputs.digest }}"

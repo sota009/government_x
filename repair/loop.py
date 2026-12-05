@@ -30,8 +30,9 @@ from runner.errors import ClaimConflict, FactoryFailure, PreconditionError, Runn
 from runner.generator import build_prompts
 from runner.gitops import Git
 from runner.issue_spec import parse_issue_body
-from runner.pipeline import _LocalLock, load_state, read_app_snapshot, save_state
+from runner.pipeline import _LocalLock, api_route, load_state, read_app_snapshot, save_state
 from runner.safe_write import APP_DIR, audit_tree, validate_plan, write_plan
+from runner.service_contract import declaration_findings, route_rules
 
 from . import render
 from .signals import (
@@ -104,10 +105,11 @@ def _stderr(message):
     print(message, file=sys.stderr, flush=True)
 
 
-def build_repair_prompts(fix_issue, spec, origin, trigger, app_files):
+def build_repair_prompts(fix_issue, spec, origin, trigger, app_files, api=False):
     """Runner's system prompt plus trusted repair rules; all issue, log and
-    review text goes into the JSON payload as data."""
-    system, _ = build_prompts(fix_issue["number"], fix_issue["title"], spec, [], REPAIR_RULES)
+    review text goes into the JSON payload as data. `api`: the original issue
+    selected the government API, so the same declaration rule applies."""
+    system, _ = build_prompts(fix_issue["number"], fix_issue["title"], spec, [], REPAIR_RULES + route_rules(api))
     payload = {
         "issue": {"number": fix_issue["number"], "title": fix_issue["title"], **spec.to_dict()},
         "original_issue": {
@@ -444,7 +446,11 @@ class Repairer:
         audit_tree(root)
         spec = parse_issue_body(fix["issue"]["body"])
         origin = self.gh.get_issue(pr["origin_issue"])
-        system, user = build_repair_prompts(fix["issue"], spec, origin, trigger, read_app_snapshot(root))
+        try:  # the route is the original request's; a repair can neither add nor drop it
+            api = api_route(origin["body"])
+        except RunnerError as exc:
+            raise FactoryFailure("contract", str(exc)) from None
+        system, user = build_repair_prompts(fix["issue"], spec, origin, trigger, read_app_snapshot(root), api)
         self.log(f"生成中: {getattr(self.generator, 'name', 'generator')}")
         output = self.generator.generate(system, user)
 
@@ -453,6 +459,7 @@ class Repairer:
         audit_tree(root)
         # The whole PR change counts, not only this attempt: the guard has shown it stays inside app/.
         findings, _, not_run = verify_candidate(root, sorted({*pr["files"], *(p for p, _ in plan)}), node=cfg.node)
+        findings = [*findings, *declaration_findings(os.path.join(root, APP_DIR), api, [p for p, _ in plan])]
         if findings:
             raise FactoryFailure("test", f"ローカル固定テストに {len(findings)} 件の指摘があります", findings)
         for item in not_run:

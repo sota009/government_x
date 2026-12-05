@@ -114,6 +114,50 @@ class RepairAfterCiFailureTest(RepairCase):
         self.assertIn("ci-site/pii-email", self.gh.comments[fix["number"]][0]["body"])
 
 
+class ApiDeclarationTest(RepairCase):
+    """A repair is held to the original issue's route: it can neither drop nor invent the API declaration."""
+
+    SELECTED = "\n<!-- intake-capabilities-v1:citizen-agent-mcp -->\n"
+    SERVICE = {"path": "app/service.json", "content": '{"version": 1, "procedures": ["move-in"]}'}
+    never_pushed = RepairAfterCiFailureTest.never_pushed
+
+    def with_service(self, content=None):
+        out = output()
+        out["files"].append(dict(self.SERVICE, content=content or self.SERVICE["content"]))
+        return out
+
+    def test_selected_api_must_still_be_declared_after_the_repair(self):
+        self.gh.issues[12]["body"] += self.SELECTED
+        self.never_pushed(output())  # the page is fixed, but it is only a page
+
+    def test_selected_api_with_a_malformed_declaration_is_never_pushed(self):
+        self.gh.issues[12]["body"] += self.SELECTED
+        self.never_pushed(self.with_service('{"version": 1, "procedures": ["passport"]}'))
+
+    def test_selected_api_is_repaired_with_its_declaration_and_the_fixed_rules(self):
+        self.gh.issues[12]["body"] += self.SELECTED
+        gen = StubGenerator(self.with_service())
+        result = self.repairer(gen).run()
+        self.assertEqual(result["status"], "repaired")
+        self.assertEqual(git(self.bare, "show", f"{self.head_now()}:app/service.json"), self.SERVICE["content"])
+        self.assertIn("citizen-agent-mcp", gen.calls[0][0])
+
+    def test_a_repair_cannot_switch_the_api_on(self):
+        self.never_pushed(self.with_service())
+
+    def test_named_procedures_must_be_declared_exactly(self):
+        self.gh.issues[12]["body"] += self.SELECTED + "<!-- intake-agent-procedures-v1:move-in,childbirth -->\n"
+        self.never_pushed(self.with_service())  # only move-in: half of what was asked
+
+    def test_a_route_marker_that_is_not_in_the_fixed_form_stops_the_repair(self):
+        self.gh.issues[12]["body"] += self.SELECTED.rstrip("\n") + " x\n"
+        gen = StubGenerator(self.with_service())
+        r = self.repairer(gen)
+        with self.assertRaises(HandoffNeeded):
+            r.run()
+        self.assertEqual((r.pushed, self.head_now(), gen.calls), ([], self.head, []))  # the model is not even asked
+
+
 class ReviewTriggerTest(RepairCase):
     def setUp(self):
         super().setUp()

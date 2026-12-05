@@ -14,11 +14,15 @@
 // of a demo resident is created, changed or revoked. Per offered procedure the smoke residents
 // get: consents (granted, then revoked), one submission keyed by RELEASE_SHA (a rerun returns
 // the same receipt), the fields that submission records, and audit rows.
+// With SERVICE_CONFIG (the deployed app/service.json, version 1 or 2) the run also proves that the
+// service behaves as that declaration says: titles, the scopes a consent can cover and reuse can
+// return, and the fields an accepted submission stores - and does not store.
 // Tokens are read from the environment only, are sent to the GOV_API_URL origin only (redirects
 // are refused) and are never printed.
 import { pathToFileURL } from "node:url";
 
 const PROTOCOL_VERSION = "2025-06-18";
+const KNOWN_SCOPES = ["identity", "address", "household", "contact"];
 const EXPECTED_TOOLS = [
   "get_consent_status", "get_receipt", "get_reusable_fields", "grant_consent", "list_procedures",
   "list_receipts", "prepare_submission", "revoke_consent", "submit_application",
@@ -103,6 +107,10 @@ function check(condition, what) {
   if (!condition) throw new Error(what);
 }
 
+function sameSet(x, y) {
+  return JSON.stringify([...new Set(x)].sort()) === JSON.stringify([...new Set(y)].sort());
+}
+
 async function refused(promise, code, what) {
   const reply = await promise;
   check(!reply.ok && reply.code === code, `${what}: expected ${code}, got ${reply.ok ? "success" : reply.code}`);
@@ -118,7 +126,8 @@ export async function runSmoke({ url, sha, tokenA, tokenB, serviceConfig, log = 
   const origin = serviceOrigin(url);
   check(/^[0-9a-f]{40}$/.test(sha || ""), "RELEASE_SHA must be a 40-character commit SHA");
   check(tokenA && tokenB && tokenA !== tokenB, "GOV_DEMO_AGENT_TOKEN_A and _B must both be set and differ");
-  const expected = serviceConfig ? JSON.parse(serviceConfig).procedures : null;
+  const declared = serviceConfig ? JSON.parse(serviceConfig) : null;
+  const expected = declared ? declared.procedures : null;
   let steps = 0;
   const step = async (name, fn) => {
     try {
@@ -140,6 +149,7 @@ export async function runSmoke({ url, sha, tokenA, tokenB, serviceConfig, log = 
     check(body.sha === sha, "deployed sha differs from RELEASE_SHA");
     check(Array.isArray(body.procedures) && body.procedures.length > 0, "no procedures declared");
     if (expected) check(JSON.stringify(body.procedures) === JSON.stringify(expected), "procedures differ from SERVICE_CONFIG");
+    if (declared) check(body.contract_version === declared.version, "contract version differs from SERVICE_CONFIG");
     return body;
   });
 
@@ -175,6 +185,19 @@ export async function runSmoke({ url, sha, tokenA, tokenB, serviceConfig, log = 
   const procedures = await step("list_procedures matches the declaration", async () => {
     const list = (await accepted(a.call("list_procedures"), "list_procedures")).procedures;
     check(JSON.stringify(list.map((p) => p.procedure_id)) === JSON.stringify(health.procedures), "procedures differ from /health");
+    for (const proc of list) {
+      const id = proc.procedure_id;
+      const offered = [...proc.consent.required_scopes, ...proc.consent.optional_scopes];
+      check(Array.isArray(proc.records), `${id}: the catalog does not say what a submission records`);
+      check(sameSet(Object.keys(proc.consent.scope_fields), offered), `${id}: scope_fields differ from the offered scopes`);
+      const reusable = offered.flatMap((scope) => proc.consent.scope_fields[scope]);
+      check(proc.records.every((field) => reusable.includes(field)), `${id}: records a field outside the offered scopes`);
+      const workflow = declared && declared.workflows ? declared.workflows[id] : null;
+      if (!workflow) continue;
+      check(proc.title === workflow.title, `${id}: title differs from SERVICE_CONFIG`);
+      check(sameSet(offered, workflow.reuse), `${id}: offered scopes differ from reuse in SERVICE_CONFIG`);
+      check(sameSet(proc.records, workflow.persist), `${id}: recorded fields differ from persist in SERVICE_CONFIG`);
+    }
     return list;
   });
 
@@ -182,12 +205,18 @@ export async function runSmoke({ url, sha, tokenA, tokenB, serviceConfig, log = 
   for (const proc of procedures) {
     const id = proc.procedure_id;
     const key = `smoke-${sha.slice(0, 12)}-${id}`;
-    const grant = { procedure_id: id, purpose: proc.consent.purpose, scopes: proc.consent.required_scopes };
+    // Consent to everything the workflow offers, so reuse is checked against the whole declaration.
+    const offered = [...proc.consent.required_scopes, ...proc.consent.optional_scopes];
+    const grant = { procedure_id: id, purpose: proc.consent.purpose, scopes: offered };
+    let filedNow = false;
     const selections = Object.fromEntries(Object.entries(proc.selections).map(([k, sel]) => [k, sel.options[0].id]));
 
     const consent = await step(`${id}: consent needs purpose, scopes and confirmation`, async () => {
       await refused(a.call("grant_consent", { ...grant, resident_confirmed: false }), "confirmation_required", "unconfirmed grant");
       await refused(a.call("grant_consent", { ...grant, purpose: "other-purpose", resident_confirmed: true }), "purpose_mismatch", "wrong purpose");
+      for (const scope of KNOWN_SCOPES.filter((s) => !offered.includes(s))) {
+        await refused(a.call("grant_consent", { ...grant, scopes: [...offered, scope], resident_confirmed: true }), "invalid_scope", `scope ${scope} outside the workflow`);
+      }
       let reply = await a.call("grant_consent", { ...grant, resident_confirmed: true });
       if (!reply.ok && reply.code === "consent_conflict") {
         // Left over from interactive use with different scopes: replace it.
@@ -201,14 +230,24 @@ export async function runSmoke({ url, sha, tokenA, tokenB, serviceConfig, log = 
     await step(`${id}: earlier receipts are reusable under this consent`, async () => {
       const fields = (await accepted(a.call("get_reusable_fields", { procedure_id: id }), "get_reusable_fields")).fields;
       check(fields.length > 0 && fields.every((f) => consent.scopes.includes(f.scope)), "fields outside the consented scopes");
+      check(sameSet(consent.scopes, offered), "consent does not cover exactly the offered scopes");
+      check(sameSet(fields.map((f) => f.field), offered.flatMap((scope) => proc.consent.scope_fields[scope])), "reusable fields differ from the workflow's scopes");
       for (const f of fields) if (recorded.has(f.field)) check(f.source === "receipt", `${f.field} was not reused from its receipt`);
     });
 
     const receipt = await step(`${id}: confirm before write, idempotent submission`, async () => {
       const draft = await accepted(a.call("prepare_submission", { procedure_id: id, selections, idempotency_key: key }), "prepare_submission");
+      if (draft.status === "prepared") {
+        check(draft.preview.title === proc.title, "preview title differs from the catalog");
+        check(sameSet(draft.preview.will_record.map((f) => f.field), proc.records), "preview would record other fields than the workflow persists");
+        check(sameSet(draft.preview.fields_to_send.map((f) => f.scope), offered), "preview would send other scopes than consented");
+      }
       const send = { idempotency_key: key, confirmation_code: draft.confirmation_code };
       await refused(a.call("submit_application", { ...send, resident_confirmed: false }), "confirmation_required", "unconfirmed submit");
-      const first = (await accepted(a.call("submit_application", { ...send, resident_confirmed: true }), "submit_application")).receipt;
+      const sent = await accepted(a.call("submit_application", { ...send, resident_confirmed: true }), "submit_application");
+      filedNow = sent.replayed === false;
+      const first = sent.receipt;
+      check(first.title === proc.title, "receipt title differs from the catalog");
       const again = (await accepted(a.call("submit_application", { ...send, resident_confirmed: true }), "repeat submit")).receipt;
       check(first.receipt_number === again.receipt_number, "repeat submission produced a different receipt");
       check(first.result.status === "accepted" && first.result.simulated === true, "unexpected counter result");
@@ -229,6 +268,11 @@ export async function runSmoke({ url, sha, tokenA, tokenB, serviceConfig, log = 
       check(listed.some((r) => r.receipt_number === receipt.receipt_number), "receipt missing from list_receipts");
       const fields = (await accepted(fresh.call("get_reusable_fields", { procedure_id: id }), "get_reusable_fields")).fields;
       for (const f of fields) if (f.source === "receipt") recorded.add(f.field);
+      // What this receipt stored is what the workflow persists: nothing else, and (unless an
+      // earlier run already filed it and a later receipt has since replaced a value) all of it.
+      const stored = fields.filter((f) => f.source_receipt === receipt.receipt_number).map((f) => f.field);
+      check(stored.every((field) => proc.records.includes(field)), "the receipt stored a field the workflow does not persist");
+      if (filedNow) check(sameSet(stored, proc.records), "the receipt did not store exactly the fields the workflow persists");
     });
 
     await step(`${id}: the other resident cannot see it`, async () => {

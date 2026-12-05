@@ -857,15 +857,20 @@
     const external = (item) => (typeof item.url === "string" && item.url.startsWith(`https://github.com/${repo}/`)
       ? el("a", { href: item.url, target: "_blank", rel: "noopener noreferrer", text: item.label })
       : el("span", { text: item.label }));
-    // The portal's own published snapshot (optional): a missing or unreadable file only means "live data only".
+    // Published snapshots (optional): every readable copy of the file. A missing or unreadable one only means
+    // "live data only". Sources are the portal's own origin and this repository's public data branch.
     const published = async (name) => {
-      if (!config.dataUrl) return null;
-      try {
-        const res = await env.fetch(config.dataUrl + name, { cache: "no-cache" });
-        return res.ok ? await res.json() : null;
-      } catch (error) {
-        return null;
-      }
+      const sources = (Array.isArray(config.dataUrls) ? config.dataUrls : []).filter((base) => typeof base === "string"
+        && (base.startsWith("/") || base.startsWith(`https://raw.githubusercontent.com/${repo}/`)));
+      const read = async (base) => {
+        try {
+          const res = await env.fetch(base + name, { cache: "no-cache" });
+          return res.ok ? await res.json() : null;
+        } catch (error) {
+          return null;
+        }
+      };
+      return (await Promise.all(sources.map(read))).filter(Boolean);
     };
     const time = (ms) => new Date(ms).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
     const day = (iso) => (iso ? new Date(iso).toLocaleString("ja-JP", { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
@@ -893,7 +898,8 @@
       const key = `factory-dashboard:1:${repo}:list`;
       const cached = load(key);
       const stored = cached && Number.isFinite(cached.at) && Array.isArray(cached.items) ? cached : null;
-      const snapshot = readSnapshotIndex(await published("index.json"), repo);
+      const snapshot = (await published("index.json")).map((payload) => readSnapshotIndex(payload, repo))
+        .filter(Boolean).sort((x, y) => y.at - x.at)[0] || null;
       const fresh = (source, minutes) => Boolean(source) && env.now() - source.at < minutes * 60 * 1000;
       // A recent published list or a list this browser read a moment ago is enough: no GitHub read is spent on it.
       let source = fresh(snapshot, 10) ? snapshot : fresh(stored, 5) ? stored : null;
@@ -1033,17 +1039,19 @@
           heading.textContent = `Issue #${issue}`;
           app.replaceChildren(el("p", { class: "state", role: "status", text: "GitHub から読み込んでいます。" }));
         }
-        const snapshot = readSnapshot(await published(`issue-${issue}.json`), repo, issue);
-        tracker.seed(snapshot);
+        // Every copy is offered; per value the newest read wins (seed keeps what is newer).
+        const snapshots = (await published(`issue-${issue}.json`)).map((payload) => readSnapshot(payload, repo, issue)).filter(Boolean);
+        snapshots.forEach((known) => tracker.seed(known));
+        const snapshot = snapshots.length > 0;
         const view = derive(await tracker.collect(), { repo, operator });
         save(key, tracker.known);
         save(limitKey, view.limitedUntil);
         failures = view.errors.length ? failures + 1 : 0;
         busy = false;
-        const status = { busy: false, snapshot: Boolean(snapshot), text: `最終確認 ${time(view.at)}` };
+        const status = { busy: false, snapshot, text: `最終確認 ${time(view.at)}` };
         if (view.final) status.text += view.problem ? "" : "・本番検証まで確認できたため、自動更新を止めました。";
         else {
-          const delay = nextDelay(view, env.now(), failures, Boolean(snapshot));
+          const delay = nextDelay(view, env.now(), failures, snapshot);
           dueAt = env.now() + delay;
           status.text += `・次の自動更新 ${time(dueAt)} ごろ（この画面を表示している間だけ）`;
           timer = env.setTimeout(() => (doc.hidden ? null : refresh()), delay);

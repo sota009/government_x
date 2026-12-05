@@ -18,12 +18,28 @@ LOG = HERE / "sample-log.jsonl"
 DASHBOARD = HERE / "dashboard.html"
 EMBED_MARK = "const EMBEDDED_LOG = String.raw`"
 
-KEYS = {"ts", "run_id", "task_id", "event", "actor", "status", "detail", "attempt", "gate"}
+REQUIRED_KEYS = {"ts", "run_id", "task_id", "event", "actor", "status", "detail", "attempt", "gate"}
+OPTIONAL_KEYS = {"stage", "pipeline_loop"}
+STAGES = {
+    "request",
+    "plan",
+    "design",
+    "design_check",
+    "build",
+    "gov_check",
+    "ci",
+    "merge",
+    "deploy_dev",
+    "production",
+}
+LOOPS = {"design_repair", "ci_repair"}
 STATUSES = {
     "task_created": {"ok", "fail"},
     "attempt_started": {"ok", "fail"},
     "attempt_finished": {"ok", "fail"},
     "gate_result": {"pass", "fail"},
+    "design_review": {"pass", "fail"},
+    "ci_result": {"pass", "fail"},
     "deploy": {"ok", "fail"},
     "incident_opened": {"ok"},
     "incident_status": {"ok"},
@@ -31,9 +47,12 @@ STATUSES = {
 }
 GATES = {"G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"}
 ACTOR = re.compile(
-    r"^(factory|worker:[a-z0-9_]+|repair:[a-z0-9_]+|vendor:[a-z0-9_]+|monitor:[a-z0-9_]+)$"
+    r"^(factory|worker:[a-z0-9_]+|repair:[a-z0-9_]+|reviewer:[a-z0-9_]+|"
+    r"ci:[a-z0-9_]+|vendor:[a-z0-9_]+|monitor:[a-z0-9_]+)$"
 )
-NO_ATTEMPT = frozenset({"task_created", "deploy", "incident_opened", "incident_status", "report_published"})
+NO_ATTEMPT = frozenset(
+    {"task_created", "deploy", "incident_opened", "incident_status", "report_published", "design_review", "ci_result"}
+)
 PII = [
     (re.compile(r"\b\d{3}-?\d{2}-?\d{4}\b"), "an SSN-like number"),
     (re.compile(r"\$\s?\d"), "a dollar amount"),
@@ -42,8 +61,12 @@ PII = [
 
 
 def check_event(e: dict) -> str | None:
-    if set(e) != KEYS:
-        return "keys must be exactly: " + ", ".join(sorted(KEYS))
+    keys = set(e)
+    if not REQUIRED_KEYS.issubset(keys):
+        return "keys must include: " + ", ".join(sorted(REQUIRED_KEYS))
+    extra = keys - REQUIRED_KEYS - OPTIONAL_KEYS
+    if extra:
+        return "unknown keys: " + ", ".join(sorted(extra))
     for key in ("ts", "run_id", "task_id", "event", "actor", "status", "detail"):
         if not isinstance(e[key], str) or not e[key]:
             return f"{key} must be a non-empty string"
@@ -71,6 +94,10 @@ def check_event(e: dict) -> str | None:
         return f"{e['event']} needs an integer attempt of 1 or more"
     if e["event"] == "report_published" and "audience=" not in e["detail"]:
         return "report_published detail must include audience="
+    if "stage" in e and e["stage"] not in STAGES:
+        return f"stage {e['stage']} is not a known pipeline stage"
+    if "pipeline_loop" in e and e["pipeline_loop"] not in LOOPS:
+        return f"pipeline_loop {e['pipeline_loop']} is not a known loop id"
     for pattern, what in PII:
         if pattern.search(e["detail"]):
             return f"detail contains {what}; write [REDACTED]"
@@ -136,6 +163,10 @@ def write_embedded(html: str, log_text: str) -> str:
 def main() -> None:
     text = LOG.read_text(encoding="utf-8")
     events = check_log(text)
+    live = HERE / "runs" / "run_ward_office_live.jsonl"
+    if live.is_file():
+        live_events = check_log(live.read_text(encoding="utf-8"))
+        print(f"ok live run log: {len(live_events)} events in {live.name}")
     html = DASHBOARD.read_text(encoding="utf-8")
     embedded = extract_embedded(html)
     if "--embed" in sys.argv[1:]:

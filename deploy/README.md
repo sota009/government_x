@@ -46,6 +46,24 @@ workflow は `.github/workflows/release.yml`、判定は `deploy/release.py`（�
 配備するのは固定した SHA と、最初に1回だけ作った成果物。実行中に `main` が進んでも変わらない。
 実行は1本ずつ順に動く。同じきっかけを何度受け取っても、本番と同じ版を配備し直すことはない。
 
+## 行政手続き API（`app/service.json` があるとき）
+
+`app/service.json` は、生成されたアプリが「審査済みの共通ランタイム `gov_api/` を使う」と宣言するファイルです（形と検証は `gov_api/README.md`、選ばれ方は `runner/README.md`）。候補のコミットにこのファイルがあるときだけ、同じリリースの中で API も配備します。ないときは従来どおりの静的サイトで、下の `GOV_*` の設定は読みません。ファクトリー画面（`factory-pages`）にも関係しません。
+
+| 段階 | 行うこと |
+|---|---|
+| candidate | `gov_api/` から Worker 本体・`smoke.mjs`・`migrations/`・公開スキーマだけを取り出し、宣言と SHA を添えた束（artifact `api`）を1回だけ作る。テスト、手元用のコード、設定ファイルは入れない。secret は使わない |
+| dev | 束のダイジェストを照合 → D1 のマイグレーションを適用 → Worker を配備 → `/health` を確認 → `smoke.mjs` を実行。ここまで通ってから Pages に画面を配備し、PR ごとの検証へ進む |
+| production | 検証結果（verdict）が「この束を dev で証明した」と記録しているときだけ、同じ束で同じ手順を本番の Worker と D1 に行う。そのあとで画面を配備する |
+
+- **健全の条件**：`/health` が `ok: true` で、`sha` が候補の SHA と一致し、`schema_version` が束のマイグレーションの数と一致し、`procedures` が宣言と一致すること。画面の文言や `/health` だけでは通しません。`smoke.mjs`（架空住民2人が MCP 経由で申請を書き、読み戻し、再実行しても増えないことを確かめる）の成功が必要です。
+- **宣言の受け渡し**：Worker の変数 `SERVICE_CONFIG` には、`gov_api/contract.py` の `service_config_text` が検証して出力した文字列をそのまま渡します。`RELEASE_SHA` は候補の SHA です。wrangler の設定はリリースがその場で生成し、リポジトリの設定ファイルは読みません。
+- **トークンの送り先**：`GOV_API_URL` は `https://<Worker 名>.<アカウントのサブドメイン>.workers.dev` の形だけを受け付けます（独自ドメインは不可）。さらに、このジョブ自身の Cloudflare 資格情報で行った `wrangler deploy` が報告した URL と一致したときだけ、`/health` と `smoke.mjs` を実行します。架空住民のトークンは `smoke.mjs` にだけ渡し、wrangler には渡しません。配備トークンと Access のトークンは `smoke.mjs` に渡しません。`smoke.mjs` はリダイレクトに従いません。出力に含まれたトークンは伏せます。
+- **dev と本番の分離**：Worker 名は `government-x-agent-dev` / `government-x-agent-prod` に固定です。本番では、マイグレーションを適用する前に、Worker・URL・D1 の ID が dev と異なることを確かめます。
+- **ランタイムだけの変更**：宣言のあるアプリでは、前回の本番版より後に `gov_api/` だけを変えた PR もリリースの対象です。その PR の検証は「dev でこの束が健全で `smoke.mjs` が通った」という証明で、画面の文言では代用できません（宣言ファイルにこの検証を書くことはできません）。宣言のないサイトでは、`gov_api/` の変更だけではリリースしません。
+- **要求との一致**：PR が閉じる Issue が API を選択している（`<!-- intake-capabilities-v1:… -->` に `citizen-agent-mcp`）のに候補に宣言がなければ止まります。Issue が手続きを名指ししている（`<!-- intake-agent-procedures-v1:… -->`）ときは、いちばん新しい名指しと候補の宣言が一致しなければ止まります。
+- **設定がまだないとき**：宣言があるのに `GOV_*` のどれかが未設定なら、dev のジョブが **何も配備せずに赤で止まり**、足りない名前を表示します（値は表示しません）。本番は始まりません。設定が入ると、次の定期実行がそのまま進めます。障害対応（`resilience/`）はこれを外部要因として扱い、アプリの修正は試みません。
+
 ## 管理者（sota）が行う設定
 
 ### Cloudflare
@@ -78,6 +96,27 @@ Environment を2つ作る：**`dev`** と **`production`**。承認者（require
 dev と本番に同じプロジェクト名や同じホストを入れると、実行は何も配備せずに失敗する。
 secret を先に、variables を最後に入れる。dev と本番の variables が揃うまで、自動の実行は緑のまま「waiting」で終わり、Cloudflare には何も送らない。揃ったあとは、次の定期実行（30分以内）が何もしなくてもリリースを始める。
 
+### 行政手続き API を使うアプリのための設定（#51）
+
+宣言のあるアプリをリリースするときだけ必要です。Worker と D1 は管理者が先に作ります（リリースは作成しません）。
+
+| Environment | Worker 名 | D1 名 |
+|---|---|---|
+| `dev` | `government-x-agent-dev` | `government-x-agent-dev` |
+| `production` | `government-x-agent-prod` | `government-x-agent-prod` |
+
+| Environment ごと | 種類 | 名前 | 値 |
+|---|---|---|---|
+| `dev`、`production` | variable | `GOV_API_WORKER` | 上の Worker 名 |
+| `dev`、`production` | variable | `GOV_API_URL` | `https://<Worker 名>.<サブドメイン>.workers.dev` |
+| `dev`、`production` | variable | `GOV_D1_DATABASE_ID` | その環境の D1 の ID（UUID） |
+| `dev`、`production` | secret | `GOV_API_DEPLOY_TOKEN` | この Worker と D1 を更新できる API トークン。なければ既存の `CLOUDFLARE_API_TOKEN` を使う |
+| `dev`、`production` | secret | `GOV_DEMO_AGENT_TOKEN_A`、`GOV_DEMO_AGENT_TOKEN_B` | 架空住民 A・B の資格情報。環境ごと・住民ごとに別の値（印字可能な ASCII 32〜256 文字、空白なし） |
+
+- 同じ名前の `GOV_DEMO_AGENT_TOKEN_A` / `_B` を、Worker 側のシークレットにも同じ値で設定します（`wrangler secret put`、または画面）。リリースは Worker のシークレットを書き換えません。値が違うと `smoke.mjs` が失敗します。
+- D1 の binding 名は `DB` です。リリースが生成する設定がこの名前で結び付けます。
+- これらの値は `dev` / `production` の Environment にだけ置きます。PR の CI（`pr-checks`）と candidate のジョブは secret を一切受け取りません。アプリ（`app/`）にも書きません。
+
 ### 完了の確認
 
 1. 設定前：`main` の CI が成功したあとの `release` の実行が緑で、Summary に waiting と出る。
@@ -97,6 +136,13 @@ secret を先に、variables を最後に入れる。dev と本番の variables 
 | `dev changed during the verification` | 検証中に dev が別の版になった。次の定期実行がやり直す |
 | `NOT behind Cloudflare Access` | サイトが公開されている。Access の対象ホスト2つを直す。配備ごとの URL で出た場合は、その配備を Pages の画面から削除する |
 | `must be different` | dev と本番の variables が同じものを指している |
+| `a release was requested but is not possible yet` | 宣言のあるアプリなのに `GOV_*` の設定が足りない。表示された名前を Environment に設定する（#51）。何も配備されていない |
+| `GOV_API_URL of ... must be` / `is not the address wrangler reported` | `GOV_API_URL` が、その Worker の `workers.dev` の URL ではない。トークンは送られていない |
+| `is not healthy` / `does not report this commit` / `D1 schema` | 配備した Worker が健全でない。`agent_tokens` は Worker 側のシークレット未設定、`database` は D1 の binding かマイグレーション |
+| `the API smoke client failed` | `smoke.mjs` が失敗。ログの `SMOKE_RESULT` の直前を見る。Worker 側と Environment 側のトークンの不一致が多い |
+| `different Worker, URL and D1 database than dev` | 本番の `GOV_*` が dev と同じものを指している。本番の D1 には何も適用されていない |
+| `its issue selected the government API` / `asks the government API for` | 要求は API を選んでいるのに、宣言がない・手続きが違う。静的な画面では代用しない。生成し直す PR がマージされると進む |
+| `gov_api/ is not part of this commit` | 宣言はあるがランタイムがない。`gov_api/` を含む `main` で実行する |
 | wrangler の失敗 | その Environment のトークン、`CLOUDFLARE_ACCOUNT_ID`、プロジェクト名を確認 |
 
 本番を前の版へ戻すときは Pages の画面でロールバックする。
@@ -108,4 +154,28 @@ python3 -m unittest discover -s deploy/tests -p 'test_*.py'
 python3 deploy/release.py plan --event schedule --app app  # 未設定なら waiting
 ```
 
-テストは架空の値と模擬の環境だけを使い、Cloudflare にも GitHub にも接続しない。
+テストは架空の値と模擬の環境だけを使い、Cloudflare にも GitHub にも接続しない。`test_api_release.py` は、リリースが作った束から `gov_api/worker.mjs` を Node で起動し、環境ごとの SQLite を D1 の代わりにして、束の中の `smoke.mjs` を実際に走らせる（Node が必要）。
+
+## Factory dashboard（gov/demo）の Pages 配備
+
+`app/` とは別の Cloudflare Pages プロジェクトに、静的な **Gov factory ダッシュボード**（`gov/demo/`）だけを配備する。workflow は `.github/workflows/release-factory.yml`。`main` で `pr-checks` が成功したあと、同じコミットがそのまま配備される（`app/` の dev→本番パイプラインとは無関係）。
+
+| きっかけ | 動き |
+|---|---|
+| `main` の CI（`pr-checks`）が成功 | `gov/demo` をステージして専用プロジェクトへ Direct Upload |
+| Actions の `release-factory` を手動実行 | 同じ処理を今すぐ行う |
+
+ステージ時は `.html` / `.js` / `.json` / `.jsonl` / 画像などの静的ファイルだけをコピーする。同フォルダ内の `.py` や `.md`、提出前用の開発メモ類は含めない。サイトのルートは `index.html`（`dashboard.html` へ誘導）。
+
+### 設定（公開サイト）
+
+行政アプリ（`release.yml`）と違い、**ログイン不要の公開サイト**として配備する。Cloudflare Access は使わない。配備後に `/` と `/dashboard.html` が **認証なしで HTTP 200** になることを確認する。
+
+| 種類 | 名前 | 既定値 / 説明 |
+|---|---|---|
+| variable | `CLOUDFLARE_ACCOUNT_ID` | `release` と同じ（未設定なら `waiting`） |
+| variable（任意） | `FACTORY_DEMO_PAGES_PROJECT` | 既定 `clearpath-factory` |
+| variable（任意） | `FACTORY_DEMO_URL` | 既定 `https://clearpath-factory.pages.dev` |
+| secret | `CLOUDFLARE_API_TOKEN` | **production** Environment（`release` と同じトークンで可） |
+
+`FACTORY_DEMO_*` を省略してもマージ後に配備が走る（プロジェクト未作成時は workflow が `wrangler pages project create` を試みる）。ステージ成果物に `.py` や開発用共有フォルダ、トークン文字列が含まれていないことも自動で検査する。
