@@ -60,6 +60,8 @@ class ServerTest(unittest.TestCase):
         for needed in ('<label for="text">', 'id="public_ok"', 'role="alert"', 'aria-live="polite"', 'id="create"',
                        'id="submit"', 'id="format"'):
             self.assertIn(needed, html)
+        # 作成後に出すのは状態とリンクだけ: 結果は下書きの表示（article）の外にある
+        self.assertLess(html.index("</article>"), html.index('id="result"'))
         self.assertNotIn("http://", html)
         self.assertNotIn("https://", html)  # 外部の資源を読み込まない
         self.assertIn("default-src 'none'", headers["Content-Security-Policy"])
