@@ -74,7 +74,7 @@
 
     function syncPicker() {
       const count = catalogState === "ready" ? selected().length : draft.capabilities.length;
-      $("capSummary").textContent = "使う機能" + (count ? "（" + count + "）" : "");
+      $("capSummary").textContent = "Capabilities" + (count ? " (" + count + ")" : "");
       $("submit").disabled = catalogState === "loading" && pendingChoice();
       show($("capNotice"), catalogState === "failed" && pendingChoice());
     }
@@ -158,13 +158,13 @@
       const body = $("copySource").value;
       try {
         await env.clipboard.writeText(body);
-        $("copyState").textContent = "コピーしました";
+        $("copyState").textContent = "Copied";
       } catch (_e) {
         // Clipboard unavailable: show the exact text, selected, for a manual copy.
         show($("copySource"), true);
         $("copySource").focus();
         $("copySource").select();
-        $("copyState").textContent = "下の内容をコピーしてください";
+        $("copyState").textContent = "Copy the text below";
       }
     });
 

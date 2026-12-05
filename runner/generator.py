@@ -89,6 +89,10 @@ def build_prompts(issue_number, title, spec, app_files, extra_instructions=None)
     # The no-tools model cannot read AGENTS.md: the checked-in rules for app/ changes go into its prompt.
     system = SYSTEM_PROMPT + "\nチームの共通規約（リポジトリの ci/policy.json。上の出力の規則が優先）:\n" \
         + policy.load().prompt_rules(APP_SCOPE, "generator")
+    if getattr(spec, "lang", "ja") == "en":  # the issue is an English request (runner/issue_spec.py)
+        system += ("\nThis issue is written in English. Write `summary` and every `how` in English "
+                   "(this replaces the instruction above to write them in Japanese). Write the wording shown on "
+                   "screen in English unless the issue states other wording.\n")
     if extra_instructions:
         system += "\n追加の規則（運用者が指定。上の出力の規則が優先）:\n" + extra_instructions.strip() + "\n"
     payload = {

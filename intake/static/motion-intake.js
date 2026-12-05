@@ -38,7 +38,7 @@
       canvas.replaceWith(
         Object.assign(document.createElement("p"), {
           className: "sphere-fallback",
-          textContent: "処理中",
+          textContent: "Working",
         })
       );
       return;
@@ -144,7 +144,7 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
       gl.drawArrays(gl.POINTS, 0, N);
     };
     api.register({ frame: (dt) => {}, render: () => draw(1 / 60) });
-    canvas.setAttribute("aria-label", "処理中の表示");
+    canvas.setAttribute("aria-label", "Working indicator");
   };
 
   /* —— Morph island —— */
@@ -155,11 +155,11 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
     root.innerHTML = `
       <div class="cp-island-inner cp-island-compact" data-s="compact">
         <span class="cp-island-dot" id="cpIslandDot"></span>
-        <span class="cp-island-txt" id="cpIslandTxt">入力待ち</span>
+        <span class="cp-island-txt" id="cpIslandTxt">Waiting for input</span>
       </div>
       <div class="cp-island-inner cp-island-wide" data-s="wide">
-        <span class="cp-island-label">状態</span>
-        <strong id="cpIslandDetail">入力待ち</strong>
+        <span class="cp-island-label">Status</span>
+        <strong id="cpIslandDetail">Waiting for input</strong>
       </div>`;
     const W = api.S(132, 380, 24),
       H = api.S(32, 300, 22);
@@ -191,7 +191,7 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
         else root.dataset.shape = "compact";
       },
     });
-    set("idle", "入力待ち");
+    set("idle", "Waiting for input");
   };
 
   /* —— File drop (fixtures) —— */
@@ -199,15 +199,15 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
     if (!root) return;
     root.classList.add("cp-drop");
     root.innerHTML = `
-      <button type="button" class="cp-drop-zone" id="cpDropZone" aria-label="ファイルを添付">
+      <button type="button" class="cp-drop-zone" id="cpDropZone" aria-label="Attach a file">
         <span class="cp-drop-core" id="cpDropCore">
           <svg class="cp-drop-ring" viewBox="0 0 72 72"><circle class="trk" cx="36" cy="36" r="33"/><circle class="arc" id="cpDropArc" cx="36" cy="36" r="33"/></svg>
           <span class="cp-drop-up" id="cpDropUp" aria-hidden="true">↑</span>
           <span class="cp-drop-pct" id="cpDropPct" hidden>0</span>
           <span class="cp-drop-ok" id="cpDropOk" hidden>✓</span>
         </span>
-        <span class="cp-drop-title" id="cpDropTitle">ファイルを添付</span>
-        <span class="cp-drop-sub" id="cpDropSub">テキスト・Markdown を要求に追記</span>
+        <span class="cp-drop-title" id="cpDropTitle">Attach a file</span>
+        <span class="cp-drop-sub" id="cpDropSub">Append text or Markdown to the request</span>
       </button>
       <input type="file" id="cpDropPick" hidden accept=".txt,.md,.markdown,.yaml,.yml,.json,.jsonl" tabindex="-1">`;
     const CIRC = 2 * Math.PI * 33;
@@ -225,8 +225,8 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
       p = 0;
       G.t = 0;
       K.t = 0;
-      document.getElementById("cpDropTitle").textContent = "ファイルを添付";
-      document.getElementById("cpDropSub").textContent = "テキスト・Markdown を要求に追記";
+      document.getElementById("cpDropTitle").textContent = "Attach a file";
+      document.getElementById("cpDropSub").textContent = "Append text or Markdown to the request";
       root.classList.remove("done");
     };
     const begin = (name) => {
@@ -234,7 +234,7 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
       p = 0;
       tUp = 0;
       G.t = 0;
-      document.getElementById("cpDropTitle").textContent = name + " を読み込み中";
+      document.getElementById("cpDropTitle").textContent = "Reading " + name;
       document.getElementById("cpDropSub").textContent = "";
     };
     const done = () => {
@@ -243,7 +243,7 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
       G.t = 1;
       K.t = 1;
       root.classList.add("done");
-      document.getElementById("cpDropTitle").textContent = "要求に追記しました";
+      document.getElementById("cpDropTitle").textContent = "Appended to the request";
       document.getElementById("cpDropSub").textContent = "";
       if (widgets._pendingFileText != null && widgets._onAttachFile) {
         widgets._onAttachFile(widgets._pendingFileText, widgets._evidenceName || "file");
@@ -329,11 +329,11 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
     root.innerHTML = `
       <div class="cp-pal" id="cpPal">
         <button type="button" class="cp-pal-trig" id="cpPalTrig" aria-expanded="false">
-          <span>コマンド</span><kbd>⌘K</kbd>
+          <span>Commands</span><kbd>⌘K</kbd>
         </button>
         <div class="cp-pal-box" id="cpPalBox">
-          <label class="cp-pal-q"><span class="sr-only">コマンド</span>
-            <input id="cpPalInput" placeholder="コマンドを検索" autocomplete="off" spellcheck="false">
+          <label class="cp-pal-q"><span class="sr-only">Commands</span>
+            <input id="cpPalInput" placeholder="Search commands" autocomplete="off" spellcheck="false">
           </label>
           <ul class="cp-pal-res" id="cpPalRes"><span class="cp-pal-hl" id="cpPalHl"></span></ul>
         </div>
@@ -341,13 +341,13 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
     const baseCmds =
       (hooks && hooks.commands) ||
       [
-        ["サンプルを入れる", "tpl-sample", "S"],
-        ["入力例: 案内ページ", "tpl-static", "1"],
-        ["入力例: 申請フォーム", "tpl-form", "2"],
-        ["入力例: 状況の一覧", "tpl-dashboard", "3"],
-        ["要求の入力へ移動", "jump-request", "R"],
-        ["先に下書きを確かめる", "action-draft", "D"],
-        ["下書きへ移動", "jump-preview", "P"],
+        ["Insert sample", "tpl-sample", "S"],
+        ["Example: guide page", "tpl-static", "1"],
+        ["Example: application form", "tpl-form", "2"],
+        ["Example: status list", "tpl-dashboard", "3"],
+        ["Go to the request", "jump-request", "R"],
+        ["Check the draft first", "action-draft", "D"],
+        ["Go to the draft", "jump-preview", "P"],
       ];
     let extraCmds = [];
     let rows = baseCmds.map(([name, id, key]) => {
@@ -485,14 +485,14 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
       attentionCmds = list && list.length ? list : [];
       const head = document.createElement("li");
       head.className = "cp-pal-head";
-      head.textContent = `要確認（${attentionCmds.length}）`;
+      head.textContent = `Needs attention (${attentionCmds.length})`;
       res.insertBefore(head, res.firstChild);
       attentionNodes.push(head);
       let insertAfter = head;
       if (!attentionCmds.length) {
         const li = document.createElement("li");
         li.className = "cp-pal-attn cp-pal-muted";
-        li.innerHTML = `<span>なし</span>`;
+        li.innerHTML = `<span>None</span>`;
         head.insertAdjacentElement("afterend", li);
         attentionNodes.push(li);
         layout();
@@ -534,7 +534,7 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
       onCommand: opts.onCommand,
       commands: opts.commands,
     });
-    if (widgets._island) widgets._island.set("idle", "入力待ち");
+    if (widgets._island) widgets._island.set("idle", "Waiting for input");
   };
 
   window.MotionIntake = widgets;

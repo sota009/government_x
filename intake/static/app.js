@@ -1,7 +1,7 @@
 "use strict";
 (() => {
   const $ = (id) => document.getElementById(id);
-  const SAMPLE = "住民票の交付申請に必要な持ち物を一覧で見たい";
+  const SAMPLE = "Show a list of what to bring when applying for a copy of a resident record";
   const WARD_CAPS = [
     "identity-link",
     "resident-prefill",
@@ -15,9 +15,9 @@
     "Verified data should flow across procedures and after a move. A resident's personal assistant " +
     "should be able to file through guarded MCP tools when the ward enables it.";
   const TEMPLATES = {
-    "tpl-static": "引っ越しの手続きに必要な書類と窓口を案内するページがほしい",
-    "tpl-form": "粗大ごみの収集を申し込めるフォームがほしい",
-    "tpl-dashboard": "申請の処理状況を一覧で確認したい",
+    "tpl-static": "A page that lists the documents and counters needed for moving procedures",
+    "tpl-form": "A form to request bulky waste collection",
+    "tpl-dashboard": "A list view to check the processing status of applications",
     "tpl-sample": SAMPLE,
     "tpl-ward": WARD_TEXT,
   };
@@ -117,8 +117,8 @@
     if (label) $("busyLabel").textContent = label;
     if (motion && motion._sphere) motion._sphere.setRunning(on);
     if (motion && motion._island) {
-      if (on) motion._island.set("run", "処理中", label || "処理中");
-      else if (!created && !requestId) motion._island.set("idle", "入力待ち");
+      if (on) motion._island.set("run", "Working", label || "Working");
+      else if (!created && !requestId) motion._island.set("idle", "Waiting for input");
     }
     sync();
   }
@@ -144,11 +144,11 @@
         body: JSON.stringify(payload),
       });
     } catch (_e) {
-      throw new Error("サーバに接続できません。");
+      throw new Error("Cannot reach the server.");
     }
     let data = null;
     try { data = await res.json(); } catch (_e) { /* handled below */ }
-    if (!res.ok || !data) throw new Error((data && data.error && data.error.message) || "エラーが発生しました。");
+    if (!res.ok || !data) throw new Error((data && data.error && data.error.message) || "An error occurred.");
     return data;
   }
 
@@ -156,13 +156,13 @@
     const issue = data.issue;
     const link = $("result_link");
     const ok = !issue.dry_run && /^https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/issues\/\d+$/.test(issue.url || "");
-    if (issue.dry_run) $("result_text").textContent = "ドライラン完了・GitHubには未送信";
-    else $("result_text").textContent = data.duplicate ? "作成済み" : "作成しました";
+    if (issue.dry_run) $("result_text").textContent = "Dry run complete; nothing was sent to GitHub";
+    else $("result_text").textContent = data.duplicate ? "Already created" : "Created";
     if (ok) { link.href = issue.url; link.textContent = "Issue #" + issue.number; }
     show(link, ok);
     created = true;
     if (motion && motion._island) {
-      motion._island.set("pass", issue.dry_run ? "ドライラン完了" : data.duplicate ? "作成済み" : "作成しました");
+      motion._island.set("pass", issue.dry_run ? "Dry run complete" : data.duplicate ? "Already created" : "Created");
     }
     sync();
     $("result").focus();
@@ -193,7 +193,7 @@
     fill($("p_done"), data.sections.done);
     if (data.capabilities) setSelectedCapabilities(data.capabilities);
     showCapabilityPreview(data.capabilities || []);
-    if (motion && motion._island) motion._island.set("pass", "下書き");
+    if (motion && motion._island) motion._island.set("pass", "Draft");
     sync();
     if (data.issue) return showResult(data);
     $("p_title").focus();
@@ -207,7 +207,7 @@
     $("state").textContent = label;
     try { await fn(); } catch (e) {
       setError(e.message);
-      if (motion && motion._island) motion._island.set("fail", "エラー", e.message.slice(0, 48));
+      if (motion && motion._island) motion._island.set("fail", "Error", e.message.slice(0, 48));
     } finally {
       $("state").textContent = "";
       setBusy(false);
@@ -244,19 +244,19 @@
     requestId = null;
     created = false;
     setError("");
-    if (motion && motion._island && !busy) motion._island.set("idle", "入力待ち");
+    if (motion && motion._island && !busy) motion._island.set("idle", "Waiting for input");
     sync();
   });
   $("public_ok").addEventListener("change", sync);
-  $("submit").addEventListener("click", () => run("整形して Issue を作成しています…", async () => {
+  $("submit").addEventListener("click", () => run("Formatting and creating the issue…", async () => {
     showDraft(await post("/api/submit", payloadBase()));
   }));
-  $("format").addEventListener("click", () => run("整形しています…", async () => {
+  $("format").addEventListener("click", () => run("Formatting…", async () => {
     const payload = payloadBase();
     const data = await post("/api/format", payload);
     if ($("text").value === payload.text && $("public_ok").checked) showDraft(data);
   }));
-  $("create").addEventListener("click", () => run("Issue を作成しています…", async () => {
+  $("create").addEventListener("click", () => run("Creating the issue…", async () => {
     const id = requestId;
     if (!id || !$("public_ok").checked) return;
     const data = await post("/api/issues", { request_id: id });

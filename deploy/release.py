@@ -90,10 +90,15 @@ TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 # The acceptance line the intake writes under "## 完了条件" from the request
 # (intake/formatter.py VERIFY_LINE). Only this fixed sentence is turned into a
 # check; free text is never interpreted.
-ACCEPTANCE_HEADING = re.compile(r"(?m)^## 完了条件[ \t]*$")
+# An English request (#85) carries the same line in English under "## Acceptance criteria"
+# (VERIFY_LINE_EN); a heading is only ever read with the sentence of its own language.
+ACCEPTANCE_HEADING = re.compile(r"(?m)^## (完了条件|Acceptance criteria)[ \t]*$")
+_ACCEPTANCE_PREFIX = r"^\s*(?:[-*+]\s+)?(?:\[[ xX]\]\s+)?(?:\d{1,3}[.)]\s+)?"
 ACCEPTANCE_LINE = re.compile(
-    r"^\s*(?:[-*+]\s+)?(?:\[[ xX]\]\s+)?(?:\d{1,3}[.)]\s+)?"
-    r"トップページのHTMLに「([^「」]+)」がそのまま書かれ、画面に表示される。?\s*$"
+    _ACCEPTANCE_PREFIX + r"トップページのHTMLに「([^「」]+)」がそのまま書かれ、画面に表示される。?\s*$"
+)
+ACCEPTANCE_LINE_EN = re.compile(
+    _ACCEPTANCE_PREFIX + r'The home page HTML contains "([^"]+)" exactly as written and shows it on screen\.?\s*$'
 )
 
 # An incident issue of resilience/ (line 1) and the pull requests it repairs (line 2).
@@ -696,19 +701,23 @@ def issue_checks(issue: Mapping[str, Any], pull: Mapping[str, Any]) -> list[dict
     if not created or not opened or created >= opened:
         raise GuardError("was not written before the pull request")
     body = (issue.get("body") or "").replace("\r\n", "\n").replace("\r", "\n")  # GitHub may store CRLF
-    parts = ACCEPTANCE_HEADING.split(body, maxsplit=1)
-    section = re.split(r"(?m)^#{1,2}\s", parts[1])[0] if len(parts) == 2 else ""
+    parts = ACCEPTANCE_HEADING.split(body, maxsplit=1)  # [before, heading, after] at the first heading
+    section = re.split(r"(?m)^#{1,2}\s", parts[2])[0] if len(parts) == 3 else ""
+    pattern = ACCEPTANCE_LINE_EN if len(parts) == 3 and parts[1] != "完了条件" else ACCEPTANCE_LINE
     texts: list[str] = []
     for line in section.splitlines():
-        match = ACCEPTANCE_LINE.match(line)
+        match = pattern.match(line)
         if match and match.group(1).strip() and match.group(1) not in texts:
             texts.append(match.group(1))
     if not texts:
         raise GuardError("has no verifiable acceptance line under '## 完了条件' "
-                         "(expected: トップページのHTMLに「...」がそのまま書かれ、画面に表示される)")
+                         "(expected: トップページのHTMLに「...」がそのまま書かれ、画面に表示される) "
+                         "or under '## Acceptance criteria' "
+                         "(expected: The home page HTML contains \"...\" exactly as written and shows it on screen)")
     if len(texts) > MAX_CHECKS_PER_PR:  # never drop a condition: all of them or none
         raise GuardError(f"has more than {MAX_CHECKS_PER_PR} acceptance lines")
-    return [_valid_check({"name": f"完了条件「{text}」"[:120], "path": "/", "contains": [text]},
+    name = "Acceptance \"{}\"" if pattern is ACCEPTANCE_LINE_EN else "完了条件「{}」"
+    return [_valid_check({"name": name.format(text)[:120], "path": "/", "contains": [text]},
                          f"issue #{issue.get('number')}") for text in texts]
 
 

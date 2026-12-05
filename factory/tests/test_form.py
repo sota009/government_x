@@ -11,7 +11,9 @@ from deploy.release import issue_checks
 from intake.capabilities import capability_index, load_catalog, parse_capability_ids_from_body
 from intake.formatter import validate_formatted
 from intake.issue_form import FORM_FIELD_ID, FORM_LABEL, FORM_LABELS, FORM_TITLE
+from runner.generator import build_prompts
 from runner.github import GitHubError
+from runner.issue_spec import parse_issue_body
 
 from factory import rules
 
@@ -427,6 +429,89 @@ class RefusalTest(FormCase):
         self.assertEqual(self.tick(), {("issue", n): "normalized"})
 
 
+EN_TEXT = "Build a page that introduces a fictional summer festival, with the schedule and a list of stalls."
+EN_SPEC = {
+    "title": "Build a summer festival guide page",
+    "goal": ["Visitors can check the festival schedule"],
+    "spec": ["Works with HTML and CSS only", "All content is fictional"],
+    "done": ["The schedule is shown", "The list of stalls is shown"],
+}
+JAPANESE = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
+
+
+class EnglishFormatter(Formatter):
+    """What the intake's agent returns for an English request (it is asked in English, intake/formatter.py)."""
+
+    def format(self, request_text):
+        self.calls.append(request_text)
+        return validate_formatted(dict(EN_SPEC, verify=["Summer Festival Guide"]), need_verify=True, lang="en")
+
+
+class EnglishRequestTest(FormCase):
+    """#85: the form and everything written for an English request are English; the markers do not change."""
+
+    def test_english_request_goes_to_a_merged_pr_with_english_text(self):
+        self.formatter = EnglishFormatter()
+        n = self.request(OTHER, EN_TEXT)
+        self.assertTrue(self.hub.issues[n]["body"].startswith("### What should be built\n\n"))
+        self.assertEqual(self.tick(), {("issue", n): "normalized"})
+        issue = self.hub.issues[n]
+        self.assertEqual(issue["title"], EN_SPEC["title"])
+        self.assertEqual(re.findall(r"^## .*$", issue["body"], re.M),
+                         ["## Goal", "## Specification and constraints", "## Acceptance criteria"])
+        self.assertIsNone(JAPANESE.search(issue["body"]))
+        (record,) = self.records(n)
+        self.assertRegex(record["body"].split("\n", 1)[0], r"^<!-- factory-form-accepted issue=\d+ request=[0-9a-f]{24} spec=[0-9a-f]{12} -->$")
+        self.assertIn("> " + EN_TEXT, record["body"])
+        self.assertIsNone(JAPANESE.search(record["body"]))
+
+        self.assertEqual(self.tick(), {("issue", n): "pr_opened"})
+        pr = self.pr_of(n)
+        body = self.hub.prs[pr]["body"]
+        self.assertTrue(body.startswith(f"Closes #{n}\n"))
+        self.assertIn("**Acceptance criterion 1**", body)
+        self.assertIn("## Local fixed tests", body)
+        self.assertIsNone(JAPANESE.search(body.split("```")[0]))  # the fixed text; the model's summary follows
+        self.assertEqual(rules.factory_pr(self.hub.open_prs("main")[0], REPO, "main", ME), n)
+        released = issue_checks(
+            {"number": n, "body": issue["body"], "author_association": "OWNER", "created_at": "2026-01-01"},
+            {"number": pr, "created_at": "2026-01-02"})
+        self.assertEqual(released[0]["contains"], ["Summer Festival Guide"])
+        # The implementing model is told to answer in English for this issue, and only for such an issue.
+        english, _ = build_prompts(n, issue["title"], parse_issue_body(issue["body"]), [])
+        japanese, _ = build_prompts(n, "題", parse_issue_body(source_body()), [])
+        self.assertIn("Write `summary` and every `how` in English", english)
+        self.assertNotIn("in English", japanese)
+
+        self.hub.review(pr, "approved")
+        self.assertEqual(self.tick(), {("pr", pr): "merged"})
+        self.assertEqual(self.hub.issues[n]["state"], "CLOSED")
+
+    def test_requests_filed_with_the_earlier_japanese_form_are_still_processed(self):
+        n = self.hub.add_issue("### 何を作ってほしいか\n\n架空の商店街の夏祭りを紹介するページを作ってほしい。",
+                               user=OTHER, title="[開発要求]", labels=FORM)
+        self.assertEqual(self.tick(), {("issue", n): "normalized"})
+        self.assertIn("## 完了条件", self.hub.issues[n]["body"])
+        (record,) = self.records(n)
+        self.assertIn("この開発要求を受け付け", record["body"])
+        self.assertEqual(self.tick(), {("issue", n): "pr_opened"})
+        self.assertIn("**完了条件 1**", self.hub.prs[self.pr_of(n)]["body"])
+
+    def test_japanese_text_in_the_english_form_gets_a_japanese_spec(self):
+        n = self.request(OTHER)  # the helper's Japanese request under the current (English) heading
+        self.assertTrue(self.hub.issues[n]["body"].startswith("### What should be built\n\n"))
+        self.assertEqual(self.tick(), {("issue", n): "normalized"})
+        self.assertIn("## 達成したいこと", self.hub.issues[n]["body"])
+
+    def test_an_english_request_is_refused_in_english(self):
+        n = self.request(OTHER, "Build a page. password=hunter2hunter2 must be shown.")
+        self.assertEqual(self.tick(), {("issue", n): "parked"})
+        (comment,) = self.records(n, "factory-flow-parked")
+        self.assertRegex(comment["body"].split("\n", 1)[0], r"reason=form-secret-detected -->$")
+        self.assertIn("could not be turned into a specification", comment["body"])
+        self.assertIsNone(JAPANESE.search(comment["body"]))
+
+
 class TemplateContractTest(FormCase):
     def test_issue_form_matches_what_the_coordinator_reads(self):
         with open(os.path.join(ROOT, ".github", "ISSUE_TEMPLATE", "app-request.yml"), encoding="utf-8") as fh:
@@ -438,3 +523,4 @@ class TemplateContractTest(FormCase):
         self.assertIn(f'\ntitle: "{FORM_TITLE}"\n', text)
         self.assertIn('\nlabels: ["' + '", "'.join(FORM_LABELS) + '"]\n', text)
         self.assertNotIn("assignees", text)
+        self.assertIsNone(JAPANESE.search(re.sub(r"(?m)^#.*$", "", text)))  # everything the requester sees is English

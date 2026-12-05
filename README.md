@@ -4,12 +4,13 @@
 
 ## 開発要求の出し方（正式な入口）
 
-**[New issue → 開発要求](https://github.com/sota009/government_x/issues/new?template=app-request.yml)** を開き、
-「何を作ってほしいか」を書いて送信します。書くのはこの 1 欄だけで、タイトル・ラベル・担当者を選ぶ必要はありません。
+**[New issue → App request](https://github.com/sota009/government_x/issues/new?template=app-request.yml)** を開き、
+「What should be built」を書いて送信します（フォームは英語です。#85）。書くのはこの 1 欄だけで、タイトル・ラベル・担当者を選ぶ必要はありません。
 どの端末からでも送信でき、実行用の PC が止まっている間に出した要求も、復帰したときにまとめて処理されます。
 
 処理するのは、GitHub が記録した Issue の作成者が `o-shina` または `sota009` の要求だけです（本文やコメントに書かれた
-アカウント名は判定に使いません）。送信した Issue がそのまま仕様（「達成したいこと」「仕様・制約」「完了条件」）になり、
+アカウント名は判定に使いません）。送信した Issue がそのまま仕様になり（英語の要求は Goal / Specification and constraints /
+Acceptance criteria の英語の仕様、日本語を含む要求は従来どおり「達成したいこと」「仕様・制約」「完了条件」）、
 同じ Issue に対して実装の PR が作られます。仕様の再入力・承認・手動のラベル付けはありません。
 
 ## 常駐サービス（要求の受付からマージまで）

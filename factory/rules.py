@@ -197,12 +197,22 @@ def has_marker(comments, login, marker):
     return any(c.get("user") == login and (c.get("body") or "").split("\n", 1)[0].strip() == marker for c in comments)
 
 
-def accept_comment(issue_number, request_id, spec, original):
+def accept_comment(issue_number, request_id, spec, original, lang="ja"):
     """The record that the operator turned this form request into a spec, with the request as it was submitted.
 
-    The request is quoted line by line with mentions and comment delimiters defused; it is shown, never read back."""
+    The request is quoted line by line with mentions and comment delimiters defused; it is shown, never read back.
+    `lang` ("en" for an English request, intake.lang) only changes the sentences; the marker line is the same."""
     quoted = "\n".join("> " + line.replace("@", "@\u200b").replace("<!--", "<\u200b!--").replace("-->", "--\u200b>")
                        for line in original.split("\n"))
+    if lang == "en":
+        return (
+            f"{accept_marker(issue_number, request_id, spec)}\n"
+            "🤖 factory: This request was accepted and the issue body was turned into a specification "
+            "(\"Goal\", \"Specification and constraints\", \"Acceptance criteria\"). "
+            "An implementation pull request for this issue is created automatically next. "
+            "No approval or re-entry is needed.\n\n"
+            "The request as submitted:\n\n" + quoted + "\n"
+        )
     return (
         f"{accept_marker(issue_number, request_id, spec)}\n"
         "🤖 factory: この開発要求を受け付け、Issue の本文を「達成したいこと」「仕様・制約」「完了条件」に仕様化しました。"
@@ -223,8 +233,14 @@ def form_parked(comments, login, issue_number, body_digest):
                for c in comments)
 
 
-def form_park_comment(issue_number, body_digest, reason, message):
+def form_park_comment(issue_number, body_digest, reason, message, lang="ja"):
     """`message` is one of the intake's fixed sentences, never text from the issue."""
+    if lang == "en":
+        return (
+            f"{form_park_marker(issue_number, body_digest, reason)}\n"
+            f"🤖 factory: This request could not be turned into a specification, so automatic processing stopped. {message} "
+            "Edit the issue body (the text under \"What should be built\") and the next pass tries again."
+        )
     return (
         f"{form_park_marker(issue_number, body_digest, reason)}\n"
         f"🤖 factory: この開発要求は仕様化できなかったため、自動処理を止めました。{message}"

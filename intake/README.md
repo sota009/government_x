@@ -1,10 +1,10 @@
 # intake — 開発要求から実装Issueを作るローカル受付
 
-作りたいものを日本語で書くと、Claude Code が「達成したいこと」「仕様・制約」「完了条件」に整形し、
+作りたいものを書くと、Claude Code が「達成したいこと」「仕様・制約」「完了条件」（英語の要求は英語の見出し。下の「言語」）に整形し、
 内容を画面で確かめてから GitHub Issue にします。実装はその Issue から始まります。
 
-- 正式な入口は GitHub の Issue フォーム「開発要求」です
-  （[New issue → 開発要求](https://github.com/sota009/government_x/issues/new?template=app-request.yml)）。
+- 正式な入口は GitHub の Issue フォーム「App request」です
+  （[New issue → App request](https://github.com/sota009/government_x/issues/new?template=app-request.yml)）。
   このローカルの画面は従来どおり使えます。フォームの要求も、このパッケージの検査と整形を通って仕様になります（下の「GitHub の Issue フォーム」）
 - 手元の PC だけで動くローカル専用の画面です（`127.0.0.1` 固定）。外部公開・配備は対象外です。
 - Python 3 の標準ライブラリだけで動きます。整形には手元の Claude Code（`claude` コマンド）を使います。
@@ -93,15 +93,31 @@ GitHub の設定を読むのはサーバだけです。作成先やトークン�
 
 ## GitHub の Issue フォーム（正式な入口）
 
-`.github/ISSUE_TEMPLATE/app-request.yml` の欄は、必須の「何を作ってほしいか」（id `request`）1 つです。
-題名の初期値は `[開発要求]`（そのまま送信できます）、ラベルは `target:app` と `intake:request` で、投稿者が選ぶものはありません。
+`.github/ISSUE_TEMPLATE/app-request.yml` の欄は、必須の「What should be built」（id `request`）1 つです。
+題名の初期値は `[App request]`（そのまま送信できます）、ラベルは `target:app` と `intake:request` で、投稿者が選ぶものはありません。
 GitHub はこの欄を、次の本文の Issue にします。
 
 ```markdown
-### 何を作ってほしいか
+### What should be built
 
 （書かれた要求）
 ```
+
+#85 より前のフォームの形（1 行目が `### 何を作ってほしいか`）で出された要求も、同じように読みます。
+
+### 言語（#85）
+
+フォームとこの画面の文言は英語です。仕様をどの言語で書くかは、要求文だけから決まります（`lang.py`）。
+
+| 要求文 | 仕様の見出し | 完了条件の定型の行（配備前の自動検証が読む） |
+|---|---|---|
+| かな・漢字を 1 文字も含まない | `## Goal` `## Specification and constraints` `## Acceptance criteria` | `The home page HTML contains "…" exactly as written and shows it on screen` |
+| かな・漢字を含む（従来どおり） | `## 達成したいこと` `## 仕様・制約` `## 完了条件` | `トップページのHTMLに「…」がそのまま書かれ、画面に表示される` |
+
+英語の要求には、題名・各項目・断りの文面・受付の記録コメント・実装 PR の定型文も英語で書きます。
+機械用の目印（`intake-request-id`、`intake-capabilities-v1`、`factory-form-accepted`、`factory-runner` など）、
+欄の id `request`、ラベル、`Capabilities:` の行は言語によらず同じです。`runner/issue_spec.py` と `deploy/release.py` は両方の組を読み、
+見出しと定型の行は同じ言語の組でだけ対応します。
 
 `issue_form.py` はこの形を照合して要求文を取り出します。常駐の [`factory/`](../factory/README.md) が、
 許可された作成者（`o-shina` / `sota009`）のフォームの Issue を見つけ、このパッケージの `IntakeService.prepare`

@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="ja">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>アプリへの要求</title>
+<title>App request</title>
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
@@ -11,16 +11,16 @@
 <main class="main">
   <header class="topbar">
     <div class="topbar-intro">
-      <h1><label for="text">アプリへの要求</label></h1>
+      <h1><label for="text">App request</label></h1>
     </div>
-    <div class="motion-row" aria-label="状態とショートカット">
+    <div class="motion-row" aria-label="Status and shortcuts">
       <div id="morphIsland" data-motion-component="morph-island"></div>
       <div id="commandPalette" class="cp-pal-wrap" data-motion-component="command-palette"></div>
     </div>
   </header>
 
   <p class="mode-row">
-    <span id="mode" class="tag" hidden>ドライラン</span>
+    <span id="mode" class="tag" hidden>Dry run</span>
   </p>
 
   <section class="panel" lang="en" id="capPicker">
@@ -32,24 +32,24 @@
 
   <section class="panel">
     <textarea id="text" name="text" rows="10" maxlength="4000" autofocus></textarea>
-    <div id="fileDrop" data-motion-component="file-drop" aria-label="ファイルを添付"></div>
+    <div id="fileDrop" data-motion-component="file-drop" aria-label="Attach a file"></div>
     <div class="bar meta">
-      <button type="button" id="sample" class="quiet">サンプル</button>
+      <button type="button" id="sample" class="quiet">Sample</button>
       <button type="button" id="wardExample" class="quiet" lang="en">Ward-office procedures app</button>
       <span id="count" aria-hidden="true">0 / 4000</span>
     </div>
     <div class="bar actions">
-      <label class="check"><input type="checkbox" id="public_ok"> 公開してよい内容です</label>
-      <button type="button" id="submit" class="primary" disabled>送信して Issue を作成</button>
+      <label class="check"><input type="checkbox" id="public_ok"> This may be public</label>
+      <button type="button" id="submit" class="primary" disabled>Submit and create issue</button>
     </div>
     <p class="bar meta end">
-      <button type="button" id="format" class="quiet" disabled>先に下書きを確かめる</button>
+      <button type="button" id="format" class="quiet" disabled>Check the draft first</button>
     </p>
   </section>
 
   <div class="sphere-wrap" id="busySphere" hidden aria-live="polite">
-    <p id="busyLabel">処理中</p>
-    <canvas class="sphere-canvas" id="thinkingSphere" width="280" height="120" aria-label="処理中の表示"></canvas>
+    <p id="busyLabel">Working</p>
+    <canvas class="sphere-canvas" id="thinkingSphere" width="280" height="120" aria-label="Working indicator"></canvas>
   </div>
 
   <p id="state" class="state" role="status" aria-live="polite"></p>
@@ -57,18 +57,18 @@
 
   <article id="preview" class="panel preview" aria-labelledby="p_title" hidden>
     <h2 id="p_title" class="draft-title" tabindex="-1"></h2>
-    <h3>達成したいこと</h3>
+    <h3>Goal</h3>
     <ul id="p_goal"></ul>
-    <h3>仕様・制約</h3>
+    <h3>Specification and constraints</h3>
     <ul id="p_spec"></ul>
-    <h3>完了条件</h3>
+    <h3>Acceptance criteria</h3>
     <ul id="p_done"></ul>
     <div id="p_capabilities" class="cap-preview" lang="en" hidden>
       <h3>Government capabilities</h3>
       <ul id="p_cap_list"></ul>
     </div>
     <div class="bar end">
-      <button type="button" id="create">Issue を作成</button>
+      <button type="button" id="create">Create issue</button>
     </div>
   </article>
 
