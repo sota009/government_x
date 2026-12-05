@@ -3,7 +3,7 @@
 > このファイルとフォルダ `_dev_share/` は開発中の参照用です。**提出前に削除**してください。
 > 提出物・README・デモ・ファクトリーのプロンプトからは参照しないこと。
 
-最終更新: 2026-12-05 13:39 JST（聡汰側 / Dev Lead が随時更新）
+最終更新: 2026-12-05 13:40 JST（聡汰側 / Dev Lead が随時更新）
 
 ---
 
@@ -40,7 +40,7 @@ python3 -m gov.adapter normalize --target <dir> --out /tmp/canonical [--config a
 Python から使う場合：`from gov.adapter import inject, check`。イベントの出力は `gov/adapter/events.py`（標準出力、JSONL、webhook）。
 manifest の場所（ビルド結果の JSON の中に埋め込まれていても可）、ログの形（JSONL、JSON、プレーンテキスト）、フィールド名の対応は `adapter.yaml` に書くだけで済む。何も指定しなければ、上の 2. と同じ配置として扱う。
 フックの例は `gov/adapter/examples/core_hook.py`、詳細は `gov/adapter/README.md`。
-確認済み：形の違う架空のコア出力3種類（`gov/adapter/testdata/shape_{a,b,c}`）で、G1 の pass と fail が一致した。ほかのゲートは3種類での比較はまだしていない。
+確認済み：形の違う架空のコア出力3種類（`gov/adapter/testdata/shape_{a,b,c}`）すべてで、G1〜G4 と G6〜G9 の判定が一致した（良い例では全部 pass、悪い例では全部 fail）。`gov/adapter/run_tests.sh` でこの一致を検査している。
 
 ## 3. ゲート（行政向けの検査）
 
@@ -101,7 +101,7 @@ manifest の場所（ビルド結果の JSON の中に埋め込まれていて�
 | 時刻 (JST) | 内容 | 状態 |
 |---|---|---|
 | 13:38〜 | ダッシュボードの作り直し：専用ページをやめて、その場で開く Explain パネルと ⌘K にする。UI を英語に統一し、Motion の部品と unslop を使う | 作業中 |
-| 13:37〜 | 変換の層のテストを、全ゲート（G1〜G4、G6〜G9）が3種類の出力で同じ判定になるところまで広げる | 作業中 |
+| 13:39 | 変換の層のテストを広げ、全ゲート（G1〜G4、G6〜G9）が3種類の出力で同じ判定になることを確認（`eb2e1a9`） | ✅ |
 | 13:37 | `gov/adapter/`：どんなコアにも挿せる入口（inject / check / normalize / events）と、3種類の架空のコア出力でのテスト（`ea2d77c`, `fdb22f8`） | ✅ |
 | 13:36 | G9 と伏せ字のツールを、正式なスキーマと公開範囲のルールだけで動くように統一（`0c9ef19`） | ✅ |
 | 13:35 | ダッシュボードに説明責任の画面を追加、F6 と F7 のデモを含む（`d716ba8`） | ✅ |
