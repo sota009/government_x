@@ -223,8 +223,8 @@ class AutoReleaseFeedbackLoopTest(AgentCase, unittest.TestCase):
         self.gh.add_run(1, event="workflow_run", log=VERIFY_LOG, steps=NEW_STEP)
         self.cycle(**NO_FILES)
         body = self.gh.issues[0]["body"]
-        self.assertIn(f"ページ `/` に次の文言がすべて表示される（PR 15 の公開後確認）: `{TEXT}`", body)
-        self.assertEqual(len(parse_issue_body(body).criteria), 3)
+        self.assertIn(f"\n1. トップページのHTMLに「{TEXT}」がそのまま書かれ、画面に表示される\n", body)
+        self.assertEqual(len(parse_issue_body(body).criteria), 2)
         runner, _, _ = self.generate("受付時間を見直しました。", 8)
         self.assertEqual(runner.run()["status"], "pr_opened")  # one failure is not yet a lesson
 
@@ -251,7 +251,7 @@ class AutoReleaseFeedbackLoopTest(AgentCase, unittest.TestCase):
         for run_id in (1, 2):
             self.gh.add_run(run_id, event="workflow_run", log=VERIFY_LOG, steps=NEW_STEP, sha=str(run_id) * 40)
             self.cycle(**NO_FILES)
-        self.assertEqual((self.gh.writes, self.incident(2)["detail"]), ([], "no-evidence"))
+        self.assertEqual((self.gh.writes, self.incident(2)["detail"]), ([], "no-verifiable-check"))
         lessons = Lessons(self.lessons_path)
         self.assertEqual(lessons.active(), ["release-check:15"])
         self.assertEqual((lessons.instructions(self.tmp), lessons.verify(self.tmp)), ("", []))

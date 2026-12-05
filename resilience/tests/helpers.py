@@ -91,6 +91,10 @@ class FakeGh:
             raise GitHubError("gh api failed: 404")
         return copy.deepcopy(self.pulls[number])
 
+    def commit_pulls(self, sha, base):
+        """The pull request merged with a commit; the fake keeps one main line, so: the known ones."""
+        return sorted(self.pulls)
+
     def get_issue_record(self, number):
         return copy.deepcopy(self.records[number])
 
@@ -148,6 +152,7 @@ class AgentCase:
         self.tmp = os.path.realpath(self._tmp.name)
         self.dir = os.path.join(self.tmp, "state")
         self.gh = FakeGh()
+        self.gh.add_pull(15, closes=12, text="受付時間は9時から17時です")  # the merged factory PR on main
         self.now = T0
 
     def tearDown(self):

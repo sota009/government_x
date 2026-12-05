@@ -42,6 +42,15 @@ class ResilienceGh(RepairGh):
             "{number, title, body, created_at, merged, base: .base.ref, repo: .base.repo.full_name}",
         ]))
 
+    def commit_pulls(self, sha, base):
+        """Numbers of the pull requests of this repository that were merged into `base` with this commit."""
+        out = self._run([
+            "api", f"repos/{self.repo}/commits/{sha}/pulls", "--jq",
+            f'.[] | select(.merged_at != null and .merge_commit_sha == "{sha}" and .base.ref == "{base}" '
+            f'and .base.repo.full_name == "{self.repo}") | .number',
+        ])
+        return sorted(int(line) for line in out.split() if line.isdigit())
+
     def get_issue_record(self, number):
         return json.loads(self._run([
             "api", f"repos/{self.repo}/issues/{int(number)}", "--jq",

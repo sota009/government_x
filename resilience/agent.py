@@ -323,7 +323,10 @@ class Agent:
         logs = {j["id"]: self.gh.job_log(j["id"]) for j in failed}
         found = diagnose(run, jobs, logs)
         findings = [dict(f, message=redact(f["message"])) for f in found.findings[:MAX_FINDINGS]]
-        checks = self._checks(found.prs)
+        # The pull requests whose behaviour a repair would restore: those that failed on dev,
+        # or the one that was merged with the commit that broke CI.
+        repairs = found.prs or (self._merged(run["head_sha"]) if found.kind == APP else [])
+        checks = self._checks(repairs)
         # What a newer green run must have reached to prove this failure is gone.
         needs = 2 if "production" in found.jobs else 1 if "dev" in found.jobs or found.kind == EXTERNAL else 0
         if run["path"] != RELEASE:
@@ -333,7 +336,7 @@ class Agent:
             "event": run["event"], "run_id": run["id"], "sha": run["head_sha"], "url": run.get("url", ""),
             "attempt": run["run_attempt"], "kind": found.kind, "reason": found.reason, "key": found.key,
             "jobs": found.jobs[:MAX_FAILED_JOBS], "findings": findings, "prs": found.prs,
-            "checks": {str(pr): value for pr, value in checks.items()}, "needs": needs,
+            "repairs": repairs, "checks": {str(pr): value for pr, value in checks.items()}, "needs": needs,
             "status": "detected", "detail": "", "updated": self.now,
             "issue": (previous or {}).get("issue"), "repeated": run["run_attempt"] > 1,
         }
@@ -350,6 +353,13 @@ class Agent:
                 if self.lessons.observe(lesson_id, item, _iso(self.now), checks):
                     self._note("lesson", incident, lesson=lesson_id)
         return ids
+
+    def _merged(self, sha):
+        try:
+            return self.gh.commit_pulls(sha, self.policy.base)
+        except GitHubError as exc:  # asked again while the incident is open
+            self.errors.append({"at": f"commit:{sha[:12]}", "error": str(exc)[:200]})
+            return []
 
     def _checks(self, prs):
         """{pr: checks} the failed verification ran: the declaration file of this checkout,
@@ -417,23 +427,25 @@ class Agent:
         if len(same) >= p.max_issues_per_key:
             return self._set(incident, "parked", "repair-limit")
         checks = {int(pr): value for pr, value in incident.get("checks", {}).items()}
-        if incident["reason"] == "dev-verification" and not checks:
-            checks = self._checks(incident["prs"])
+        if not checks:
+            incident["repairs"] = incident.get("repairs") or self._merged(incident["sha"])
+            checks = self._checks(incident["repairs"])
             incident["checks"] = {str(pr): value for pr, value in checks.items()}
-        if incident["reason"] == "dev-verification" and not checks:
-            return self._set(incident, "parked", "no-evidence")
+        # A repair is released only after it was verified on dev against a real expectation:
+        # what the pull requests it restores must show. Without one, no issue is opened.
+        wanted = acceptance.texts(checks)
+        if not wanted or not hasattr(release_module(), "repair_targets"):
+            return self._set(incident, "parked", "no-verifiable-check")
         title = render.incident_title(incident["workflow"], incident["reason"])
         body = render.incident_body(incident, checks)
-        # The pull request that closes this issue is released only if the release can read
-        # this repair's own acceptance line from it, and the runner only takes a valid issue.
-        # An issue that cannot lead to a release is not opened.
+        # The issue must read back exactly as intended, for the runner and for the release.
         try:
             parse_issue_body(body)
             own = acceptance.body_texts(body)
         except RunnerError:
             own = []
-        if own != [acceptance.repair_text(incident["key"], incident["run_id"])]:
-            return self._set(incident, "parked", "no-acceptance")
+        if own != wanted:
+            return self._set(incident, "parked", "no-verifiable-check")
         if self.new_issues >= p.max_new_issues:
             return self._set(incident, "detected", "issue-budget")
         self.new_issues += 1

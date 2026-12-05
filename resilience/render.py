@@ -9,9 +9,13 @@ The incident issue is the contract with the resident agent (#30):
   author   the factory's own GitHub account
   body     the three sections every development issue has
            (## 達成したいこと / ## 仕様・制約 / ## 完了条件 with numbered criteria)
-  release  exactly one criterion is the fixed acceptance sentence the automatic
-           release reads (acceptance.py): the pull request that closes this issue
-           is verified on dev against it, like any pull request of an intake issue.
+  line 2   <!-- factory-repairs prs=<n>[,<n>...] -->
+           the pull requests whose behaviour the repair restores
+  release  the criteria written as the fixed acceptance sentence are the real
+           expectations of those pull requests (acceptance.py). The pull request
+           that closes this issue is verified on dev against them, and the release
+           accepts that it shares them because of line 2 (deploy/release.py
+           repair_targets). Nothing internal is asked to appear in the app.
 """
 from __future__ import annotations
 
@@ -20,7 +24,7 @@ import re
 from repair.signals import finding_text
 from runner.render import inline
 
-from .acceptance import acceptance_line, repair_text
+from .acceptance import acceptance_line, texts
 
 _SHA = r"[0-9a-f]{40}"
 _MARKER = re.compile(
@@ -52,11 +56,16 @@ def incident_title(workflow, reason):
     return f"[factory-incident] {workflow}: {what}を app/ の修正で解消する"
 
 
+def repairs_line(prs):
+    return "<!-- factory-repairs prs=" + ",".join(str(int(pr)) for pr in sorted(prs)) + " -->"
+
+
 def incident_body(incident, release_checks):
-    """`release_checks`: {pr: [checks]} read from this checkout's deploy/release-checks."""
+    """`release_checks`: {pr: checks} of the pull requests this repair restores."""
     workflow, sha = incident["workflow"], incident["sha"]
     lines = [
         incident_marker(incident["key"], workflow, incident["run_id"], sha),
+        repairs_line(release_checks),
         "🤖 factory resilience が起票した障害の修正依頼です。常駐エージェントが通常の開発 Issue と同じ流れで処理します。",
         "",
         "## 達成したいこと",
@@ -73,25 +82,21 @@ def incident_body(incident, release_checks):
         "- 変更は `app/` の中だけ。",
         "- 指摘に関係のない箇所は変えない（最小の差分）。公開済みの画面の文言と動作は残す。",
         "- 本番環境は最後に成功した版のままです。この Issue の修正は通常の検査・レビュー・開発環境での確認を通ってから進みます。",
-        "- 完了条件にある修正の記録は、トップページの本文の末尾に、そのままの文字列で小さく表示する。",
+        "- 障害や修正についての文言（番号、記録、注記など）は画面にもファイルにも書かない。",
     ]
     lines += ["", "## 完了条件", ""]
     k = 0
     for f in incident["findings"][:MAX_CRITERIA]:
         k += 1
         lines.append(f"{k}. 次の指摘を解消する: {inline(finding_text(f), 400)}")
-    listed = [(pr, check) for pr, checks in sorted(release_checks.items()) for check in checks]
-    # Not as acceptance sentences: these stay the checks of the pull requests that own them.
-    for pr, check in listed[:MAX_CRITERIA]:
+    # What the restored pull requests must show: the release verifies the repair against these.
+    for text in texts(release_checks) or []:
         k += 1
-        texts = " ".join(inline(t, 300) for t in check["contains"])
-        lines.append(f"{k}. ページ {inline(check['path'], 200)} に次の文言がすべて表示される（PR {int(pr)} の公開後確認）: {texts}")
+        lines.append(f"{k}. {acceptance_line(text)}")
     if incident["reason"] == "stage":
         k += 1
         lines.append(f"{k}. `app/` が静的ファイルだけで構成され、`app/index.html` がある")
-    # The one check that is this repair's own when it is verified on dev.
-    lines.append(f"{k + 1}. {acceptance_line(repair_text(incident['key'], incident['run_id']))}")
-    lines.append(f"{k + 2}. マージ後の `main` で `{workflow}` が成功する（自動で再検証されます）")
+    lines.append(f"{k + 1}. マージ後の `main` で `{workflow}` が成功する（自動で再検証されます）")
     return "\n".join(lines) + "\n"
 
 

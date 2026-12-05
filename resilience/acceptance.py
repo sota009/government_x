@@ -9,12 +9,13 @@ This module is the incident agent's side of that contract:
                   sentence is read is the release script's own (issue_checks); on
                   top of that every text must pass the intake's limits, because
                   here it is stored and later shown to the generating model.
-  repair_text()   the one sentence a repair must show on the top page. An incident
-                  issue is closed by a generated pull request like any other issue,
-                  so without an acceptance line of its own that pull request could
-                  never be released. It must not reuse the text of the pull request
-                  that failed: both are in the same release, and the release refuses
-                  a pull request whose every check is shared with another one.
+  texts()         what a repair is verified against. An incident issue is closed by a
+                  generated pull request like any other issue, so it needs acceptance
+                  lines the release can read. They are the real expectations of the
+                  pull requests the repair restores, never a text invented for the
+                  repair: nothing internal is asked to appear in the app. The release
+                  accepts the shared expectation because the issue names those pull
+                  requests (deploy/release.py repair_targets).
 """
 from __future__ import annotations
 
@@ -40,9 +41,20 @@ def safe_text(text):
             and text.isprintable() and not _UNSAFE.search(text))
 
 
-def repair_text(key, run_id):
-    """Visible on the page once the repair is live; unique to one incident issue."""
-    return f"不具合修正 {key}-{int(run_id)} を反映済み"
+def texts(checks):
+    """Acceptance texts for {pr: checks}, or None if any of them cannot be written as the
+    fixed sentence (another page, another status, a text outside the intake's limits)."""
+    out = []
+    for _, found in sorted(checks.items()):
+        for check in found:
+            if check.get("path") != "/" or check.get("status", 200) != 200:
+                return None
+            for text in check["contains"]:
+                if not safe_text(text):
+                    return None
+                if text not in out:
+                    out.append(text)
+    return out
 
 
 def acceptance_line(text):

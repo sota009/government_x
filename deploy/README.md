@@ -90,7 +90,7 @@ secret を先に、variables を最後に入れる。dev と本番の variables 
 | 表示 | 対処 |
 |---|---|
 | `no behaviour check` | その PR が閉じる Issue の完了条件に定型の行がない（または Issue を閉じていない）。`deploy/release-checks/<PR番号>.json` を追加する PR をマージすると、次の回で進む |
-| `has no check of its own` | 別の PR と確認がすべて同じ。その PR だけの確認を宣言ファイルで足す |
+| `has no check of its own` | 別の PR と確認がすべて同じ。その PR だけの確認を宣言ファイルで足す。例外は障害の修正 PR（`resilience/README.md`）: メンバーが PR より前に書いた障害の Issue の 2 行目 `<!-- factory-repairs prs=… -->` が名指しする PR が全て同じリリースにあり、確認がそれらに含まれるときは、同じ確認のまま進む |
 | `belong to no merged pull request` | PR を通さずに `app/` が変更された。自動では本番に出さない |
 | `CI on ...` | 対象の PR の `factory-ci` が success でない |
 | `#N failed` / `expected text not found` | dev の表示が完了条件（または宣言）と違う。直す PR がマージされると次の回で進む |

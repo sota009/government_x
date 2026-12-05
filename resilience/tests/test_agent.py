@@ -181,8 +181,9 @@ class AppFaultTest(AgentCase, unittest.TestCase):
         spec = parse_issue_body(issue["body"])  # the runner takes it like any development issue
         self.assertEqual(len(spec.criteria), 3)
         self.assertIn("ci-site/pii-email app/index.html:3", spec.criteria[0].text)
-        self.assertEqual(spec.criteria[1].text, "トップページのHTMLに「不具合修正 %s-1 を反映済み」がそのまま書かれ、画面に表示される"
-                         % marker["key"])
+        # ... and is verified on dev against what the pull request merged with that commit must show.
+        self.assertEqual(issue["body"].split("\n")[1], "<!-- factory-repairs prs=15 -->")
+        self.assertEqual(spec.criteria[1].text, "トップページのHTMLに「受付時間は9時から17時です。」がそのまま書かれ、画面に表示される")
         self.assertEqual(self.incident(1)["status"], "repair-requested")
         self.assertEqual(self.gh.count("rerun"), 0)
 
@@ -254,14 +255,15 @@ class AppFaultTest(AgentCase, unittest.TestCase):
         self.gh.add_run(1, log=VERIFY_LOG, steps=VERIFY_STEP)
         self.cycle()
         body = self.gh.issues[0]["body"]
-        self.assertIn("ページ `/` に次の文言がすべて表示される（PR 15 の公開後確認）: `受付時間は9時から17時です。`", body)
+        self.assertIn("\n1. トップページのHTMLに「受付時間は9時から17時です。」がそのまま書かれ、画面に表示される\n", body)
         self.assertIn("本番環境は最後に成功した版のままです", body)
         self.assertEqual(self.incident(1)["reason"], "dev-verification")
 
     def test_no_declared_checks_means_no_vague_issue(self):
         self.gh.add_run(1, log=VERIFY_LOG, steps=VERIFY_STEP)
+        self.gh.pulls.clear()
         status = self.cycle(release_checks=lambda prs: {})  # no file, and the pull request cannot be read
-        self.assertEqual((self.gh.writes, self.incident(1)["detail"]), ([], "no-evidence"))
+        self.assertEqual((self.gh.writes, self.incident(1)["detail"]), ([], "no-verifiable-check"))
         self.assertEqual([e["at"] for e in status["errors"]], ["pull:15", "pull:15"])
         self.gh.add_pull(15, closes=12, text="受付時間は9時から17時です")  # readable later: asked again
         self.cycle(release_checks=lambda prs: {})
