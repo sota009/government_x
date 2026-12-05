@@ -13,7 +13,7 @@ import time
 import unittest
 from unittest import mock
 
-from factory.tests.helpers import ME, REPO, source_body
+from factory.tests.helpers import ME, REPO, form_body, source_body
 from runner.tests.helpers import TempDirMixin
 
 from factory import cli, service
@@ -32,6 +32,9 @@ if args[:2] == ["api", "user"]:
     print(data["owner_of"].get(os.environ.get("GH_TOKEN", ""), "nobody"))
 elif "/merge" in text:
     print("f" * 40)
+elif "PATCH" in args:
+    with open(os.environ["FAKE_GH_LOG"], "a") as fh:
+        fh.write(json.dumps({"args": ["stdin"], "token": "", "stdin": sys.stdin.read()}) + "\n")
 elif "/compare/" in text:
     print(3)
 elif "issues?state=open" in text:
@@ -114,6 +117,17 @@ class GhCallsTest(CommandCase):
         self.assertIn("sha=" + "a" * 40, merge)
         self.assertIn("merge_method=merge", merge)
 
+    def test_form_requests_are_listed_by_label_and_edited_in_place(self):
+        gh = FlowGh(REPO, ME)
+        gh.open_form_items()
+        gh.edit_issue(9, "@題名 true", "本文\n@someone 123\n")
+        listing, edit, sent = self.calls()
+        self.assertIn(f"repos/{REPO}/issues?state=open&labels=target:app,intake:request&per_page=100", listing["args"])
+        self.assertIn("--paginate", listing["args"])
+        self.assertEqual(edit["args"][:4], ["api", "--method", "PATCH", f"repos/{REPO}/issues/9"])
+        # the title is one raw string argument and the body goes through stdin: neither is read as a file or a type
+        self.assertEqual(edit["args"][-4:], ["-f", "title=@題名 true", "-F", "body=@-"])
+        self.assertEqual(sent["stdin"], "本文\n@someone 123\n")
 
     def test_a_fork_or_another_author_cannot_occupy_a_factory_branch(self):
         fork = {"number": 50, "url": "u", "state": "open", "merged": False, "user": ME, "repo": "fork/app"}
@@ -146,6 +160,18 @@ class CliTest(CommandCase):
             self.assertTrue(args[:2] == ["auth", "token"] or
                             (args[0] == "api" and "--method" not in args and "-f" not in args), args)
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "heartbeat.json")))
+
+    def test_dry_run_shows_a_form_request_without_formatting_or_writing(self):
+        form = {"number": 9, "title": "[開発要求]", "body": form_body(), "state": "open", "url": "u", "is_pr": False,
+                "labels": ["target:app", "intake:request"]}
+        self.data["items"] = [dict(form, user="sota009"), dict(form, number=10, user="mallory")]
+        self.save()
+        code, text = self.run_cli("once", "--dry-run")
+        self.assertEqual(code, 0, text)
+        self.assertIn("issue #9 would-normalize", text)
+        self.assertNotIn("#10", text)
+        self.assertFalse(any("--method" in c["args"] or "comment" in c["args"] for c in self.calls()))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "form-intake")))  # `claude` exits 97 if started
 
     def test_missing_model_cli_stops_before_any_issue_is_touched(self):
         os.remove(os.path.join(self.bin, "claude"))
