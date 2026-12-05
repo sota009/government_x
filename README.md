@@ -5,7 +5,7 @@
 
 ## 開発要求の入口
 
-入口は、オペレーターの PC で動くローカルの受付フォームです（`http://127.0.0.1:8765/`）。生成アプリへの要求を書いて 1 回送信すると、仕様の Issue ができ、完了画面に状態と Issue へのリンクが出ます。使い方は [intake/README.md](intake/README.md) にあります。
+入口は、オペレーターの PC で動くローカルの受付フォームです（`http://127.0.0.1:8765/`）。「アプリへの要求」を書いて 1 回送信すると、仕様の Issue ができ、完了画面に状態と Issue へのリンクが出ます。使い方は [intake/README.md](intake/README.md) にあります。
 
 MVP のあと、入口をこのリポジトリの **New issue →「開発要求」** に移します（Issue #37）。何を作ってほしいかを 1 項目だけ書いて送る形で、処理の対象は `o-shina` と `sota009` の投稿です。
 
@@ -62,7 +62,7 @@ python3 -m factory status --repo sota009/government_x           # 稼働中か�
 | `target:app` | 生成するアプリの機能・変更・修復 |
 | `target:factory` | ファクトリー本体の開発・運用・基盤 |
 
-受付が作る Issue への自動付与は Issue #44 で進めています（2026-12-05 時点）。
+受付が作る Issue と、生成アプリを直す修正 Issue には `target:app` が自動で付きます。`target:factory` の Issue は、自動実装の対象から外れます。
 
 ## PR の自動レビュー
 
