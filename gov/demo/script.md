@@ -1,28 +1,27 @@
-# ClearPath demo script (~2 min)
+# Gov pack demo script (~2 min)
 
-Spoken word count target: under 250. Placeholders in brackets are not claims.
+Spoken word count target: under 250. Brackets are placeholders, not claims.
 
 ## Spoken
 
-SNAP caseworkers still verify income by chasing paystubs and phone calls. That takes days. Applicants drop off. Errors hit payment accuracy.
+Agencies do not want another one-off app repo. They want a factory that can ship many services and still pass the same compliance bar.
 
-ClearPath is consent-first income verification for SNAP. Think Plaid for government. The caseworker opens a case. The applicant sees exactly which fields we ask for, employer, pay frequency, monthly gross income, and approves or declines. We fetch only consented fields from a mock payroll connector. We run the gross income test against household size. The applicant gets a plain-language notice, with appeal info if denied. Every access writes an audit event.
+We built a government pack, not a product. You give the generic factory a public-sector app request. The pack injects baseline requirements from `gov/profile/gov_baseline.yaml`, forces every generated app to ship `gov-manifest.json`, and runs gates G1 through G8 on the build output.
 
-We do not hand-write that path once. We run a factory. Spec in. Workers build. Government gates check PII leaks, eligibility oracles, consent scope, and audit completeness. Pass, then deploy. Monitor stays on.
+Example request: a once-only benefits flow where data verified in one procedure is reused in another office, with provenance and consent, and citizens can file through their own agent on an MCP interface the app exposes. The pack makes the factory require that interface; gate G8 checks it.
 
-Watch the self-repair moment. F1 adds naive debug logging and leaks synthetic income into the log. Gate G1 goes red. The factory masks it. Green. F2 simplifies eligibility and ignores household size. Hidden fixtures fail G2. The factory restores the rule file lookup. Green again.
+Watch run one on the monitor. Workers build slices of the generated app. Seeded failures F1 through F5 trip G1, G2, G6, G7, and G8. The factory repairs each one. All gates green. Deploy.
 
-Same pipeline, new program pack later. Swap `rules/` and fixtures for Medicaid or a Japanese income cap. No factory code change.
+Then swap the request to a certificate-request app. Run two. Same pack, no factory core change. Gates pass on the first attempt.
 
-Metrics we will fill after the live run: [METRIC: verification_time_minutes], [METRIC: gate_pass_rate], [UNVERIFIED: state cost-share tied to SNAP error rates].
+The generated apps are demos. The sell is the tuned factory plus gates plus domain packs for SNAP rules, fixtures, and permits later.
+
+Metrics after the live run: [METRIC: gate_pass_rate], [UNVERIFIED: state eligibility vendors buying factory licenses].
 
 ## Shot list
 
-1. Title card: ClearPath, consent-first SNAP income verification
-2. Problem B-roll: stacked paystubs / phone tag (synthetic props only)
-3. Product walk: create case → consent scopes → fetch → eligible / ineligible notice
-4. Factory monitor: scoreboard G1–G4, timeline scrolling
-5. F1 red→green: G1 fail chip, repair actor, G1 pass
-6. F2 red→green: G2 fail, restore_rule, G2 pass + deploy
-7. Repro slide: `rules/snap_fy2026.yaml` beside a Medicaid / 児童手当 pack folder
-8. Close: demo URL + [METRIC] placeholders on screen
+1. Title: Government pack · factory monitor
+2. Request card: once-only benefits + citizen MCP (synthetic)
+3. Monitor: G1–G8 scoreboard, F1→F5 repair feed
+4. Command palette or sidebar: switch to certificate-request run
+5. Close: `gov/gates/run_all.py` + demo URL

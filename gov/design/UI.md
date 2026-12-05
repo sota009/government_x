@@ -9,7 +9,7 @@ Credit for the polish pass: [unslop](https://github.com/heydamir/unslop) by Dami
 
 ## Direction (locked for ClearPath)
 
-- **Product.** Consent-first SNAP income verification for caseworkers and applicants.
+- **Product.** Government pack for a generic app factory (not one shipped app). Example generated output: once-only benefits with citizen MCP; certificate-request is the swap demo.
 - **Character.** Calm, exact, civic.
 - **World.** County office forms, fluorescent daylight, stamped paperwork.
 - **Moments.** Gate scoreboard figures. Red→green repair timeline.

@@ -26,7 +26,7 @@ STATUSES = {
     "gate_result": {"pass", "fail"},
     "deploy": {"ok", "fail"},
 }
-GATES = {"G1", "G2", "G3", "G4", "G5"}
+GATES = {"G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8"}
 ACTOR = re.compile(r"^(factory|worker:[a-z0-9_]+|repair:[a-z0-9_]+)$")
 PII = [
     (re.compile(r"\b\d{3}-?\d{2}-?\d{4}\b"), "an SSN-like number"),
@@ -55,7 +55,7 @@ def check_event(e: dict) -> str | None:
         return f"actor {e['actor']} is not factory, worker:<id>, or repair:<name>"
     if e["event"] == "gate_result":
         if e["gate"] not in GATES:
-            return "gate_result needs gate G1 to G5"
+            return "gate_result needs gate G1 to G8"
     elif e["gate"] is not None:
         return "gate must be null unless event is gate_result"
     if e["event"] in ("task_created", "deploy"):
@@ -86,23 +86,24 @@ def check_log(text: str) -> list[dict]:
             events.append((n, e))
 
     started: dict[str, int] = {}
-    created: set[str] = set()
-    last_ts = None
+    created: dict[str, set[str]] = {}
+    last_ts_by_run: dict[str, datetime] = {}
     for n, e in events:
         ts = datetime.fromisoformat(e["ts"].replace("Z", "+00:00"))
-        if last_ts and ts < last_ts:
-            errors.append(f"line {n}: ts goes back in time")
-        last_ts = ts
-        if e["run_id"] != events[0][1]["run_id"]:
-            errors.append(f"line {n}: one run per file, expected {events[0][1]['run_id']}")
+        run = e["run_id"]
+        if run in last_ts_by_run and ts < last_ts_by_run[run]:
+            errors.append(f"line {n}: ts goes back in time within {run}")
+        last_ts_by_run[run] = ts
         task = e["task_id"]
+        created.setdefault(run, set())
         if e["event"] == "task_created":
-            created.add(task)
-        elif task not in created:
-            errors.append(f"line {n}: {task} has an event before task_created")
+            created[run].add(task)
+        elif task not in created[run]:
+            errors.append(f"line {n}: {task} has an event before task_created in {run}")
+        key = f"{run}:{task}"
         if e["event"] == "attempt_started":
-            started[task] = e["attempt"]
-        elif e["attempt"] is not None and e["attempt"] > started.get(task, 0):
+            started[key] = e["attempt"]
+        elif e["attempt"] is not None and e["attempt"] > started.get(key, 0):
             errors.append(f"line {n}: attempt {e['attempt']} of {task} never started")
 
     if errors:

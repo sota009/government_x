@@ -1,23 +1,23 @@
-# ClearPath pitch notes
+# Gov pack pitch notes
 
 ## Who pays
 
-State SNAP agencies and the vendors that build their eligibility systems, billed as per-verification SaaS.
+State agencies, eligibility system vendors, and gov-tech integrators who buy a **factory that ships compliant apps**, not a single vertical SKU. Revenue shape: pack license + per-run or per-deployment gate CI, adjacent to existing modernization spend. [UNVERIFIED: buyers will pay for gate packs without owning the core factory repo.]
 
 ## Likely judge questions
 
-**1. Why will a state buy this instead of asking for more paystubs?**
-Caseworkers need a result in minutes with consent, minimum data, and an audit trail. ClearPath returns a determination plus a plain-language notice. Agencies already pay for eligibility system work. A per-verification fee sits next to that spend.
+**1. You are not showing a citizen-facing product. What are we buying?**
+The government pack layers policy instructions, `gov-manifest.json` contracts, gates G1–G8, and domain fixtures on top of someone else's factory core. Any generated gov app must pass the same checks before deploy.
 
-**2. Is the income data real?**
-Not in v0. The connector is synthetic. The product shape is consent scopes, fetch-only-consented-fields, gross income test, notice, and audit. Real payroll rails are out of scope until consent and gates hold.
+**2. How is this different from generic LLM guardrails?**
+Gates are executable: `python3 -m gate <id> --target <app_dir>` with JSON findings. Seeded F1–F5 prove fail → factory repair → pass on synthetic artifacts. G6–G8 cover once-only reuse, purpose limitation, and MCP agent interfaces.
 
-**3. What stops an agent from shipping a leaky or wrong rule?**
-Factory gates on every task. G1 fails on SSN-like strings and raw income in logs. G2 fails hidden eligibility fixtures. G3 fails out-of-scope connector fields. G4 fails missing audit events. Seeded F1 and F2 show red, repair, then green in the monitor.
+**3. Will this work outside benefits?**
+The monitor's second run is a certificate-request app built from a swapped request with the same pack. ClearPath-style once-only flows are one example output, not the product boundary.
 
 ## Claims to verify before pitching
 
-- [UNVERIFIED] Recent federal changes tie state cost-share to SNAP payment error rates.
-- [UNVERIFIED] Exact USDA FY2026 gross monthly income limits by household size. Copy from the official table into `rules/snap_fy2026.yaml` with a source link. The `2888` figure in early drafts is example data only.
-- [METRIC: verification_time_minutes] Fill after the live demo timing.
-- [METRIC: gate_pass_rate] Fill from factory runs, not from this sample log alone.
+- [UNVERIFIED] Eligibility vendors or SI primes will fund a gov gate pack separately from their core dev tools.
+- [UNVERIFIED] MCP as the citizen-agent surface is acceptable to agency security review.
+- [METRIC: gate_pass_rate] From factory runs with `run_all.py`, not this sample log alone.
+- [METRIC: time_to_green_after_seed_fail] From live demo timing.

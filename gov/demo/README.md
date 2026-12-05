@@ -1,6 +1,6 @@
-# ClearPath demo kit
+# Gov pack demo kit
 
-Synthetic factory demo for ClearPath (consent-first SNAP income verification). Demo only. No real PII.
+Synthetic **factory monitor** for the government pack: injected requirements, `gov-manifest.json`, gates G1–G8, seeded failures F1–F5. Generated apps (once-only benefits, certificate request) are examples only. No real PII.
 
 ## Files
 
@@ -31,7 +31,8 @@ Main had no log contract when this pack landed. Each line is one JSON object:
 
 Rules:
 
-- `gate` is `"G1"`…`"G5"` only when `event` is `gate_result`. Otherwise `null`.
+- `gate` is `"G1"`…`"G8"` only when `event` is `gate_result`. Otherwise `null`.
+- One JSONL file may contain **multiple** `run_id` values (e.g. once-only benefits vs certificate request). The dashboard filters by active run.
 - `attempt` is an integer on `attempt_*` and `gate_result`. Otherwise `null`.
 - Logs must not contain SSN-like strings, full names, or raw income. Use `[REDACTED]` when referring to a caught leak.
 

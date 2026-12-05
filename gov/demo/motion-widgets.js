@@ -202,7 +202,7 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
       <p class="meter-total"><span id="meterPct">0</span><span class="meter-unit">% passed</span></p>
       <div class="meter-bar" id="meterBar" aria-hidden="true"></div>
       <div class="meter-legend" id="meterLegend"></div>`;
-    const gates = ["G1", "G2", "G3", "G4"];
+    const gates = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8"];
     const segEls = gates.map((g) => {
       const el = document.createElement("i");
       el.className = "meter-seg";
@@ -369,14 +369,18 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
         </div>
       </div>`;
     const CMDS = [
+      ["Run: once-only benefits", "run-once-only", "1"],
+      ["Run: certificate request", "run-certificate", "2"],
       ["Show all events", "view-all", "A"],
       ["Gate results only", "view-gates", "G"],
       ["Deploy events only", "view-deploy", "D"],
-      ["Jump to F1 income fetch", "task_f1_income_fetch", "1"],
-      ["Jump to F2 eligibility", "task_f2_eligibility", "2"],
-      ["Jump to consent flow", "task_consent_flow", "3"],
+      ["F1 seeded fail (G1)", "seed-f1_pii", "F1"],
+      ["F2 seeded fail (G2)", "seed-f2_oracle", "F2"],
+      ["F3 seeded fail (G6)", "seed-f3_reuse", "F3"],
+      ["F4 seeded fail (G7)", "seed-f4_purpose", "F4"],
+      ["F5 seeded fail (G8)", "seed-f5_agent", "F5"],
       ["Highlight G1 fail", "gate-G1", "P"],
-      ["Highlight G2 fail", "gate-G2", "O"],
+      ["Highlight G8 MCP fail", "gate-G8", "M"],
     ];
     const rows = CMDS.map(([name, id, key]) => {
       const li = document.createElement("li");
@@ -501,7 +505,7 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
     const gateResults = events.filter((e) => e.event === "gate_result");
     const passes = gateResults.filter((e) => e.status === "pass").length;
     const pct = gateResults.length ? Math.round((passes / gateResults.length) * 100) : 0;
-    const sizes = ["G1", "G2", "G3", "G4"].map((g) => {
+    const sizes = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8"].map((g) => {
       const latest = [...gateResults].reverse().find((e) => e.gate === g);
       if (!latest) return 0.15;
       return latest.status === "pass" ? 1 : latest.status === "fail" ? 0.45 : 0.2;
@@ -509,13 +513,13 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
     if (widgets._meter) widgets._meter.update(sizes, pct);
 
     let anyFail = false;
-    for (const g of ["G1", "G2", "G3", "G4"]) {
+    for (const g of ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8"]) {
       const byTask = new Map();
       gateResults.filter((e) => e.gate === g).forEach((e) => byTask.set(e.task_id, e));
       for (const e of byTask.values()) if (e.status === "fail") anyFail = true;
     }
     const allPass =
-      ["G1", "G2", "G3", "G4"].every((g) => {
+      ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8"].every((g) => {
         const rs = gateResults.filter((e) => e.gate === g);
         return rs.length && rs[rs.length - 1].status === "pass";
       }) && gateResults.length > 0;
