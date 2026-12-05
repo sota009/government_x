@@ -215,8 +215,30 @@ class ServiceTest(TempDirMixin, unittest.TestCase):
         args = cli.build_parser().parse_args(["watch", "--repo", REPO])
         cars = {c.name: c for c in service.sidecars(args, "/repo", print)}
         self.assertEqual(cars["resilience"].argv[1:], ["-m", "resilience", "once", "--repo", REPO, "--login", ME])
-        self.assertEqual(cars["reviewer"].argv[1:6], ["-m", "reviewer", "once", "--repo", REPO])
+        self.assertEqual(cars["reviewer"].argv[1:], ["-m", "reviewer", "once", "--repo", REPO, "--login", ME,
+                                                     "--base", "main", "--codex-bin", "codex"])
         self.assertEqual(cars["intake"].env["INTAKE_GITHUB_REPO"], REPO)
+        self.assertNotIn("INTAKE_DRY_RUN", cars["intake"].env)
         self.assertEqual(cars["resilience"].available(), False)  # resilience/ is not in this tree yet
+        custom = cli.build_parser().parse_args(["watch", "--repo", REPO, "--codex-bin", "/opt/codex"])
+        reviewer = service.sidecars(custom, "/repo", print)[0].argv
+        self.assertEqual(reviewer[reviewer.index("--codex-bin") + 1], "/opt/codex")
+
+    def test_dry_run_reaches_every_companion(self):
+        from intake.config import load_config
+        from reviewer.cli import build_parser as reviewer_parser
+
+        args = cli.build_parser().parse_args(["watch", "--repo", REPO, "--dry-run"])
+        with mock.patch.dict(os.environ, {"INTAKE_DRY_RUN": ""}):
+            cars = {c.name: c for c in service.sidecars(args, "/repo", print)}
+        self.assertTrue(reviewer_parser().parse_args(cars["reviewer"].argv[3:]).dry_run)  # the reviewer's own flag
+        self.assertEqual(cars["resilience"].argv[-1], "--dry-run")
+        self.assertTrue(load_config(cars["intake"].env).dry_run)  # the form does not create issues
+        live = cli.build_parser().parse_args(["watch", "--repo", REPO])
+        with mock.patch.dict(os.environ, {"INTAKE_DRY_RUN": "1"}):  # left over in the shell: the service decides
+            intake = {c.name: c for c in service.sidecars(live, "/repo", print)}["intake"]
+        self.assertFalse(load_config(intake.env).dry_run)
+
+    def test_companions_can_be_left_out(self):
         off = cli.build_parser().parse_args(["watch", "--repo", REPO, "--no-intake", "--no-reviewer", "--no-resilience"])
         self.assertEqual(service.sidecars(off, "/repo", print), [])

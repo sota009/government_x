@@ -54,15 +54,20 @@ class Sidecar(threading.Thread):
 def sidecars(args, root, log):
     """reviewer (Codex verdicts), resilience (incident recovery, when present), intake (the request form)."""
     py, out = sys.executable, []
+    dry = ["--dry-run"] if args.dry_run else []  # a dry run of the service must not write through a companion either
     if not args.no_reviewer:
         out.append(Sidecar("reviewer", [py, "-m", "reviewer", "once", "--repo", args.repo, "--login", args.login,
-                                        "--base", args.base], args.interval, cwd=root, log=log))
+                                        "--base", args.base, "--codex-bin", args.codex_bin, *dry],
+                           args.interval, cwd=root, log=log))
     if not args.no_resilience:
-        out.append(Sidecar("resilience", [py, "-m", "resilience", "once", "--repo", args.repo, "--login", args.login],
-                           args.interval,
+        out.append(Sidecar("resilience", [py, "-m", "resilience", "once", "--repo", args.repo, "--login", args.login,
+                                          *dry], args.interval,
                            cwd=root, log=log, available=lambda: importlib.util.find_spec("resilience") is not None))
     if not args.no_intake:
         env = dict(os.environ, INTAKE_GITHUB_REPO=args.repo, INTAKE_PORT=str(args.intake_port))
+        env.pop("INTAKE_DRY_RUN", None)
+        if args.dry_run:
+            env["INTAKE_DRY_RUN"] = "1"  # the form writes the issue body to its outbox instead of GitHub
         out.append(Sidecar("intake", [py, "-m", "intake"], 30, env=env, cwd=root, log=log))
     return out
 

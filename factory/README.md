@@ -42,6 +42,8 @@ macOS 以外や、launchd を使わない場合は `python3 -m factory watch --r
 レビュー担当は別プロセスのままです。coordinator はレビューの中身に関わらず、GitHub に残った判定だけを読みます。
 レビュー担当を別に動かしているときは `--no-reviewer`（同じマシンで二重に起動しても、後から来た方が譲ります）。
 受付は `--no-intake`、障害復旧は `--no-resilience` で外せます。
+`watch --dry-run` は、一緒に動かすプロセスにも書き込ませません（reviewer と resilience は `--dry-run`、受付はドライランで起動）。
+`--codex-bin` はレビュー担当にそのまま渡します。
 
 ## 1 回の巡回
 
