@@ -660,6 +660,64 @@ class BuildTest(Portal):
                     self.build({**SITE, "static/config.js": text}, name=f"config{number}")
         self.assertEqual(fp.data_source(self.build(name="good")[0]), (REPO, DATA))
 
+    def test_a_base_element_on_the_site_is_followed_like_a_browser_does(self) -> None:
+        """The monitor keeps loading the scripts of the published copy under /demo/replay/ through <base>."""
+        based = MONITOR.replace(SHELL, '<base href="/demo/replay/">' + SHELL + '<script src="./dashboard-app.js">'
+                                '</script><script src="motion.js"></script><img src="../../static/logo.svg">')
+        files = {**SITE, "dashboard/index.html": based, "demo/replay/motion.js": "", "static/logo.svg": "<svg/>"}
+        site, info = self.build(files, name="based")
+        self.assertEqual(info["files"], len(files))
+        self.assertEqual(fp.own_assets(site, "dashboard/index.html"),
+                         [("./dashboard-app.js", "demo/replay/dashboard-app.js"), ("motion.js", "demo/replay/motion.js"),
+                          ("../../static/logo.svg", "static/logo.svg"), ("/static/config.js", "static/config.js"),
+                          ("/static/dashboard.js", "static/dashboard.js")])
+        self.assertEqual(self.release(site, info)[1]["verified"], True)
+        cases = {
+            # Without the file under the base address the page is broken, wherever a file of that name is.
+            "loads motion.js, which is not in the build": {**files, "demo/replay/motion.js": None,
+                                                           "dashboard/motion.js": ""},
+            # What comes before <base> is loaded from the page's own address.
+            "loads early.js, which is not in the build": {
+                **files, "demo/replay/early.js": "",
+                "dashboard/index.html": '<script src="early.js"></script>' + based},
+            # Only the first <base href> counts.
+            "loads ./dashboard-app.js, which is not in the build": {
+                **files, "dashboard/index.html": '<base href="/static/">' + based},
+            # A relative base is resolved from the page: /dashboard/demo/replay/ here.
+            "loads motion.js, which is not": {**files, "dashboard/index.html": based.replace(
+                'href="/demo/replay/"', 'href="demo/replay/"')},
+        }
+        refused = ["https://collector.example.net/demo/replay/", "//collector.example.net/", "http://portal.invalid/",
+                   "https://portal.invalid:8443/", "https://user@portal.invalid/", "https://portal.invalid.example.net/",
+                   "/\\collector.example.net/", "\\\\collector.example.net/", "/\t/collector.example.net/",
+                   "javascript:void(0)", "data:text/html,x", "file:///etc/", "https://[::1"]
+        for base in refused:
+            cases[f"<base href> must stay on the site itself, not {base!r}"] = {
+                **files, "dashboard/index.html": based.replace("/demo/replay/", base, 1)}
+        self.assertEqual(len(cases), 4 + len(refused))
+        for number, (message, changed) in enumerate(cases.items()):
+            with self.subTest(message), self.assertRaisesRegex(rl.GuardError, re.escape(message)) as caught:
+                self.build({k: v for k, v in changed.items() if v is not None}, name=f"base{number}")
+            self.assertNotIsInstance(caught.exception, fp.NotReady)
+        # An empty or same-page base changes nothing, and the form's link to /dashboard/ follows a base too.
+        self.build({**SITE, "dashboard/index.html": MONITOR.replace(SHELL, '<base href="">' + SHELL)}, name="empty")
+        form = SITE["index.html"].replace('href="/dashboard/"', 'href="dashboard/"')
+        self.build({**SITE, "index.html": form}, name="relative")
+        with self.assertRaisesRegex(rl.GuardError, "no link to /dashboard/"):
+            self.build({**SITE, "index.html": '<base href="/demo/">' + form.replace(
+                'href="static/portal.css"', 'href="/static/portal.css"')}, name="moved")
+        # deploy reads the artifact itself, so a base that leaves the site stops it there as well.
+        handmade = self.tmp / "handmade-base"
+        builder_of({**files, "dashboard/index.html": based.replace("/demo/replay/", "//collector.example.net/", 1)})(
+            self.tmp, handmade)
+        listed = fp.check_tree(handmade)
+        (handmade / fp.VERSION_FILE).write_text(
+            json.dumps({"sha": SHA1, "build": fp.build_digest(handmade, listed)}) + "\n", encoding="utf-8")
+        self.cloud = Cloud()
+        with self.assertRaisesRegex(rl.GuardError, "must stay on the site itself"):
+            self.deploy(fp.DEV, handmade, {"sha": SHA1, "digest": rl.tree_digest(handmade)})
+        self.assertEqual((self.cloud.uploads, self.cloud.requests), ([], []))
+
     def test_page_paths(self) -> None:
         self.assertEqual([fp.page_path(rel) for rel in ("index.html", "dashboard/index.html", "static/a.js")],
                          ["/", "/dashboard/", "/static/a.js"])

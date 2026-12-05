@@ -313,25 +313,84 @@ def build_digest(site: Path, files: list[str]) -> str:
     return digest.hexdigest()
 
 
-class _Assets(HTMLParser):
+ORIGIN = "https://portal.invalid"  # stands for the site's own origin while addresses are resolved
+
+
+class _Based(HTMLParser):
+    """Follows <base href> the way a browser does: the first one counts, for what comes after it."""
+
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.found: list[str] = []
+        self.base: str | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        wanted = ASSET_ATTRIBUTES.get(tag)
-        self.found += [value for key, value in attrs if key == wanted and value]
+        given = dict(attrs)
+        if tag == "base" and self.base is None and "href" in given:
+            self.base = given["href"] or ""
+        else:
+            self.element(tag, given)
+
+    def element(self, tag: str, given: dict[str, str | None]) -> None:
+        raise NotImplementedError
+
+
+def base_address(rel: str, base: str | None) -> str:
+    """The address the references of the built page rel are resolved against, or GuardError.
+
+    Without <base> that is the page's own address. A <base> must stay on the
+    site itself: one that points to another origin (or is no https address at
+    all) would make the page load everything from somewhere that was never
+    compared with the build, so it is refused instead of ignored.
+    """
+    page = ORIGIN + page_path(rel)
+    if base is None:
+        return page
+    try:
+        address = urllib.parse.urljoin(page, base.strip())
+        link = urllib.parse.urlsplit(address)
+        own = (link.scheme, link.netloc) == tuple(urllib.parse.urlsplit(ORIGIN)[:2])
+    except ValueError:
+        own = False
+    if not own or "\\" in base or any(ord(char) < 32 for char in base):
+        raise GuardError(f"{rel}: <base href> must stay on the site itself, not {base[:120]!r}")
+    return address
+
+
+def own_path(rel: str, base: str | None, reference: str) -> str | None:
+    """The path on this site a reference of the built page rel leads to; None for another origin or data:."""
+    try:
+        link = urllib.parse.urlsplit(urllib.parse.urljoin(base_address(rel, base), reference))
+    except ValueError:
+        return None
+    if (link.scheme, link.netloc) != tuple(urllib.parse.urlsplit(ORIGIN)[:2]):
+        return None
+    return urllib.parse.unquote(link.path)
+
+
+class _Assets(_Based):
+    def __init__(self) -> None:
+        super().__init__()
+        self.found: list[tuple[str, str | None]] = []  # (reference, the <base href> in force)
+
+    def element(self, tag: str, given: dict[str, str | None]) -> None:
+        reference = given.get(ASSET_ATTRIBUTES.get(tag, ""))
+        if reference:
+            self.found.append((reference, self.base))
 
 
 def own_assets(site: Path, rel: str) -> list[tuple[str, str]]:
-    """(reference as written, path on this site) of what the built page rel loads from its own site."""
+    """(reference as written, path on this site) of what the built page rel loads from its own site.
+
+    GuardError if the page has a <base href> that leaves the site.
+    """
     parser = _Assets()
     parser.feed((site / rel).read_text(encoding="utf-8", errors="replace"))
+    base_address(rel, parser.base)
     found = []
-    for reference in parser.found:
-        link = urllib.parse.urlsplit(urllib.parse.urljoin("https://portal.invalid" + page_path(rel), reference))
-        if link.scheme == "https" and link.hostname == "portal.invalid":  # not another origin, not data:
-            found.append((reference, urllib.parse.unquote(link.path).lstrip("/")))
+    for reference, base in parser.found:
+        path = own_path(rel, base, reference)
+        if path is not None:
+            found.append((reference, path.lstrip("/")))
     return found
 
 
@@ -341,7 +400,12 @@ def missing_assets(site: Path, files: list[str]) -> list[str]:
     for rel in files:
         if not rel.endswith(".html"):
             continue
-        for reference, path in own_assets(site, rel):
+        try:
+            loaded = own_assets(site, rel)
+        except GuardError as error:
+            problems.append(str(error))
+            continue
+        for reference, path in loaded:
             wanted = [path + "index.html"] if path == "" or path.endswith("/") else [path, path + ".html"]
             if not known.intersection(wanted):
                 problems.append(f"{rel}: loads {reference[:120]}, which is not in the build")
@@ -473,15 +537,14 @@ def exposed(site: Path, files: list[str]) -> list[str]:
             if EXPOSED.search((site / rel).read_bytes())]
 
 
-class _Form(HTMLParser):
+class _Form(_Based):
     """What makes / the request form, read from its elements (never from its wording)."""
 
     def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
+        super().__init__()
         self.found: set[str] = set()
 
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        given = dict(attrs)
+    def element(self, tag: str, given: dict[str, str | None]) -> None:
         kind = (given.get("type") or "").lower()
         if tag == "form":
             self.found.add("form")
@@ -491,8 +554,11 @@ class _Form(HTMLParser):
                                           or (tag == "input" and kind == "submit")):
             self.found.add("submit")
         elif tag == "a" and given.get("href"):
-            link = urllib.parse.urlsplit(urllib.parse.urljoin("https://portal.invalid/", given["href"] or ""))
-            if link.hostname == "portal.invalid" and link.path in ("/dashboard/", "/dashboard/index.html"):
+            try:
+                path = own_path(PAGES["/"], self.base, given["href"] or "")
+            except GuardError:
+                path = None  # reported by missing_assets
+            if path in (LIVE_PAGE, LIVE_PAGE + "index.html"):
                 self.found.add("dashboard")
 
 
