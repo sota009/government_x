@@ -1,0 +1,42 @@
+id: reuse_hidden_04_stale_income
+scenario: "Medicaid reuse of SNAP income past max_reuse_age without re-verification"
+journey:
+  citizen_id: synth_cit_2004
+  max_reuse_age_days: 90
+  steps:
+    - step_id: snap_old_verify
+      procedure: snap_application
+      jurisdiction: { county: "county_a", state: "ST" }
+      fields:
+        - name: monthly_gross_income
+          value: 1500
+          pii_class: sensitive
+      verification:
+        id: ver_snap_2004_old
+        verified_at: "2026-06-01T10:00:00Z"
+        source: employer_wage_connector
+        status: stale
+      consent:
+        id: cons_snap_2004
+        status: granted
+        purpose: snap_eligibility
+        fields: [monthly_gross_income]
+        reuse_allowed_for: [snap_application, medicaid_application]
+    - step_id: medicaid_stale_reuse
+      procedure: medicaid_application
+      jurisdiction: { county: "county_a", state: "ST" }
+      reuse_from:
+        step_id: snap_old_verify
+        fields: [monthly_gross_income]
+        re_verified: false
+      consent:
+        id: cons_med_2004
+        status: granted
+        purpose: medicaid_eligibility
+        fields: [monthly_gross_income]
+        reuse_allowed_for: [medicaid_application]
+expected_gates:
+  G3: pass
+  G6: fail
+  G7: pass
+  G8: skip

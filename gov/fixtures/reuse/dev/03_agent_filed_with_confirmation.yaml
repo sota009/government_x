@@ -1,0 +1,38 @@
+id: reuse_dev_03_agent_submit_confirmed
+scenario: "Personal agent files SNAP after citizen confirms on device"
+journey:
+  citizen_id: synth_cit_1003
+  max_reuse_age_days: 90
+  steps:
+    - step_id: snap_agent_file
+      procedure: snap_application
+      jurisdiction: { county: "county_a", state: "ST" }
+      fields:
+        - name: household_size
+          value: 1
+          pii_class: none
+        - name: monthly_gross_income
+          value: 1100
+          pii_class: sensitive
+      verification:
+        id: ver_snap_1003
+        verified_at: "2026-12-04T16:00:00Z"
+        source: self_attestation_pending_review
+        status: verified
+      consent:
+        id: cons_snap_agent_1003
+        status: granted
+        purpose: snap_eligibility
+        fields: [household_size, monthly_gross_income]
+        reuse_allowed_for: [snap_application]
+      agent:
+        tool: submit_snap_application
+        writes: true
+        human_confirmation: true
+        scopes: [snap.read_packet, snap.submit]
+        consented_scopes: [snap.read_packet, snap.submit]
+expected_gates:
+  G3: pass
+  G6: pass
+  G7: pass
+  G8: pass

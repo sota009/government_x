@@ -45,3 +45,12 @@ python3 gov/fixtures/validate.py
 
 Exits 0 and prints counts when every fixture's expected determination matches
 the rules file. Exits non-zero on mismatch or missing fields.
+
+## Reuse journeys
+
+Once-only / cross-office citizen journeys live under `gov/fixtures/reuse/`
+(`dev/` and `hidden/`). Validate with:
+
+```bash
+python3 gov/fixtures/reuse/validate.py
+```

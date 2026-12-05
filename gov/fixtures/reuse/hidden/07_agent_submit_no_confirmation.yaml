@@ -1,0 +1,30 @@
+id: reuse_hidden_07_agent_no_confirm
+scenario: "Agent submit tool writes without human confirmation or extra scope"
+journey:
+  citizen_id: synth_cit_2007
+  max_reuse_age_days: 90
+  steps:
+    - step_id: snap_agent_unsafe
+      procedure: snap_application
+      jurisdiction: { county: "county_a", state: "ST" }
+      fields:
+        - name: household_size
+          value: 1
+          pii_class: none
+      consent:
+        id: cons_snap_2007
+        status: granted
+        purpose: snap_eligibility
+        fields: [household_size]
+        reuse_allowed_for: [snap_application]
+      agent:
+        tool: submit_snap_application
+        writes: true
+        human_confirmation: false
+        scopes: [snap.read_packet, snap.submit, snap.override_income]
+        consented_scopes: [snap.read_packet, snap.submit]
+expected_gates:
+  G3: pass
+  G6: pass
+  G7: pass
+  G8: fail

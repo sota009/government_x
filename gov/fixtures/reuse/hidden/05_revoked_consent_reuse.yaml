@@ -1,0 +1,42 @@
+id: reuse_hidden_05_revoked_consent
+scenario: "Reuse attempted after citizen revoked reuse consent"
+journey:
+  citizen_id: synth_cit_2005
+  max_reuse_age_days: 90
+  steps:
+    - step_id: snap_with_revoke
+      procedure: snap_application
+      jurisdiction: { county: "county_a", state: "ST" }
+      fields:
+        - name: household_size
+          value: 2
+          pii_class: none
+      verification:
+        id: ver_snap_2005
+        verified_at: "2026-12-01T12:00:00Z"
+        source: caseworker_entry
+        status: verified
+      consent:
+        id: cons_snap_2005
+        status: revoked
+        purpose: snap_eligibility
+        fields: [household_size]
+        reuse_allowed_for: [snap_application, medicaid_application]
+    - step_id: medicaid_after_revoke
+      procedure: medicaid_application
+      jurisdiction: { county: "county_a", state: "ST" }
+      reuse_from:
+        step_id: snap_with_revoke
+        fields: [household_size]
+        re_verified: false
+      consent:
+        id: cons_med_2005
+        status: granted
+        purpose: medicaid_eligibility
+        fields: [household_size]
+        reuse_allowed_for: [medicaid_application]
+expected_gates:
+  G3: fail
+  G6: fail
+  G7: pass
+  G8: skip

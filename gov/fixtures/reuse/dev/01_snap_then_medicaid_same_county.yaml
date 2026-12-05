@@ -1,0 +1,45 @@
+id: reuse_dev_01_snap_medicaid_county_a
+scenario: "SNAP in County A, then Medicaid reuses verified income with matching consent"
+journey:
+  citizen_id: synth_cit_1001
+  max_reuse_age_days: 90
+  steps:
+    - step_id: snap_initial
+      procedure: snap_application
+      jurisdiction: { county: "county_a", state: "ST" }
+      fields:
+        - name: household_size
+          value: 2
+          pii_class: none
+        - name: monthly_gross_income
+          value: 1800
+          pii_class: sensitive
+      verification:
+        id: ver_snap_income_1001
+        verified_at: "2026-11-15T14:00:00Z"
+        source: employer_wage_connector
+        status: verified
+      consent:
+        id: cons_snap_1001
+        status: granted
+        purpose: snap_eligibility
+        fields: [household_size, monthly_gross_income]
+        reuse_allowed_for: [snap_application, snap_recertification, medicaid_application]
+    - step_id: medicaid_same_county
+      procedure: medicaid_application
+      jurisdiction: { county: "county_a", state: "ST" }
+      reuse_from:
+        step_id: snap_initial
+        fields: [household_size, monthly_gross_income]
+        re_verified: false
+      consent:
+        id: cons_med_reuse_1001
+        status: granted
+        purpose: medicaid_eligibility
+        fields: [household_size, monthly_gross_income]
+        reuse_allowed_for: [medicaid_application]
+expected_gates:
+  G3: pass
+  G6: pass
+  G7: pass
+  G8: skip
