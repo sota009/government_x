@@ -37,9 +37,14 @@ def main() -> int:
             verdict = json.loads(Path(os.environ["VERDICT"]).read_text(encoding="utf-8"))
             prs = failed_prs(verdict, sha, selected)
             if not prs:
+                print("Factory notification: skipped (no evidenced behavioral failure)")
                 return 0
+        webhook = os.environ.get("FACTORY_SLACK_WEBHOOK_URL", "").strip()
+        if not webhook:
+            print("Factory notification: skipped (FACTORY_SLACK_WEBHOOK_URL unset)")
+            return 0
         event = Event(kind, os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_RUN_ID"], sha, prs=prs)
-        outcome = notify_with_claim(event, os.environ.get("FACTORY_SLACK_WEBHOOK_URL", ""),
+        outcome = notify_with_claim(event, webhook,
                                     lambda: claim_ref(event, os.environ.get("GITHUB_TOKEN", "")))
         print(f"Factory notification: {outcome.value}")
     except Exception:

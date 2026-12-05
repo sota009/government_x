@@ -322,6 +322,7 @@ jobs:
           FACTORY_SLACK_WEBHOOK_URL: ${{ secrets.FACTORY_SLACK_WEBHOOK_URL }}
           GITHUB_TOKEN: ${{ github.token }}
           PRS: ${{ needs.candidate.outputs.prs }}
+          SHA: ${{ github.sha }}
           VERDICT: ${{ runner.temp }}/verdict/verdict.json
         run: python3 -m factory_notifications.release
 
@@ -346,4 +347,5 @@ jobs:
           FACTORY_SLACK_WEBHOOK_URL: ${{ secrets.FACTORY_SLACK_WEBHOOK_URL }}
           GITHUB_TOKEN: ${{ github.token }}
           PRS: ${{ needs.candidate.outputs.prs }}
+          SHA: ${{ github.sha }}
         run: python3 -m factory_notifications.release

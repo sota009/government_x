@@ -1,6 +1,7 @@
 import json
 import os
 import unittest
+from unittest import mock
 
 from repair.signals import HANDOFF_MARKER, attempt_marker, fix_marker
 from runner.issue_spec import parse_issue_body
@@ -323,6 +324,16 @@ class RepairExhaustedTest(AgentCase, unittest.TestCase):
         self.cycle()
         self.assertEqual(self.gh.writes, [("comment", 41)])
         self.assertIn(LEARNED_MARKER, self.gh.comments[41][-1]["body"])
+
+    def test_exhausted_repair_requests_slack_handoff(self):
+        self.gh.comments[41].append({"user": ME, "body": HANDOFF_MARKER})
+        with mock.patch("resilience.agent.try_notify_handoff") as notify:
+            self.cycle()
+            notify.assert_called_once()
+            kwargs = notify.call_args.kwargs
+            self.assertEqual(kwargs["issue_number"], 41)
+            self.assertEqual(kwargs["pr_number"], 15)
+            self.assertEqual(kwargs["commit_sha"], "c" * 40)
 
 
 def State_incident(case, rid):
