@@ -869,6 +869,16 @@ class VerifyReleaseTest(TempDirTest):
         self.assertTrue(verdict["verified"])
         self.assertEqual(verdict["prs"], [11, 12])
 
+    def test_notification_uses_actual_behavioral_failure_verdict(self):
+        from factory_notifications.release import failed_prs
+
+        self.world.sites["example-dev"]["/form.html"] = b"missing the required text"
+        verdict = self.verify([11, 12])
+        self.assertEqual(failed_prs(verdict, M12, (11, 12)), (12,))
+        self.assertEqual(failed_prs(self.verify([11, 12], token=None), M12, (11, 12)), ())
+        self.world.sites["example-dev"]["/demo-version.json"] = json.dumps({"sha": M11}).encode()
+        self.assertEqual(failed_prs(self.verify([11, 12]), M12, (11, 12)), ())
+
     def test_never_verified_without_pull_requests_token_or_matching_version(self):
         self.assertFalse(self.verify([])["verified"])
         verdict = self.verify([11, 12], token=None)
@@ -1146,7 +1156,7 @@ class WorkflowTest(unittest.TestCase):
         workflows = ROOT / ".github" / "workflows"
         cls.workflows = workflows
         cls.text = (workflows / "release.yml").read_text(encoding="utf-8")
-        jobs = re.split(r"\n  (candidate|dev|production):\n", cls.text)
+        jobs = re.split(r"\n  (candidate|dev|production|notify-dev-failure|notify-production):\n", cls.text)
         cls.head = jobs[0]
         cls.jobs = dict(zip(jobs[1::2], jobs[2::2]))
 
@@ -1188,10 +1198,35 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn('--prs "$PRS" --checks-dir "$RUNNER_TEMP/checks"', self.jobs["dev"])
         self.assertIn("--require-content", self.jobs["dev"])
 
-    def test_default_permissions_are_empty_and_nothing_is_writable(self):
+    def test_only_isolated_notification_jobs_can_write(self):
         self.assertIn("\npermissions: {}\n", self.head)
-        self.assertNotIn(": write", self.text)
         self.assertNotIn("write-all", self.text)
+        for name in ("candidate", "dev", "production"):
+            self.assertNotIn(": write", self.jobs[name])
+        for name in ("notify-dev-failure", "notify-production"):
+            job = self.jobs[name]
+            self.assertEqual(job.count(": write"), 1)
+            self.assertIn("permissions:\n      contents: write", job)
+            self.assertIn("github.ref == 'refs/heads/main'", job)
+            self.assertIn("continue-on-error: true", job)
+            self.assertNotIn("CLOUDFLARE_API_TOKEN", job)
+            self.assertNotIn("npx", job)
+        self.assertEqual(self.text.count(": write"), 2)
+
+    def test_notification_jobs_depend_on_actual_outcomes(self):
+        dev = self.jobs["notify-dev-failure"]
+        production = self.jobs["notify-production"]
+        self.assertIn("needs: [candidate, dev]", dev)
+        self.assertIn("needs.dev.outputs.verify_outcome == 'failure'", dev)
+        self.assertIn("name: notification-verdict-${{ github.run_attempt }}", dev)
+        self.assertIn("name: notification-verdict-${{ github.run_attempt }}", self.jobs["dev"])
+        self.assertIn("if: always() && steps.verify.outcome == 'failure'", self.jobs["dev"])
+        self.assertNotIn("env.MODE", self.jobs["dev"])
+        self.assertIn("FACTORY_NOTIFICATION_KIND: dev_verification_failed", dev)
+        self.assertIn("needs: [candidate, production]", production)
+        self.assertIn("needs.production.result == 'success'", production)
+        self.assertIn("FACTORY_NOTIFICATION_KIND: production_deployed", production)
+        self.assertNotIn("recovery_handoff", self.text)
 
     def test_actions_are_pinned_to_commit_ids(self):
         uses = re.findall(r"uses:\s*(\S+)", self.text)
@@ -1204,7 +1239,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("needs: [candidate, dev]", prod)
         self.assertIn("if: needs.candidate.outputs.mode == 'release' && needs.dev.outputs.verified == 'true'", prod)
         self.assertNotIn("always()", prod)
-        self.assertNotIn("continue-on-error", self.text)
+        self.assertNotIn("continue-on-error", prod)
         self.assertIn("verified: ${{ steps.verify.outputs.verified }}", self.jobs["dev"])
         self.assertIn('--verdict "$RUNNER_TEMP/verdict/verdict.json"', prod)
         self.assertIn('--prs "$PRS"', prod)
