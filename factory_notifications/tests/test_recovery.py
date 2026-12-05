@@ -13,7 +13,7 @@ WEBHOOK = "https://hooks.slack.com/services/AAA/BBB/CCC"
 
 class RecoveryNotificationTests(unittest.TestCase):
     def test_run_id_from_check_run_url(self):
-        runs = [{"app": "github-actions", "url": f"https://github.com/o/r/actions/runs/999/job/1"}]
+        runs = [{"app": "github-actions", "url": "https://github.com/o/r/actions/runs/999/job/1"}]
         self.assertEqual(run_id_from_checks(runs), "999")
 
     def test_run_id_prefers_matching_pr_checks_workflow(self):

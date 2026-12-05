@@ -10,6 +10,7 @@ Synthetic **factory monitor** for the government pack: injected requirements, an
 | `script.md` | ~2 min English demo script + shot list |
 | `pitch.md` | Who pays + judge Q&A |
 | `sample-log.jsonl` | Synthetic factory events for the dashboard |
+| `replay-data/gov_baseline.json` | English legal names for the published replay (`/demo/replay/`); the live monitor keeps `data/gov_baseline.json` |
 | `dashboard.html` | Factory monitor (runs, pipeline, compliance matrix, journey, consent, settings file, evidence) |
 | `dashboard-app.js` | Dashboard logic · loads `data/*` + `sample-log.jsonl` |
 | `screenshots/` | Headless UI captures |

@@ -30,6 +30,9 @@ FIELD_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 RESERVED_QUERY_KEYS = frozenset({"template", "title", "body", "labels", "assignees", "milestone", "projects", "type"})
 
 DEMO = "demo/replay/"
+# Data files the replay reads from its own copy. The live monitor reads the same files from gov/demo/data,
+# so these are the replay's English versions and the monitor keeps its source.
+REPLAY_DATA = {"gov_baseline.json": "gov/demo/replay-data/gov_baseline.json"}
 _DASHBOARD_DATA = (
     "capabilities-catalog.json",
     "certificate-app.gov-manifest.json",
@@ -76,7 +79,7 @@ ASSETS: dict[str, str] = {
     **{f"{DEMO}{name}": f"gov/demo/{name}" for name in _DASHBOARD_SCRIPTS},
     f"{DEMO}sample-log.jsonl": "gov/demo/sample-log.jsonl",
     f"{DEMO}runs/run_ward_office_live.jsonl": "gov/demo/runs/run_ward_office_live.jsonl",
-    **{f"{DEMO}data/{name}": f"gov/demo/data/{name}" for name in _DASHBOARD_DATA},
+    **{f"{DEMO}data/{name}": REPLAY_DATA.get(name, f"gov/demo/data/{name}") for name in _DASHBOARD_DATA},
 }
 GENERATED = ("static/config.js",)
 TEMPLATED = frozenset({"index.html", "dashboard/detail/index.html"})
