@@ -9,6 +9,7 @@ const GATE_META = {
   G6: "Reuse + provenance",
   G7: "Purpose limitation",
   G8: "Agent interface (MCP)",
+  G9: "Accountability disclosure",
 };
 const PIPELINE = ["Plan", "Build", "Test", "Gate", "Repair", "Deploy"];
 const RUNS = {
@@ -22,6 +23,11 @@ const RUNS = {
     request: "gov/requests/certificate-request.md",
     blurb: "Swapped request · same gov pack",
   },
+  run_accountability_incidents: {
+    label: "Accountability (F6/F7)",
+    request: "gov/contracts/accountability-record.schema.json",
+    blurb: "SYNTHETIC vendor incident records · G9 disclosure",
+  },
 };
 const FIELDS = ["ts", "run_id", "task_id", "event", "actor", "status", "detail", "attempt", "gate"];
 
@@ -33,6 +39,19 @@ let baseline = null;
 let journeyData = null;
 let manifestByRun = {};
 let f5Violation = false;
+let accountabilityIndex = null;
+let accountabilityRecords = {};
+let accountabilityPublished = {};
+let activeIncidentId = null;
+let accountabilityAudience = "vendor_internal";
+const ACC_STATUS_ORDER = [
+  "detected",
+  "investigating",
+  "fixing",
+  "verifying",
+  "resolved",
+  "monitoring",
+];
 
 function runEvents() {
   return allEvents.filter((e) => e.run_id === activeRunId);
@@ -409,10 +428,12 @@ function handlePaletteCommand(cmd) {
   else if (cmd === "view-agent") setView("agent");
   else if (cmd === "view-manifest") setView("manifest");
   else if (cmd === "view-evidence") setView("evidence");
+  else if (cmd === "view-accountability") setView("accountability");
   else if (cmd === "view-tasks") setView("tasks");
   else if (cmd === "view-logs") setView("logs");
   else if (cmd === "run-once-only") setActiveRun("run_once_only_benefits");
   else if (cmd === "run-certificate") setActiveRun("run_certificate_request");
+  else if (cmd === "run-accountability") setActiveRun("run_accountability_incidents");
   else if (cmd.startsWith("seed-")) {
     setView("logs");
     highlightLog({ taskId: cmd.replace("seed-", "task_") });
@@ -421,6 +442,152 @@ function handlePaletteCommand(cmd) {
     setLogFilter("gates");
     highlightLog({ gate: cmd.replace("gate-", "") });
   }
+}
+
+function actorLabel(actor) {
+  const t = actor?.type || "agent";
+  const labels = { agent: "Agent", vendor_staff: "Vendor", agency_staff: "Agency" };
+  return `${labels[t] || t} · ${actor?.id || ""}`;
+}
+
+function incidentMeta(id) {
+  return accountabilityIndex?.incidents?.find((m) => m.id === id) || null;
+}
+
+function publicBlocked(record) {
+  if (accountabilityAudience !== "public") return false;
+  const meta = incidentMeta(record?.id);
+  if (meta?.public_blocked || meta?.g9_public_ok === false) return true;
+  return record.g9_public_publish_blocked === true;
+}
+
+function formatLegalRef(ref) {
+  if (!ref) return "—";
+  if (typeof ref === "string") return ref;
+  if (typeof ref === "object") return ref.name || ref.url || JSON.stringify(ref);
+  return String(ref);
+}
+
+async function accountabilityView(record, audience) {
+  if (audience === "vendor_internal") return record;
+  const key = `${record.id}:${audience}`;
+  if (accountabilityPublished[key]) return accountabilityPublished[key];
+  if (window.AccountabilityRedact?.redactRecord) {
+    return window.AccountabilityRedact.redactRecord(record, audience);
+  }
+  return record;
+}
+
+async function renderAccountability() {
+  const listEl = document.getElementById("accIncidentList");
+  const detailEl = document.getElementById("accDetail");
+  if (!listEl || !detailEl || !accountabilityIndex) return;
+
+  listEl.innerHTML = "";
+  for (const meta of accountabilityIndex.incidents) {
+    const rec = accountabilityRecords[meta.id];
+    const li = document.createElement("li");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = meta.id === activeIncidentId ? "on" : "";
+    btn.innerHTML = `<strong>${meta.seed}</strong><br><span class="mono">${rec?.title?.slice(0, 48) || meta.id}…</span>`;
+    btn.addEventListener("click", () => {
+      activeIncidentId = meta.id;
+      renderAccountability();
+    });
+    li.appendChild(btn);
+    listEl.appendChild(li);
+  }
+
+  const record = accountabilityRecords[activeIncidentId];
+  if (!record) {
+    detailEl.innerHTML = "<p class='hint'>Select an incident.</p>";
+    return;
+  }
+
+  if (publicBlocked(record)) {
+    detailEl.innerHTML = `<div class="acc-blocked" id="accPublicBlocked">
+      <strong>Public view blocked</strong> — G9 has not passed for this incident (F7 leaky export).
+      Switch to Vendor internal or Agency, or resolve disclosure failures first.
+    </div>`;
+    return;
+  }
+
+  const view = await accountabilityView(record, accountabilityAudience);
+  const stIdx = ACC_STATUS_ORDER.indexOf(record.status);
+  const stepper = ACC_STATUS_ORDER.map((s, i) => {
+    const cls = s === record.status ? "on" : i < stIdx ? "done" : "";
+    return `<span class="acc-step ${cls}">${s}</span>`;
+  }).join("");
+
+  const timeline = (view.timeline || [])
+    .map(
+      (t) =>
+        `<li><time class="mono">${t.at}</time> — ${actorLabel(t.actor)}: ${t.action}</li>`
+    )
+    .join("");
+
+  const gates = (view.verification?.gates || [])
+    .map((g) => `<span class="pill ${g.status === "pass" ? "pass" : g.status === "fail" ? "fail" : "pending"}">${g.gate} ${g.status}</span>`)
+    .join(" ");
+
+  detailEl.innerHTML = `
+    <h4 style="margin:0 0 4px">${view.title}</h4>
+    <p class="mono hint">${view.id} · audience=${accountabilityAudience}</p>
+    <div class="acc-stepper">${stepper}</div>
+    <dl class="acc-dl">
+      <dt>Trigger</dt><dd>${view.trigger?.type} · ${formatLegalRef(view.trigger?.legal_ref)}</dd>
+      <dt>Effective</dt><dd>${view.trigger?.effective_date}</dd>
+      <dt>Impact</dt><dd>${(view.impact?.programs || []).join(", ")} · harm=${view.impact?.citizen_harm} · cases=${view.impact?.affected_cases_count}</dd>
+      <dt>Root cause</dt><dd>${view.root_cause || "—"}</dd>
+    </dl>
+    <h5 style="margin:16px 0 6px;font-size:12px">Timeline</h5>
+    <ol class="acc-timeline">${timeline}</ol>
+    <h5 style="margin:16px 0 6px;font-size:12px">Verification</h5>
+    <p>${gates} · regression ${view.verification?.regression_cases_rerun ?? 0} · mismatches ${view.verification?.rerun_mismatches ?? 0}</p>
+    <h5 style="margin:16px 0 6px;font-size:12px">Remediation</h5>
+    <p class="hint">Reprocess ${view.remediation?.cases_to_reprocess ?? 0} · notices=${view.remediation?.notices_required} · appeal=${view.remediation?.appeal_rights_notice}</p>
+    <h5 style="margin:16px 0 6px;font-size:12px">Improvement</h5>
+    <p>${view.improvement || "—"}</p>
+    <div class="acc-export">
+      <button type="button" id="accExportJson">Export JSON (${accountabilityAudience})</button>
+      <button type="button" id="accExportHtml">Export printable HTML</button>
+    </div>
+    <pre class="mono" style="max-height:200px;overflow:auto;background:var(--raised);padding:10px;border-radius:8px;font-size:10px">${JSON.stringify(view, null, 2)}</pre>
+  `;
+
+  document.getElementById("accExportJson")?.addEventListener("click", () => exportAccountability("json", view));
+  document.getElementById("accExportHtml")?.addEventListener("click", () => exportAccountability("html", view, record));
+}
+
+function exportAccountability(kind, view, fullRecord) {
+  const base = `${view.id}_${accountabilityAudience}`;
+  if (kind === "json") {
+    const blob = new Blob([JSON.stringify(view, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${base}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    return;
+  }
+  const html = `<!doctype html><html><head><meta charset=utf-8><title>${view.title}</title>
+<style>body{font-family:system-ui,sans-serif;max-width:720px;margin:2rem auto;line-height:1.5}
+h1{font-size:1.25rem} .meta{color:#666;font-size:0.85rem} pre{background:#f4f4f5;padding:12px;font-size:11px}</style></head><body>
+<h1>${view.title}</h1>
+<p class="meta">${view.id} · audience ${accountabilityAudience} · SYNTHETIC demo</p>
+<p><strong>Status:</strong> ${view.status}</p>
+<p><strong>Trigger:</strong> ${view.trigger?.type} — ${view.trigger?.legal_ref}</p>
+<p><strong>Impact:</strong> citizen harm ${view.impact?.citizen_harm}; affected cases ${view.impact?.affected_cases_count}</p>
+<p><strong>Improvement:</strong> ${view.improvement || ""}</p>
+<pre>${JSON.stringify(view, null, 2)}</pre>
+</body></html>`;
+  const blob = new Blob([html], { type: "text/html" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${base}.html`;
+  a.click();
+  URL.revokeObjectURL(a.href);
 }
 
 function renderGates(events) {
@@ -472,6 +639,7 @@ function render(events) {
   renderManifest();
   renderEvidence(slice);
   renderLogStream();
+  renderAccountability();
   if (window.MotionDashboard) MotionDashboard.updateFromLog(slice, {});
 }
 
@@ -490,6 +658,13 @@ async function boot() {
     b.addEventListener("click", () => setLogFilter(b.dataset.logFilter));
   });
   document.getElementById("exportEvidence")?.addEventListener("click", downloadEvidence);
+  document.querySelectorAll("#accAudience button").forEach((b) => {
+    b.addEventListener("click", () => {
+      accountabilityAudience = b.dataset.audience;
+      document.querySelectorAll("#accAudience button").forEach((x) => x.classList.toggle("on", x === b));
+      renderAccountability();
+    });
+  });
 
   if (window.MotionDashboard) {
     MotionDashboard.init({
@@ -502,16 +677,31 @@ async function boot() {
     });
   }
 
-  const [bRes, jRes, m1, m2] = await Promise.all([
+  const [bRes, jRes, m1, m2, accIdx] = await Promise.all([
     fetch("./data/gov_baseline.json"),
     fetch("./data/journey.json"),
     fetch("./data/once-only-app.gov-manifest.json"),
     fetch("./data/certificate-app.gov-manifest.json"),
+    fetch("./data/accountability/index.json"),
   ]);
   baseline = await bRes.json();
   journeyData = await jRes.json();
   manifestByRun.run_once_only_benefits = await m1.json();
   manifestByRun.run_certificate_request = await m2.json();
+  accountabilityIndex = await accIdx.json();
+  await Promise.all(
+    accountabilityIndex.incidents.map(async (meta) => {
+      const res = await fetch(`./data/accountability/${meta.file}`);
+      accountabilityRecords[meta.id] = await res.json();
+      if (meta.published) {
+        for (const [aud, rel] of Object.entries(meta.published)) {
+          const pRes = await fetch(`./data/accountability/${rel}`);
+          accountabilityPublished[`${meta.id}:${aud}`] = await pRes.json();
+        }
+      }
+    })
+  );
+  activeIncidentId = accountabilityIndex.incidents[0]?.id || null;
 
   try {
     const res = await fetch(LOG_URL, { cache: "no-store" });

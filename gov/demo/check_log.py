@@ -25,9 +25,15 @@ STATUSES = {
     "attempt_finished": {"ok", "fail"},
     "gate_result": {"pass", "fail"},
     "deploy": {"ok", "fail"},
+    "incident_opened": {"ok"},
+    "incident_status": {"ok"},
+    "report_published": {"ok", "fail", "blocked"},
 }
-GATES = {"G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8"}
-ACTOR = re.compile(r"^(factory|worker:[a-z0-9_]+|repair:[a-z0-9_]+)$")
+GATES = {"G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"}
+ACTOR = re.compile(
+    r"^(factory|worker:[a-z0-9_]+|repair:[a-z0-9_]+|vendor:[a-z0-9_]+|monitor:[a-z0-9_]+)$"
+)
+NO_ATTEMPT = frozenset({"task_created", "deploy", "incident_opened", "incident_status", "report_published"})
 PII = [
     (re.compile(r"\b\d{3}-?\d{2}-?\d{4}\b"), "an SSN-like number"),
     (re.compile(r"\$\s?\d"), "a dollar amount"),
@@ -52,17 +58,19 @@ def check_event(e: dict) -> str | None:
     if e["status"] not in STATUSES[e["event"]]:
         return f"status {e['status']} is not allowed on {e['event']}"
     if not ACTOR.match(e["actor"]):
-        return f"actor {e['actor']} is not factory, worker:<id>, or repair:<name>"
+        return f"actor {e['actor']} is not an allowed actor pattern"
     if e["event"] == "gate_result":
         if e["gate"] not in GATES:
-            return "gate_result needs gate G1 to G8"
+            return "gate_result needs gate G1 to G9"
     elif e["gate"] is not None:
         return "gate must be null unless event is gate_result"
-    if e["event"] in ("task_created", "deploy"):
+    if e["event"] in NO_ATTEMPT:
         if e["attempt"] is not None:
             return f"attempt must be null on {e['event']}"
     elif type(e["attempt"]) is not int or e["attempt"] < 1:
         return f"{e['event']} needs an integer attempt of 1 or more"
+    if e["event"] == "report_published" and "audience=" not in e["detail"]:
+        return "report_published detail must include audience="
     for pattern, what in PII:
         if pattern.search(e["detail"]):
             return f"detail contains {what}; write [REDACTED]"

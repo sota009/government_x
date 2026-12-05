@@ -1,0 +1,21 @@
+{
+  "incidents": [
+    {
+      "id": "inc_f6_resolved",
+      "file": "inc_f6_resolved.json",
+      "seed": "F6",
+      "g9_public_ok": true,
+      "published": {
+        "public": "published/public_inc_f6_resolved.json",
+        "agency": "published/agency_inc_f6_resolved.json"
+      }
+    },
+    {
+      "id": "inc_f7_leaky",
+      "file": "inc_f7_leaky.json",
+      "seed": "F7",
+      "g9_public_ok": false,
+      "public_blocked": true
+    }
+  ]
+}

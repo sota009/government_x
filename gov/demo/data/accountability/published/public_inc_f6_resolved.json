@@ -1,0 +1,49 @@
+{
+  "id": "inc_f6_resolved",
+  "title": "SNAP eligibility calculation update (synthetic vendor exercise)",
+  "trigger": {
+    "type": "policy_change",
+    "source": "Federal income limit update (synthetic)",
+    "effective_date": "2027-10-01",
+    "legal_ref": "Published program rules"
+  },
+  "detected": {
+    "at": "2026-12-05T08:00:00Z",
+    "by": "G2",
+    "signal": "automated eligibility check mismatch"
+  },
+  "status": "resolved",
+  "impact": {
+    "programs": ["snap"],
+    "procedures": ["snap_eligibility"],
+    "offices": ["county_a-ST"],
+    "affected_cases_count": 47,
+    "affected_cases_estimate_method": "aggregate warehouse query",
+    "citizen_harm": "wrong_decision",
+    "wrong_decisions_count": 8
+  },
+  "timeline": [
+    {
+      "at": "2026-12-05T08:00:00Z",
+      "actor": { "type": "agent", "id": "factory-oracle-runner" },
+      "action": "Issue detected by automated checks"
+    },
+    {
+      "at": "2026-12-05T12:00:00Z",
+      "actor": { "type": "agency_staff", "id": "agency-contract-owner" },
+      "action": "Vendor fix verified; citizens may request redetermination"
+    }
+  ],
+  "verification": {
+    "gates": [{ "gate": "G2", "status": "pass" }],
+    "regression_cases_rerun": true,
+    "rerun_mismatches": 0
+  },
+  "remediation": {
+    "cases_to_reprocess": ["opaque_case_key_batch_syn_f6"],
+    "notices_required": true,
+    "appeal_rights_notice": true
+  },
+  "improvement": "Vendor will publish summary within 24h of policy-driven gate failures.",
+  "classification": "public"
+}

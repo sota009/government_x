@@ -9,7 +9,7 @@
   },
   "detected": {
     "at": "2026-12-05T08:00:00Z",
-    "by": "G2",
+    "by": "gate_id",
     "signal": "hidden fixture mismatch at_limit after rules bump"
   },
   "status": "resolved",
@@ -65,11 +65,11 @@
       { "gate": "G2", "status": "pass" },
       { "gate": "G6", "status": "pass" }
     ],
-    "regression_cases_rerun": true,
+    "regression_cases_rerun": 24,
     "rerun_mismatches": 0
   },
   "remediation": {
-    "cases_to_reprocess": ["opaque_case_key_batch_syn_f6"],
+    "cases_to_reprocess": 47,
     "notices_required": true,
     "appeal_rights_notice": true
   },

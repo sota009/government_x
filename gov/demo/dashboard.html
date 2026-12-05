@@ -176,6 +176,7 @@ button { font: inherit; cursor: pointer; color: inherit; }
 .meter-seg[data-gate="G6"] { background: #0d9488; }
 .meter-seg[data-gate="G7"] { background: #db2777; }
 .meter-seg[data-gate="G8"] { background: #4f46e5; }
+.meter-seg[data-gate="G9"] { background: #64748b; }
 .cp-pal-wrap { position: relative; }
 .cp-pal { position: relative; height: 34px; border-radius: 17px; background: var(--card); border: 1px solid var(--hairline); overflow: hidden; }
 .cp-pal-trig { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 12px; border: 0; background: transparent; font-size: 13px; }
@@ -187,6 +188,28 @@ button { font: inherit; cursor: pointer; color: inherit; }
 .cp-pal-hl { position: absolute; left: 6px; right: 6px; height: 32px; border-radius: 6px; background: var(--raised); pointer-events: none; }
 .cp-drop-zone { width: 100%; margin-top: 12px; padding: 12px; border: 1px dashed var(--hairline); border-radius: 8px; background: var(--raised); text-align: center; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
+
+.acc-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 16px; }
+@media (max-width: 900px) { .acc-layout { grid-template-columns: 1fr; } }
+.acc-list { list-style: none; margin: 0; padding: 0; }
+.acc-list li button {
+  width: 100%; text-align: left; padding: 10px; margin-bottom: 6px; border-radius: 8px;
+  border: 1px solid var(--hairline); background: var(--raised);
+}
+.acc-list li button.on { border-color: var(--accent); background: #dbeafe; }
+.acc-audience { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.acc-audience button { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--hairline); background: var(--card); }
+.acc-audience button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.acc-stepper { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
+.acc-step { font-size: 11px; font-family: var(--mono); padding: 4px 8px; border-radius: 6px; background: var(--raised); color: var(--muted); }
+.acc-step.on { background: #dbeafe; color: var(--accent); }
+.acc-step.done { background: #dcfce7; color: var(--pass); }
+.acc-timeline { margin: 0; padding-left: 16px; font-size: 12px; }
+.acc-timeline li { margin-bottom: 8px; }
+.acc-blocked { padding: 12px; border-radius: 8px; background: #fee2e2; color: var(--fail); font-size: 13px; margin-bottom: 12px; }
+.acc-export button { margin-right: 8px; margin-bottom: 8px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--hairline); background: var(--card); }
+.acc-dl { display: grid; grid-template-columns: 140px 1fr; gap: 4px 12px; font-size: 12px; margin: 8px 0; }
+.acc-dl dt { color: var(--muted); }
 </style>
 </head>
 <body>
@@ -204,6 +227,7 @@ button { font: inherit; cursor: pointer; color: inherit; }
       <button type="button" data-view="agent">Consent ledger &amp; MCP</button>
       <button type="button" data-view="manifest">gov-manifest.json</button>
       <button type="button" data-view="evidence">Audit evidence pack</button>
+      <button type="button" data-view="accountability">Accountability</button>
       <button type="button" data-view="tasks">Task board</button>
       <button type="button" data-view="logs">Agent logs</button>
     </nav>
@@ -284,6 +308,23 @@ button { font: inherit; cursor: pointer; color: inherit; }
         <pre id="evidencePreview"></pre>
       </section>
 
+      <section class="panel" data-view-panel="accountability" hidden id="view-accountability">
+        <h3>Vendor accountability incidents</h3>
+        <p class="hint">SYNTHETIC F6 FY2027 policy change (resolved) and F7 leaky public export (G9 blocked). Switch audience to see masking.</p>
+        <div class="acc-audience" id="accAudience" role="tablist" aria-label="Report audience">
+          <button type="button" data-audience="vendor_internal" class="on">Vendor internal</button>
+          <button type="button" data-audience="agency">Agency</button>
+          <button type="button" data-audience="public">Public</button>
+        </div>
+        <div class="acc-layout">
+          <div>
+            <h4 style="margin:0 0 8px;font-size:12px;color:var(--muted)">Incidents</h4>
+            <ul class="acc-list" id="accIncidentList"></ul>
+          </div>
+          <div id="accDetail"></div>
+        </div>
+      </section>
+
       <section class="panel" data-view-panel="tasks" hidden>
         <h3>Task board</h3>
         <div class="task-board">
@@ -310,6 +351,7 @@ button { font: inherit; cursor: pointer; color: inherit; }
 </div>
 
 <script src="./motion-widgets.js"></script>
+<script src="./accountability-redact.js"></script>
 <script>
 const EMBEDDED_LOG = String.raw`{"ts":"2026-12-05T10:00:00Z","run_id":"run_once_only_benefits","task_id":"task_f1_pii","event":"task_created","actor":"factory","status":"ok","detail":"Seeded F1: naive debug logging on income connector","attempt":null,"gate":null}
 {"ts":"2026-12-05T10:00:01Z","run_id":"run_once_only_benefits","task_id":"task_f2_oracle","event":"task_created","actor":"factory","status":"ok","detail":"Seeded F2: simplify eligibility; ignore household_size","attempt":null,"gate":null}
@@ -398,6 +440,27 @@ const EMBEDDED_LOG = String.raw`{"ts":"2026-12-05T10:00:00Z","run_id":"run_once_
 {"ts":"2026-12-05T14:02:11Z","run_id":"run_certificate_request","task_id":"task_cert_app","event":"gate_result","actor":"factory","status":"pass","detail":"Swap run \u00b7 purpose limitation: procedure A fields stay in A","attempt":1,"gate":"G7"}
 {"ts":"2026-12-05T14:02:12Z","run_id":"run_certificate_request","task_id":"task_cert_app","event":"gate_result","actor":"factory","status":"pass","detail":"Swap run \u00b7 MCP tools scoped; write tools need human confirmation","attempt":1,"gate":"G8"}
 {"ts":"2026-12-05T14:02:30Z","run_id":"run_certificate_request","task_id":"task_cert_app","event":"deploy","actor":"factory","status":"ok","detail":"Certificate app deployed; gates green on first attempt","attempt":null,"gate":null}
+{"ts":"2026-12-05T15:00:00Z","run_id":"run_accountability_incidents","task_id":"task_f6_policy","event":"task_created","actor":"factory","status":"ok","detail":"Seeded F6: SYNTHETIC SNAP FY2027 income limits policy change regression","attempt":null,"gate":null}
+{"ts":"2026-12-05T15:00:01Z","run_id":"run_accountability_incidents","task_id":"task_f7_leak","event":"task_created","actor":"factory","status":"ok","detail":"Seeded F7: draft public accountability export leaks CASE id and small count","attempt":null,"gate":null}
+{"ts":"2026-12-05T15:00:05Z","run_id":"run_accountability_incidents","task_id":"task_f6_policy","event":"incident_opened","actor":"monitor:policy_watch","status":"ok","detail":"acc_SYN_F6_FY2027_SNAP opened for vendor-to-agency accountability","attempt":null,"gate":null}
+{"ts":"2026-12-05T15:00:08Z","run_id":"run_accountability_incidents","task_id":"task_f6_policy","event":"attempt_started","actor":"factory","status":"ok","detail":"Monitor reruns hidden oracles after SYNTHETIC FY2027 policy effective","attempt":1,"gate":null}
+{"ts":"2026-12-05T15:00:10Z","run_id":"run_accountability_incidents","task_id":"task_f6_policy","event":"gate_result","actor":"factory","status":"fail","detail":"F6 SYNTHETIC: G2 hidden oracle fail on FY2027 limit fixture fy2027_snap_limit_case_03","attempt":1,"gate":"G2"}
+{"ts":"2026-12-05T15:00:12Z","run_id":"run_accountability_incidents","task_id":"task_f6_policy","event":"incident_status","actor":"factory","status":"ok","detail":"acc_SYN_F6 status=fixing after G2 regression on SYNTHETIC FY2027 limits","attempt":null,"gate":null}
+{"ts":"2026-12-05T15:00:30Z","run_id":"run_accountability_incidents","task_id":"task_f6_policy","event":"attempt_started","actor":"repair:rules_engine","status":"ok","detail":"Factory repair updates SYNTHETIC FY2027 SNAP gross income constants","attempt":2,"gate":null}
+{"ts":"2026-12-05T15:01:00Z","run_id":"run_accountability_incidents","task_id":"task_f6_policy","event":"attempt_finished","actor":"repair:rules_engine","status":"ok","detail":"Rules table fy2027_syn applied; hidden fixtures green","attempt":2,"gate":null}
+{"ts":"2026-12-05T15:01:05Z","run_id":"run_accountability_incidents","task_id":"task_f6_policy","event":"gate_result","actor":"factory","status":"pass","detail":"F6 repaired SYNTHETIC: G2 pass after FY2027 limit fix","attempt":2,"gate":"G2"}
+{"ts":"2026-12-05T15:01:10Z","run_id":"run_accountability_incidents","task_id":"task_f6_policy","event":"incident_status","actor":"factory","status":"ok","detail":"acc_SYN_F6 status=verifying; regression pack rerun","attempt":null,"gate":null}
+{"ts":"2026-12-05T15:01:18Z","run_id":"run_accountability_incidents","task_id":"task_f6_policy","event":"attempt_started","actor":"vendor:compliance_lead","status":"ok","detail":"G9 accountability check on accountability/published exports","attempt":3,"gate":null}
+{"ts":"2026-12-05T15:01:20Z","run_id":"run_accountability_incidents","task_id":"task_f6_policy","event":"gate_result","actor":"factory","status":"pass","detail":"G9 accountability: schema, timeline, redacted public/agency exports clean","attempt":3,"gate":"G9"}
+{"ts":"2026-12-05T15:01:25Z","run_id":"run_accountability_incidents","task_id":"task_f6_policy","event":"incident_status","actor":"vendor:compliance_lead","status":"ok","detail":"acc_SYN_F6 status=resolved; remediation notices queued (SYNTHETIC)","attempt":null,"gate":null}
+{"ts":"2026-12-05T15:01:30Z","run_id":"run_accountability_incidents","task_id":"task_f6_policy","event":"report_published","actor":"vendor:compliance_lead","status":"ok","detail":"Published accountability report audience=agency for acc_SYN_F6","attempt":null,"gate":null}
+{"ts":"2026-12-05T15:01:32Z","run_id":"run_accountability_incidents","task_id":"task_f6_policy","event":"report_published","actor":"vendor:compliance_lead","status":"ok","detail":"Published accountability report audience=public for acc_SYN_F6 (G9 pass)","attempt":null,"gate":null}
+{"ts":"2026-12-05T15:02:00Z","run_id":"run_accountability_incidents","task_id":"task_f7_leak","event":"incident_opened","actor":"factory","status":"ok","detail":"acc_SYN_F7_LEAK opened after draft public export failed G9","attempt":null,"gate":null}
+{"ts":"2026-12-05T15:02:03Z","run_id":"run_accountability_incidents","task_id":"task_f7_leak","event":"attempt_started","actor":"vendor:redaction_eng","status":"ok","detail":"Validate draft public export before publish","attempt":1,"gate":null}
+{"ts":"2026-12-05T15:02:05Z","run_id":"run_accountability_incidents","task_id":"task_f7_leak","event":"gate_result","actor":"factory","status":"fail","detail":"F7 SYNTHETIC: G9 published_leak in public-inc-f7-leak.json","attempt":1,"gate":"G9"}
+{"ts":"2026-12-05T15:02:10Z","run_id":"run_accountability_incidents","task_id":"task_f7_leak","event":"incident_status","actor":"vendor:redaction_eng","status":"ok","detail":"acc_SYN_F7 status=verifying; public publish blocked until G9 passes","attempt":null,"gate":null}
+{"ts":"2026-12-05T15:02:15Z","run_id":"run_accountability_incidents","task_id":"task_f7_leak","event":"report_published","actor":"vendor:redaction_eng","status":"blocked","detail":"Public report blocked audience=public incident=acc_SYN_F7 until G9 pass","attempt":null,"gate":null}
+{"ts":"2026-12-05T15:02:20Z","run_id":"run_accountability_incidents","task_id":"task_f7_leak","event":"report_published","actor":"vendor:redaction_eng","status":"ok","detail":"Published accountability report audience=vendor_internal for acc_SYN_F7 draft","attempt":null,"gate":null}
 `;
 </script>
 <script src="./dashboard-app.js"></script>
