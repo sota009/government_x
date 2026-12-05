@@ -1,7 +1,10 @@
 import os
 import unittest
+from unittest import mock
 
-from runner.checks import run_fixed_checks
+from ci.gate import GateResult
+from runner import checks as runner_checks
+from runner.checks import run_fixed_checks, verify_candidate
 from runner.safe_write import validate_plan, write_plan
 
 from runner.tests.helpers import TempDirMixin, demo_output
@@ -142,6 +145,62 @@ class ChecksTest(TempDirMixin, unittest.TestCase):
         self.assertEqual(self.checks({"app.js": "var a = (((;"}, node=fake), ["js-syntax"])
         _, ran = run_fixed_checks(os.path.join(self.tmp, "app"), node=fake)
         self.assertIn("js-syntax", ran)
+
+
+class VerifyCandidateTest(TempDirMixin, unittest.TestCase):
+    """What must hold before a candidate is pushed, beyond the fixed tests."""
+
+    write = ChecksTest.write
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(runner_checks.gate, "run", return_value=GateResult("app", ran=["ci-site"]))
+        self.gate = patch.start()
+        self.addCleanup(patch.stop)
+
+    def as_this_repository(self):
+        os.makedirs(os.path.join(self.tmp, "ci"))
+        with open(os.path.join(self.tmp, "ci", "checks.py"), "w") as fh:
+            fh.write("")
+
+    def test_javascript_in_this_repository_is_not_published_without_node(self):
+        self.write({})
+        self.as_this_repository()
+        findings, ran, not_run = verify_candidate(self.tmp, ["app/app.js"], node="")
+        self.assertEqual(len(findings), 1)
+        self.assertIn("[js-syntax]", findings[0])
+        self.assertIn("Node.js", findings[0])
+        self.assertNotIn("js-syntax", ran)
+        self.assertEqual(not_run, [])
+        self.gate.assert_not_called()
+
+    def test_candidate_without_javascript_does_not_need_node(self):
+        self.write({"app.js": None, "index.html": GOOD_HTML.replace('<script src="app.js"></script>', "")})
+        self.as_this_repository()
+        findings, ran, not_run = verify_candidate(self.tmp, ["app/index.html"], node="")
+        self.assertEqual((findings, not_run), ([], []))
+        self.assertIn("ci-site", ran)
+        self.gate.assert_called_once_with(self.tmp, ["app/index.html"])
+
+    def test_fixture_repository_lists_the_missing_syntax_check_as_not_run(self):
+        self.write({})
+        findings, ran, not_run = verify_candidate(self.tmp, ["app/app.js"], node="")
+        self.assertEqual(findings, [])
+        self.assertNotIn("js-syntax", ran)
+        self.assertEqual(not_run, ["js-syntax: Node.js（node コマンド）が見つかりません"])
+
+    def test_gate_findings_and_extra_findings_block(self):
+        self.write({})
+        self.gate.return_value = GateResult("app", findings=["[error] ci-site/pii-email app/index.html x"],
+                                            not_run=["ci.checks all: y"])
+        findings, _, not_run = verify_candidate(self.tmp, ["app/app.js"], node="")
+        self.assertEqual(findings, ["[error] ci-site/pii-email app/index.html x"])
+        self.assertIn("ci.checks all: y", not_run)
+        self.gate.reset_mock()
+        findings, _, _ = verify_candidate(self.tmp, ["app/app.js"], node="", extra=lambda root: ["[lesson] z"])
+        self.assertEqual(findings, ["[lesson] z"])
+        self.gate.assert_not_called()  # the slow full run is only for a candidate the fixed tests accept
+
 
 
 if __name__ == "__main__":

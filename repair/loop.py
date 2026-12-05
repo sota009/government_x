@@ -25,7 +25,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from runner.checks import run_fixed_checks
+from runner.checks import verify_candidate
 from runner.errors import ClaimConflict, FactoryFailure, PreconditionError, RunnerError
 from runner.generator import build_prompts
 from runner.gitops import Git
@@ -451,11 +451,12 @@ class Repairer:
         plan = validate_plan(output["files"])
         write_plan(root, plan)
         audit_tree(root)
-        findings, _ = run_fixed_checks(os.path.join(root, APP_DIR), node=cfg.node)
+        # The whole PR change counts, not only this attempt: the guard has shown it stays inside app/.
+        findings, _, not_run = verify_candidate(root, sorted({*pr["files"], *(p for p, _ in plan)}), node=cfg.node)
         if findings:
-            raise FactoryFailure(
-                "test", f"ローカル固定テストに {len(findings)} 件の指摘があります", [str(f) for f in findings]
-            )
+            raise FactoryFailure("test", f"ローカル固定テストに {len(findings)} 件の指摘があります", findings)
+        for item in not_run:
+            self.log(f"ローカル検査の未実行: {item}")
         new_sha, _ = git.commit_app(render.commit_message(cfg.pr_number, fix["number"], n), {p for p, _ in plan})
         if new_sha is None:
             raise FactoryFailure("commit", "モデルの出力は現在の app/ と同じで、変更がありません")

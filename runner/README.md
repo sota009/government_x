@@ -144,7 +144,13 @@ python3 -m runner check --app app --json   # 機械が読む形（終了コー�
 | `size` | `app/` 全体が 2MB 以下 |
 | `js-syntax` | `node` があるときだけ、`node --check` で構文を確かめる |
 
-これは PR を出す前の最低限の検査です。PR 上の独立した検査の代わりにはなりません。
+このあと、push の前に [`ci/gate.py`](../ci/gate.py) の検査も通します。資格情報や実在しそうな個人情報などの公開可否（`ci-site`）と、
+候補がこのリポジトリなら GitHub Actions と同じ `ci.checks all` です。決まりは [ci/README.md](../ci/README.md) の「公開の前に実行される検査」にあります。
+実行できなかった検査は PR 本文に「未実行」と書き、合格には数えません。
+
+生成するモデルには、上の出力の規則に加えて、[`ci/policy.json`](../ci/policy.json) の `target:app` 向けの共通規約を渡します。
+
+これらは PR を出す前の検査です。PR 上の独立した検査の代わりにはなりません。
 
 ## 領域別の指示やゲートとつなぐとき
 

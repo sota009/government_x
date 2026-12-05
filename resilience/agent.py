@@ -36,6 +36,7 @@ from runner.issue_spec import parse_issue_body
 from . import acceptance, render
 from .classify import APP, EXTERNAL, FAILED, TRANSIENT, UNKNOWN, diagnose, idle_mode, reach, workflow_name
 from .lessons import lesson_ids, release_module
+from .promotion import Promoter
 
 RELEASE, CI = ".github/workflows/release.yml", ".github/workflows/pr-checks.yml"
 # The events each workflow may be started by on the base branch. A release run started by
@@ -71,6 +72,9 @@ class Policy:
     max_diagnoses: int = 8  # failed runs read in detail per cycle
     max_repairs: int = 5  # repair issues read in detail per cycle
     max_reach: int = 15  # green release runs whose jobs are read per cycle
+    promote: bool = True  # share lessons through pull requests (promotion.py)
+    max_promotions: int = 1  # new promotion pull requests per cycle
+    max_promotion_reviews: int = 3  # open promotion pull requests validated per cycle
 
 
 def redact(text):
@@ -113,12 +117,15 @@ class State:
         self.path = self.dir / "state.json"
         self.incidents = {}
         self.runs = {}  # green release runs: {run id: {"attempt", "reach", "idle"}}
+        self.promotions = {}  # {lesson id: "declined"}: a promotion that was closed; GitHub says so again
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(data, dict) and isinstance(data.get("incidents"), dict):
                 self.incidents = {k: v for k, v in data["incidents"].items() if isinstance(v, dict)}
             if isinstance(data, dict) and isinstance(data.get("runs"), dict):
                 self.runs = {k: v for k, v in data["runs"].items() if isinstance(v, dict)}
+            if isinstance(data, dict) and isinstance(data.get("promotions"), dict):
+                self.promotions = {k: v for k, v in data["promotions"].items() if v == "declined"}
         except (OSError, ValueError):
             pass
 
@@ -132,7 +139,8 @@ class State:
                 if v.get("status") not in FINAL or now - v.get("updated", now) < KEEP_SECONDS}
         newest = sorted(keep, key=lambda k: keep[k].get("updated", 0), reverse=True)[:MAX_INCIDENTS]
         self.incidents = {k: keep[k] for k in newest}
-        self._write("state.json", {"incidents": self.incidents, "runs": self.runs})
+        self._write("state.json", {"incidents": self.incidents, "runs": self.runs,
+                                   "promotions": self.promotions})
 
     def write_status(self, status):
         self._write("status.json", status)
@@ -168,7 +176,7 @@ class Agent:
         self.now = self.clock()
         self.actions, self.errors = [], []
         self.new_issues, self.budget, self._own = 0, p.max_diagnoses, None
-        self.reach_budget, self.last_release = p.max_reach, None
+        self.reach_budget, self.last_release, self.promotions = p.max_reach, None, []
         self.me = self.gh.viewer_login()
 
         streams, seen = {}, set()
@@ -183,6 +191,8 @@ class Agent:
         self.state.runs = {k: v for k, v in self.state.runs.items() if k in seen}
         self._guarded("repair", self._repairs)
         self._guarded("health", self._health)
+        if p.promote:
+            self._guarded("promotion", self._promote)
 
         status = self.status(self.last_release)
         if not self.dry_run:
@@ -201,6 +211,8 @@ class Agent:
             "open": [i for i in incidents if i["status"] not in FINAL],
             "closed": len([i for i in incidents if i["status"] in FINAL]),
             "lessons": self.lessons.to_dict()["lessons"],
+            # Enforced by every checkout, and what this cycle decided about sharing each local lesson.
+            "shared": sorted(self.lessons.shared), "promotions": getattr(self, "promotions", []),
             "last_good_release": last_release,  # production is never moved by this agent
             "actions": getattr(self, "actions", []), "errors": getattr(self, "errors", []),
         }
@@ -317,11 +329,30 @@ class Agent:
         else:
             self._set(incident, "superseded")  # a newer run decides
 
-    def _diagnose(self, run, previous):
+    def _read(self, run):
+        """The diagnosis of one finished run, from its jobs and logs as GitHub has them now."""
         jobs = self.gh.run_jobs(run["id"])
         failed = [j for j in jobs if j.get("conclusion") in FAILED][:MAX_FAILED_JOBS]
         logs = {j["id"]: self.gh.job_log(j["id"]) for j in failed}
-        found = diagnose(run, jobs, logs)
+        return diagnose(run, jobs, logs)
+
+    def evidence(self, run_id):
+        """What one run proves, read again from GitHub: {"run", "sha", "key", "lessons"}, or None
+        unless it is a failed run of this repository's own workflows on the base branch. This is
+        the same reading that made the incident, so a promotion can be checked on any machine."""
+        run = self.gh.get_run(run_id)
+        if not run or not self._trusted(run) or run.get("status") != "completed" \
+                or run.get("conclusion") not in FAILED:
+            return None
+        found = self._read(run)
+        return {"run": run["id"], "sha": run["head_sha"], "key": found.key,
+                "lessons": lesson_ids(found.findings[:MAX_FINDINGS], found.prs)}
+
+    def _promote(self):
+        self.promotions = Promoter(self).step()
+
+    def _diagnose(self, run, previous):
+        found = self._read(run)
         findings = [dict(f, message=redact(f["message"])) for f in found.findings[:MAX_FINDINGS]]
         # The pull requests whose behaviour a repair would restore: those that failed on dev,
         # or the one that was merged with the commit that broke CI.

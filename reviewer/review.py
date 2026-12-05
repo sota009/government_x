@@ -12,6 +12,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from ci import policy
+
 from .errors import ModelError
 
 MAX_DIFF_CHARS = 150_000
@@ -97,6 +99,16 @@ def is_truncated(issue: dict[str, Any], diff: str) -> bool:
     return len(diff) > MAX_DIFF_CHARS or (isinstance(body, str) and len(body) > MAX_ISSUE_CHARS)
 
 
+def team_rules(diff: str) -> str:
+    """The checked-in rules (ci/policy.json) for what this diff changes; the model cannot read the repository."""
+    rules = policy.load()
+    scope = rules.scope_of(sorted(diff_paths(diff)))
+    if scope is None:
+        return "\nチームの共通規約: この差分は 1 つの対象に収まっていない（app/ とその外にまたがる）。approved にしない。\n"
+    return ("\nチームの共通規約（リポジトリの ci/policy.json。差分がこれに反していれば、該当するファイルの問題として fixes に挙げる）:\n"
+            + rules.prompt_rules(scope, "reviewer"))
+
+
 def build_prompt(issue: dict[str, Any], pr: dict[str, Any], diff: str) -> str:
     issue_body, issue_cut = _cut(issue.get("body"), MAX_ISSUE_CHARS)
     diff_text, diff_cut = _cut(diff, MAX_DIFF_CHARS)
@@ -108,7 +120,7 @@ def build_prompt(issue: dict[str, Any], pr: dict[str, Any], diff: str) -> str:
         "diff": diff_text,
         "truncated": diff_cut or issue_cut,
     }
-    return INSTRUCTIONS + "\n次の JSON がレビュー対象のデータです。\n" + json.dumps(payload, ensure_ascii=False, indent=1)
+    return INSTRUCTIONS + team_rules(diff) + "\n次の JSON がレビュー対象のデータです。\n" + json.dumps(payload, ensure_ascii=False, indent=1)
 
 
 def clean(text: object, limit: int) -> str:

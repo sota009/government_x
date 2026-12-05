@@ -16,6 +16,7 @@ from typing import Protocol
 from .capabilities import (
     append_capabilities_to_body,
     capabilities_digest,
+    capability_index,
     catalog_for_client,
     load_catalog,
     normalize_capability_ids,
@@ -23,6 +24,7 @@ from .capabilities import (
 from .errors import IntakeError
 from .formatter import Formatted, marker_for, render_issue_body
 from .github_client import IssueRef
+from .routing import API_CAPABILITY, read_evidence, refuse_early, resolve
 from .safety import (
     MAX_REQUEST_CHARS,
     MIN_REQUEST_CHARS,
@@ -75,18 +77,28 @@ class IntakeService:
         catalog = load_catalog()
         cap_ids = normalize_capability_ids(capabilities, catalog)
         cap_key = capabilities_digest(cap_ids)
+        # 識別子は従来どおり「要求文 + 投稿者が選んだ機能」。文章から足す機能は整形の結果なので含めない。
         request_id = request_id_for(self._scope, normalized, cap_key)
+        evidence = read_evidence(normalized)
+        if API_CAPABILITY not in cap_ids:
+            refuse_early(evidence)  # 原文だけで断ると決まる要求は、整形係を呼ばない
         with self._store.lock(request_id):
             record = self._store.get(request_id)
             reused = record is not None
             if record is None:
                 with self._agent_slots:
                     formatted = self._formatter.format(normalized)
+                # 文章だけの要求の振り分け。確定できない API の要求はここで断り、何も保存しない。
+                added, procedures = resolve(evidence, formatted.agent_api, cap_ids)
+                if added and not set(added) <= set(capability_index(catalog)):
+                    raise IntakeError("catalog_bad", "Capability catalog is missing or invalid.", 503)
                 record = {
                     "status": "formatted",
                     "formatted": formatted.to_dict(),
-                    "capabilities": list(cap_ids),
+                    "capabilities": [*cap_ids, *added],
                 }
+                if procedures:
+                    record["procedures"] = list(procedures)
                 self._store.put(request_id, record)
         return self._view(request_id, record, reused, catalog)
 
@@ -109,8 +121,7 @@ class IntakeService:
                 return self._view(request_id, record, reused=True)
             formatted = Formatted.from_dict(record["formatted"])
             catalog = load_catalog()
-            cap_ids = tuple(record.get("capabilities") or ())
-            body = append_capabilities_to_body(render_issue_body(formatted, request_id), cap_ids, catalog)
+            body = self._issue_body(formatted, request_id, record, catalog)
             marker = marker_for(request_id)
             issue = None
             if record["status"] == "creating":
@@ -131,7 +142,8 @@ class IntakeService:
 
     def _issue_body(self, formatted: Formatted, request_id: str, record: dict, catalog: dict) -> str:
         cap_ids = tuple(record.get("capabilities") or ())
-        return append_capabilities_to_body(render_issue_body(formatted, request_id), cap_ids, catalog)
+        procedures = tuple(record.get("procedures") or ())
+        return append_capabilities_to_body(render_issue_body(formatted, request_id), cap_ids, catalog, procedures)
 
     def _view(self, request_id: str, record: dict, reused: bool, catalog: dict | None = None) -> dict:
         formatted = Formatted.from_dict(record["formatted"])

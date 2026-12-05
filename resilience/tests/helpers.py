@@ -1,5 +1,6 @@
 """Fixtures: an in-memory GitHub. No network, no credentials, no live incident."""
 import copy
+import hashlib
 import json
 import os
 import tempfile
@@ -31,6 +32,7 @@ VERIFY_LOG = ("##[error]production is not started: not every pull request was ve
 WAITING_LOG = "waiting, nothing is deployed:\n- repository variables not set: DEV_URL, PROD_URL\n"
 SKIPPED_LOG = "skipped, nothing is deployed:\n- the candidate has no app change since the production version\n"
 VARS_LOG = "##[error]a release was requested but is not possible yet: repository variables not set: DEV_URL\n"
+MAIN = "0" * 40  # the first commit of the fake main branch
 NET_LOG = "npm error code ETIMEDOUT\nnpm error network request to registry failed\n"
 
 
@@ -44,6 +46,10 @@ class FakeGh:
         self.calls = []
         self.writes = []
         self.broken = set()  # run ids whose re-run fails
+        # A small repository: {commit: {"files": {path: text}, "on": the main commit it contains}}.
+        self.commits = {MAIN: {"files": {}, "on": MAIN}}
+        self.branches = {"main": MAIN}
+        self.lesson_prs = []
 
     def add_run(self, run_id, path=RELEASE, event="workflow_dispatch", conclusion="failure", log="",
                 job="dev", steps=("step",), attempt=1, sha=SHA, updated=STAMP, reached=("dev", "production"),
@@ -139,6 +145,92 @@ class FakeGh:
     def comment(self, number, body):
         self.comments.setdefault(number, []).append({"user": ME, "body": body, "url": "", "at": ""})
         self.writes.append(("comment", number))
+
+    # the repository side of a promotion (resilience/promotion.py)
+    def _commit(self, files, on):
+        sha = hashlib.sha1(json.dumps([sorted(files.items()), on, len(self.commits)]).encode()).hexdigest()
+        self.commits[sha] = {"files": dict(files), "on": on}
+        return sha
+
+    def push_main(self, **files):
+        """Somebody else's merge: main moves on."""
+        tip = self.branches["main"]
+        self.branches["main"] = self._commit({**self.commits[tip]["files"], **files}, None)
+        self.commits[self.branches["main"]]["on"] = self.branches["main"]
+        return self.branches["main"]
+
+    def ci(self, sha, conclusion="success"):
+        self.checks[sha] = [{"id": 1, "name": "factory-ci", "app": "github-actions", "conclusion": conclusion,
+                             "status": "completed" if conclusion else "in_progress"}]
+
+    def get_run(self, run_id):
+        return copy.deepcopy(next((r for r in self.runs if r["id"] == run_id), None))
+
+    def branch_sha(self, branch):
+        return self.branches.get(branch, "")
+
+    def file_text(self, path, ref):
+        return self.commits[ref]["files"].get(path)
+
+    def lesson_pulls(self, base):
+        return [{"number": p["number"], "draft": p["draft"], "user": p["user"], "base": p["base"],
+                 "ref": p["ref"], "sha": self.branches[p["ref"]], "repo": p["repo"]}
+                for p in self.lesson_prs if p["state"] == "OPEN" and p["base"] == base]
+
+    def branch_pull(self, branch, login):
+        found = [p for p in self.lesson_prs if p["ref"] == branch and p["user"] == login and p["repo"] == REPO]
+        for state in ("OPEN", "MERGED", "CLOSED"):
+            for pull in found:
+                if pull["state"] == state:
+                    return {"number": pull["number"], "state": state}
+        return None
+
+    def compare(self, base_sha, head_sha):
+        head = self.commits[head_sha]
+        before, after = self.commits[head["on"]]["files"], head["files"]
+        files = [{"path": path, "status": "added" if path not in before else "modified"}
+                 for path in sorted(after) if after[path] != before.get(path)]
+        files += [{"path": path, "status": "removed"} for path in sorted(before) if path not in after]
+        return {"behind_by": 0 if head["on"] == base_sha else 1, "files": files}
+
+    def publish_file(self, branch, base_sha, path, text, message):
+        if branch in self.branches:
+            raise GitHubError("gh api failed: Reference already exists (HTTP 422)")
+        self.branches[branch] = self._commit({**self.commits[base_sha]["files"], path: text}, base_sha)
+        self.writes.append(("publish", branch))
+        return self.branches[branch]
+
+    def open_pull(self, branch, base, title, body, user=ME, repo=REPO, draft=False):
+        if any(p["ref"] == branch and p["state"] == "OPEN" and p["repo"] == repo for p in self.lesson_prs):
+            raise GitHubError("gh api failed: A pull request already exists (HTTP 422)")
+        number = 200 + len(self.lesson_prs)
+        self.lesson_prs.append({"number": number, "ref": branch, "base": base, "title": title, "body": body,
+                                "user": user, "repo": repo, "draft": draft, "state": "OPEN"})
+        self.writes.append(("pull", number))
+        return number
+
+    def _lesson_pr(self, number, head_sha):
+        pull = next(p for p in self.lesson_prs if p["number"] == number)
+        if pull["state"] != "OPEN" or self.branches[pull["ref"]] != head_sha:
+            raise GitHubError("gh api failed: Head branch was modified (HTTP 409)")
+        return pull
+
+    def update_branch(self, number, head_sha):
+        pull, tip = self._lesson_pr(number, head_sha), self.branches["main"]
+        merged = {**self.commits[tip]["files"], **self.commits[head_sha]["files"]}
+        self.branches[pull["ref"]] = self._commit(merged, tip)
+        self.writes.append(("sync", number))
+
+    def merge_pull(self, number, head_sha):
+        pull = self._lesson_pr(number, head_sha)
+        self.push_main(**self.commits[head_sha]["files"])
+        pull["state"] = "MERGED"
+        self.writes.append(("merge", number))
+        return self.branches["main"]
+
+    def close_pull(self, number, body):
+        next(p for p in self.lesson_prs if p["number"] == number)["state"] = "CLOSED"
+        self.writes.append(("close-pull", number))
 
     def count(self, kind):
         return len([w for w in self.writes if w[0] == kind])

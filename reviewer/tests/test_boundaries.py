@@ -248,6 +248,21 @@ class ReviewTextTest(unittest.TestCase):
         self.assertFalse(data["truncated"])
         self.assertIn("データ", prompt[:prompt.index("{")])
 
+    def test_checked_in_team_rules_reach_the_reviewer_for_the_scope_of_the_diff(self) -> None:
+        from ci import policy
+
+        rules = policy.load()
+        issue = {"number": 12, "title": "t", "body": "## 完了条件\n- 条件A"}
+        app = build_prompt(issue, pr(15, SHA_A, issue=12), "diff --git a/app/x b/app/x\n+x")
+        factory = build_prompt(issue, pr(15, SHA_A, issue=12), "diff --git a/runner/x.py b/runner/x.py\n+x")
+        mixed = build_prompt(issue, pr(15, SHA_A, issue=12),
+                             "diff --git a/app/x b/app/x\n+x\ndiff --git a/ci/x.py b/ci/x.py\n+x")
+        tests_rule = {r["id"]: r["text"] for r in rules.rules}["tests"]
+        self.assertIn(rules.prompt_rules("app", "reviewer"), app[:app.index("{")])
+        self.assertNotIn(tests_rule, app)
+        self.assertIn(tests_rule, factory[:factory.index("{")])
+        self.assertIn("approved にしない", mixed[:mixed.index("{")])
+
     def test_existing_verdict_needs_exact_format_author_and_sha(self) -> None:
         ok = {"user": LOGIN, "body": f"factory-review: approved\r\nsha: {SHA_A}\r\n", "url": "u"}
         self.assertEqual(existing_verdict([ok], LOGIN, SHA_A), {"verdict": "approved", "url": "u"})

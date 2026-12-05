@@ -45,15 +45,20 @@ class RecurringCiRuleTest(FeedbackLoopCase):
     GOOD = "連絡先: tanaka@example.jp"
 
     def test_two_failed_runs_teach_the_runner(self):
-        # Before: the runner's own checks do not know this rule, so the bad page becomes a PR.
+        # Before: the pre-publish gate (ci.gate) already keeps the bad page from being pushed,
+        # but generation is not told the rule, so it can make the same mistake again.
         runner, _, bare = self.generate(self.BAD, 7)
-        self.assertEqual(runner.run()["status"], "pr_opened")
+        with self.assertRaises(FactoryFailure) as caught:
+            runner.run()
+        self.assertTrue(any("ci-site/pii-email" in f for f in caught.exception.findings))
+        self.assertIsNone(remote_sha(bare, "factory/issue-7"))
 
         # 1st failure on main: an incident, a repair request, but not yet a lesson.
         self.gh.add_run(1, path=CHECKS, event="push", log=EMAIL_LOG, job="ci-site", sha=SHA)
         self.cycle()
         runner, generator, _ = self.generate(self.BAD, 8)
-        self.assertEqual(runner.run()["status"], "pr_opened")
+        with self.assertRaises(FactoryFailure):
+            runner.run()
         self.assertNotIn("再発防止", generator.calls[0][0])
 
         # 2nd failure of the same class: the lesson becomes active and is persisted.
@@ -95,11 +100,17 @@ class RecurringCiRuleTest(FeedbackLoopCase):
         self.gh.logs[7] = EMAIL_LOG
         self.cycle()
 
-        runner, _, _ = self.generate(self.BAD, 9)
-        with self.assertRaises(FactoryFailure):
+        runner, generator, _ = self.generate(self.BAD, 9)
+        with self.assertRaises(FactoryFailure) as caught:
             runner.run()
-        runner, _, _ = self.generate(self.BAD, 11, lessons=False)  # the gate comes from the lesson, nothing else
-        self.assertEqual(runner.run()["status"], "pr_opened")
+        self.assertIn("[lesson ci-rule:ci-site/pii-email]", caught.exception.findings[0])
+        self.assertIn("ci-site/pii-email", generator.calls[0][0])
+        # Without the lesson the pre-publish gate still refuses the page; only the prompt rule is missing.
+        runner, generator, _ = self.generate(self.BAD, 11, lessons=False)
+        with self.assertRaises(FactoryFailure) as caught:
+            runner.run()
+        self.assertNotIn("[lesson", caught.exception.findings[0])
+        self.assertNotIn("ci-site/pii-email", generator.calls[0][0])
 
 
 class RecurringReleaseRegressionTest(FeedbackLoopCase):

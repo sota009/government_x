@@ -13,6 +13,9 @@ import shutil
 import subprocess
 from dataclasses import dataclass
 from html.parser import HTMLParser
+from pathlib import Path
+
+from ci import gate
 
 ENTRY = "index.html"
 TEXT_EXTENSIONS = (".html", ".css", ".js", ".json", ".svg", ".txt", ".md")
@@ -318,3 +321,35 @@ def run_fixed_checks(app_dir, node="auto"):
     if total > MAX_APP_BYTES:
         out.append(Finding("size", "app", f"app/ が大きすぎます（{total} バイト）"))
     return out, ran
+
+
+def verify_candidate(root, changed_paths, node="auto", extra=None):
+    """Every local check a candidate must pass before the runner or the repair loop may push it.
+
+    The fixed tests for app/ run first, then ci.gate: the read-only repository checks and,
+    when the candidate is this repository and the pinned tools are installed, the same
+    `ci.checks all` that GitHub Actions runs. `extra` is a further read-only check
+    (root -> list of findings). Returns (findings, ran, not_run); a check listed in
+    `not_run` did not pass, it was not executed here.
+
+    JavaScript in app/ needs Node.js for its syntax check. Without it a candidate of
+    this repository is refused; only a fixture repository gets the check listed in
+    `not_run`. A candidate without JavaScript does not need Node.js.
+    """
+    app = os.path.join(root, "app")
+    found, ran = run_fixed_checks(app, node=node)
+    findings = [str(f) for f in found] + (extra(root) if extra else [])
+    not_run = []
+    has_js = any(name.lower().endswith(".js") for _, _, names in os.walk(app) for name in names)
+    if has_js and "js-syntax" not in ran:
+        if gate.is_factory_repository(Path(root)):
+            findings.append(str(Finding("js-syntax", "app", "Node.js（node コマンド）が見つからないため、JavaScript の"
+                                        "構文を検査できません。Node.js を入れて PATH に通してください")))
+        else:
+            not_run.append("js-syntax: Node.js（node コマンド）が見つかりません")
+    if not findings:  # the gate's full run is slow: only for a candidate the fixed tests accept
+        result = gate.run(root, changed_paths)
+        findings += result.findings
+        ran = ran + result.ran
+        not_run += result.not_run
+    return findings, ran, not_run

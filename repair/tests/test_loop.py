@@ -108,6 +108,11 @@ class RepairAfterCiFailureTest(RepairCase):
     def test_output_failing_the_fixed_checks_is_never_pushed(self):
         self.never_pushed(output(BROKEN_LINK))
 
+    def test_output_failing_the_repository_gate_is_never_pushed(self):
+        self.never_pushed(output("<p>taro@gmail.com</p>"))  # fixed tests pass; the publishability check does not
+        (fix,) = self.gh.fix_issues()
+        self.assertIn("ci-site/pii-email", self.gh.comments[fix["number"]][0]["body"])
+
 
 class ReviewTriggerTest(RepairCase):
     def setUp(self):

@@ -1,4 +1,8 @@
-"""Entry point: python3 -m ci.checks {static|unit|e2e|site|all} [--root DIR]
+"""Entry point: python3 -m ci.checks {static|unit|e2e|site|all|app} [--root DIR]
+
+`all` is the four checks GitHub Actions runs. `app` is the subset that only reads
+files (repository hygiene and the publishability of app/): what the factory runs
+on every candidate, and not a substitute for `all`.
 
 Exit code 0 = pass, 1 = findings, 2 = usage error. Each check prints one
 `CHECK_RESULT {json}` line so a repair loop can consume the outcome.
@@ -18,18 +22,21 @@ CHECKS = {
     "e2e": ("ci-e2e", suites.run_e2e),
     "site": ("ci-site", site_check.run),
 }
+APP_CHECKS = (("ci-hygiene", static_check.run_hygiene), ("ci-site", site_check.run))
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python3 -m ci.checks", description=__doc__)
-    parser.add_argument("check", choices=[*CHECKS, "all"])
+    parser.add_argument("check", choices=[*CHECKS, "all", "app"])
     parser.add_argument("--root", type=Path, default=repo_root())
     args = parser.parse_args(argv)
     root = args.root.resolve()
-    names = list(CHECKS) if args.check == "all" else [args.check]
+    if args.check == "app":
+        selected = list(APP_CHECKS)
+    else:
+        selected = [CHECKS[name] for name in (CHECKS if args.check == "all" else [args.check])]
     worst = 0
-    for name in names:
-        check_name, fn = CHECKS[name]
+    for check_name, fn in selected:
         findings, notes = fn(root)
         worst = max(worst, report(check_name, findings, notes))
     return worst

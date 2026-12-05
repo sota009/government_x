@@ -1,7 +1,47 @@
-# ci/ — プルリクエストの検査
+# ci/ — 規約と検査
 
-プルリクエストと、マージ後の `main` で自動実行される検査です。
+どの PC のどのエージェントでも同じ規約と検査を使うための場所です。
+規約の正本は [`policy.json`](policy.json)、検査の入口は `python3 -m ci.checks`、道具の版は [`requirements-ci.txt`](requirements-ci.txt) です。
+同じ検査を、手元（push の前）、ファクトリーの自動の流れ（push の前）、GitHub Actions（push の後、同じ SHA）で使います。
 ワークフローは `.github/workflows/pr-checks.yml`。権限は `contents: read` のみで、シークレットは使いません。
+
+## 規約（`policy.json`）
+
+| 読み手 | 規約の届き方 |
+|---|---|
+| Codex、Cursor（対話） | リポジトリ直下の [`AGENTS.md`](../AGENTS.md)。規約のブロックは `policy.json` から生成する |
+| Claude Code（対話） | 直下の `CLAUDE.md`。中身は `@AGENTS.md` の 1 行だけで、同じ文書を読み込む |
+| 生成・修復のモデル（`claude -p`、ツールなし） | `runner/generator.py` が `policy.json` の `target:app`・`generator` 向けの規約をシステムプロンプトに入れる |
+| レビューのモデル（`codex exec`、ツールなし） | `reviewer/review.py` が、差分の対象（`app/` の中か外か）に合う `reviewer` 向けの規約をプロンプトに入れる |
+
+ツールを持たないモデルはリポジトリのファイルを読めないので、規約はコードから渡します。読むのはサービスを動かしているクローンの
+`policy.json` で、Issue・PR・モデルの出力からは変えられません。
+
+規約を変えるときは `policy.json` を直し、`python3 -m ci.policy --write` で `AGENTS.md` のブロックを作り直します。
+`ci-static` は、`AGENTS.md` のブロックが `policy.json` と一致しない（`policy-drift`）、`AGENTS.md` がない（`agents-missing`）、
+`CLAUDE.md` が `@AGENTS.md` だけでない（`claude-import`）、`policy.json` が読めない（`policy-invalid`）ときに失敗します。
+`AGENTS.md` の規約は最低限の共通規約です。より細かい指示を別の場所に足すことは妨げませんが、公開物の `app/` には
+指示ファイル（`AGENTS.md` `CLAUDE.md` `.cursorrules` など）を置けません（`ci-site` の `forbidden-file`）。
+
+## 手元の準備（クローンごとに 1 回）
+
+必要なもの: Python 3.12 以上、`git`、Node.js（`node` コマンド）。
+Node.js は、`app/` の JavaScript の構文検査（`node --check`。実行はしません）と、Node.js でスクリプトを動かすテスト
+（`factory_portal/tests` など）に使います。Node.js がないと、それらのテストは skip され、`ci.checks all` は成功しても
+その部分を確かめていません。GitHub Actions には Node.js があるので、手元にも入れてください。
+自動の流れは、このリポジトリの `app/` に JavaScript があるのに Node.js がないとき、公開しません。
+対応する環境は macOS と Linux です。Windows は WSL2 の中で同じコマンドを使います（`runner` が POSIX のファイルロックを使うため）。
+
+```bash
+python3 -m ci.bootstrap              # <クローン>/.venv を作り、requirements-ci.txt の版（ruff・mypy）を入れる
+.venv/bin/python -m ci.checks all    # push の前に毎回。終了コード 0 を確かめる
+```
+
+`ci.bootstrap` が触るのはクローンの中の `.venv/` だけです（`.gitignore` 済み）。ホームディレクトリや PC 全体の設定は変えません。
+初回はパッケージの取得にネットワークが要ります。GitHub Actions も同じ `requirements-ci.txt` から入れます。
+
+ruff・mypy が入っていない、または版が `requirements-ci.txt` と違う Python で `static` / `all` を実行すると、
+`ruff-missing` `mypy-version` などの指摘で**失敗します**。飛ばして成功にはなりません。環境変数やオプションで緩める方法もありません。
 
 ## チェック名
 
@@ -13,11 +53,41 @@
 | `ci-site` | `app/` を公開してよいか：リンク切れ、`app/` の外への参照、外部スクリプト、資格情報、実在しそうな個人情報、開発機のパス、公開してはいけないファイル | `python3 -m ci.checks site` |
 | `factory-ci` | 上の 4 つがすべて成功したときだけ成功。**マージや配備の判断にはこれを見る** | `python3 -m ci.checks all` |
 
-リポジトリの直下で実行します。終了コードは 0 が成功、1 が指摘あり。
-ruff と mypy は `pip install -r ci/requirements-ci.txt` で入ります。入っていない手元では、その 2 つだけ飛ばして注記を出します（CI では必須）。
+リポジトリの直下で、`.venv/bin/python`（上の準備で作ったもの）で実行します。終了コードは 0 が成功、1 が指摘あり。
+`python3 -m ci.checks app` は、ファイルを読むだけの部分（資格情報・開発メモへの参照・規約ファイルの整合と、`ci-site`）だけを実行します。
+ファクトリーがすべての候補にかける検査で、`all` の代わりにはなりません。
 
 `ci-e2e` と `ci-site` は、対象（`intake/` と `runner/` の両方、または `app/`）がまだない間は `NOT RUN` と注記して成功します。
 両方そろった後に E2E がスキップされた場合は失敗します。
+
+## 公開の前に実行される検査
+
+| 流れ | push の前に実行されるもの | 不合格のとき |
+|---|---|---|
+| 対話（Codex・Claude Code・Cursor・人） | エージェントまたは人が `.venv/bin/python -m ci.checks all` を実行する（`AGENTS.md` の規約）。仕組みでは強制しません | 原因を直して同じ検査をやり直す。直せなければ push しない |
+| 自動の生成（`runner`、`factory` サービス） | `runner` の固定テスト → [`gate.py`](gate.py)：読むだけの検査（`ci.checks app` と同じ）→ 候補のツリーに対する `ci.checks all` | push しない。claim を解除して Issue に指摘を書き、サービスが上限まで生成からやり直す |
+| 自動の修復（`repair`） | 同上（PR 全体の変更を対象にする） | push しない。修正 Issue に指摘を書き、試行 1 回として数えて次の修復に進む。上限で人に引き継ぐ |
+| GitHub Actions | push された SHA に対して `pr-checks`（`factory-ci`） | `repair` が指摘を読んで修復する。マージは同じ SHA の `factory-ci` とレビューの両方が要る |
+
+`gate.py` の決まり:
+
+- 検査は、サービスを動かしているクローンのコードです。Issue・モデルの出力・候補のツリーは、どの検査を実行するかを選べません。
+- 候補がこのリポジトリのとき、`ci.checks all` は変更の対象によらず必須です。ruff・mypy がその Python にない・版が違うときは
+  不合格にして、準備のコマンドを示します。`factory` サービスは、その状態では起動しません（`--dry-run` を除く）。
+  サービスは `.venv/bin/python -m factory install --repo <owner/name>` のように、準備した `.venv` の Python で登録・起動します。
+- `ci.checks all` は、終了コードが 0 で、かつ 4 つの検査それぞれの結果が `pass`・指摘 0 件・`NOT RUN` の注記なしのときだけ合格です。
+  結果が欠けている・読めない場合は不合格です。
+- 「このリポジトリかどうか」は、目印のファイル（`ci/checks.py` `ci/policy.json` `.github/workflows/pr-checks.yml` `runner/pipeline.py`）の
+  どれかがあるか、このクローンの最初のコミットを履歴に持つかで決めます。ファイルを 1 つ消しても検査は外れません。
+- このリポジトリではないツリー（テストやオフラインの実演で使う小さなリポジトリ）では、読むだけの検査だけを実行します。
+  `ci.checks all` は「未実行」として PR 本文とログに出し、合格には数えません。
+- `app/` に JavaScript があるのに Node.js（`node`）がなくて構文検査（`js-syntax`）を実行できないとき、候補がこのリポジトリなら
+  不合格です。小さなリポジトリでは「未実行」として出します。JavaScript のない候補に Node.js は要りません。
+- `ci.checks all` は候補のツリーのテストを実行します。自動の流れが変えるのは `app/` の中のデータだけで、`app/` の外は `main` のコミットの
+  ままです。子プロセスには資格情報を渡しません（環境変数は `PATH` など数個だけ、`HOME` は空の一時ディレクトリ）。
+  ネットワークの遮断まではしていません。テストはネットワークを使わない約束です（規約の 4）。
+- `ci.checks all` の中から別の `ci.checks all` は始めません（始めようとしたら不合格）。テストは小さなリポジトリを使うので、再帰しません。
+- 手元のクローンと GitHub 上の `main` がずれていると、手元の検査と Actions の検査がずれます。サービスを動かすクローンは `main` に合わせてください。
 
 ## 失敗したときの結果の読み方（修復ループ向け）
 
