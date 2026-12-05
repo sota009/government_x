@@ -57,8 +57,11 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn('<html lang="ja">', html)
         self.assertIn("公開してよい内容です", html)
+        self.assertIn('<h1><label for="text">アプリへの要求</label></h1>', html)
+        self.assertEqual(html.count("要求"), 2)  # 題名と入力欄の見出しだけ。重ねた見出しや説明文は置かない
+        self.assertNotRegex(html, r">[^<]*[A-Za-z]{3,} [A-Za-z]{3,}[^<]*<")  # 英語の文を残さない
         for needed in ('<label for="text">', 'id="public_ok"', 'role="alert"', 'aria-live="polite"', 'id="create"',
-                       'id="submit"', 'id="format"'):
+                       'id="submit"', 'id="format"', 'id="morphIsland"', 'id="commandPalette"', 'id="fileDrop"'):
             self.assertIn(needed, html)
         # 作成後に出すのは状態とリンクだけ: 結果は下書きの表示（article）の外にある
         self.assertLess(html.index("</article>"), html.index('id="result"'))
@@ -66,7 +69,7 @@ class ServerTest(unittest.TestCase):
         self.assertNotIn("https://", html)  # 外部の資源を読み込まない
         self.assertIn("default-src 'none'", headers["Content-Security-Policy"])
         self.assertEqual(headers["Cache-Control"], "no-store")
-        for path in ("/static/app.js", "/static/app.css"):
+        for path in ("/static/app.js", "/static/app.css", "/static/motion-intake.js"):
             self.assertEqual(self.request("GET", path)[0], 200)
         for path in ("/static/../config.py", "/config.py", "/.state/requests", "/static/app.js/../../server.py"):
             self.assertEqual(self.request("GET", path)[0], 404)

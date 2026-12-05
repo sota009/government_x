@@ -1,0 +1,538 @@
+/* ClearPath factory monitor — DesignBookmark Motion Pro behavior ports (vanilla).
+   Spring stiffness/damping match Motion component defaults. No vendor prompt text. */
+(() => {
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const S = (x, k = 400, c = 30) => ({
+    x,
+    v: 0,
+    t: x,
+    k,
+    c: reduce ? 2 * Math.sqrt(k) : c,
+  });
+  const step = (s, dt) => {
+    const a = -s.k * (s.x - s.t) - s.c * s.v;
+    s.v += a * dt;
+    s.x += s.v * dt;
+  };
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+  const comps = [];
+  let last = performance.now();
+  (function loop(now) {
+    const dt = Math.min((now - last) / 1000, 1 / 30);
+    last = now;
+    for (let k = 0; k < 4; k++) comps.forEach((c) => c.frame(dt / 4));
+    comps.forEach((c) => c.render());
+    requestAnimationFrame(loop);
+  })();
+
+  const api = { S, step, clamp, register: (c) => comps.push(c) };
+
+  const widgets = {};
+
+  /* —— Thinking sphere (compact WebGL port) —— */
+  widgets.initThinkingSphere = (canvas) => {
+    if (!canvas) return;
+    const gl = canvas.getContext("webgl2", { premultipliedAlpha: true, antialias: false });
+    if (!gl) {
+      canvas.replaceWith(
+        Object.assign(document.createElement("p"), {
+          className: "sphere-fallback",
+          textContent: "処理中",
+        })
+      );
+      return;
+    }
+    const N = 900;
+    const vs = `#version 300 es
+in vec4 a; uniform vec2 uRes; out float vA;
+void main(){ vec2 c=a.xy/uRes*2.-1.; gl_Position=vec4(c.x,-c.y,0.,1.); gl_PointSize=a.z; vA=a.w; }`;
+    const fs = `#version 300 es
+precision highp float; in float vA; uniform vec3 uCol; out vec4 o;
+void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,r))*vA; o=vec4(uCol*e,e); }`;
+    const sh = (type, src) => {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      return s;
+    };
+    const prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs));
+    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(prog);
+    const uRes = gl.getUniformLocation(prog, "uRes");
+    const uCol = gl.getUniformLocation(prog, "uCol");
+    const buf = new Float32Array(N * 4);
+    const vbo = gl.createBuffer();
+    const bx = new Float32Array(N),
+      by = new Float32Array(N),
+      bz = new Float32Array(N);
+    const GA = Math.PI * (3 - Math.sqrt(5));
+    for (let i = 0; i < N; i++) {
+      const y = 1 - (i / (N - 1)) * 2;
+      const r = Math.sqrt(1 - y * y);
+      const th = GA * i;
+      bx[i] = Math.cos(th) * r;
+      by[i] = y;
+      bz[i] = Math.sin(th) * r;
+    }
+    let W = 0,
+      H = 0,
+      dpr = 1,
+      t = 0,
+      yaw = 0,
+      yawV = reduce ? 0 : 0.35,
+      label = "Run",
+      energy = 1;
+    const resize = () => {
+      const r = canvas.getBoundingClientRect();
+      if (!r.width) return;
+      W = r.width;
+      H = r.height;
+      dpr = Math.min(2, devicePixelRatio || 1);
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(H * dpr);
+    };
+    new ResizeObserver(resize).observe(canvas);
+    resize();
+    const state = { setRunning(on) {
+      energy = on ? 1.4 : 1;
+      label = on ? "Run" : "Idle";
+    } };
+    widgets._sphere = state;
+    const draw = (dt) => {
+      if (!W) return;
+      t += dt;
+      yaw += yawV * dt * energy;
+      const cx = W / 2,
+        cy = H / 2,
+        R = Math.min(W, H) * 0.38,
+        F = 420;
+      const cyw = Math.cos(yaw),
+        syw = Math.sin(yaw);
+      const col = getComputedStyle(canvas).color.match(/[\d.]+/g);
+      const rgb = col ? col.slice(0, 3).map((n) => +n / 255) : [0.9, 0.9, 0.92];
+      for (let i = 0; i < N; i++) {
+        const nz = reduce ? 0 : 0.06 * Math.sin(bx[i] * 2 + t * 1.1 + by[i]);
+        const r = R * (1 + nz);
+        let x = (bx[i] * cyw - bz[i] * syw) * r;
+        let z = (bx[i] * syw + bz[i] * cyw) * r;
+        const y = by[i] * r;
+        const sc = F / (F - z);
+        const sx = cx + x * sc;
+        const sy = cy + y * sc;
+        const front = clamp((z / R + 1) / 2, 0, 1);
+        const q = i * 4;
+        buf[q] = sx * dpr;
+        buf[q + 1] = sy * dpr;
+        buf[q + 2] = (1.2 + front * 1.4) * sc * dpr;
+        buf[q + 3] = (0.2 + 0.75 * front) * clamp(energy, 0.6, 1.5);
+      }
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(prog);
+      gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, buf, gl.DYNAMIC_DRAW);
+      const loc = gl.getAttribLocation(prog, "a");
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, 16, 0);
+      gl.uniform2f(uRes, canvas.width, canvas.height);
+      gl.uniform3f(uCol, rgb[0], rgb[1], rgb[2]);
+      gl.drawArrays(gl.POINTS, 0, N);
+    };
+    api.register({ frame: (dt) => {}, render: () => draw(1 / 60) });
+    canvas.setAttribute("aria-label", "処理中の表示");
+  };
+
+  /* —— Morph island —— */
+  widgets.initMorphIsland = (root) => {
+    if (!root) return;
+    root.classList.add("cp-island");
+    root.setAttribute("role", "status");
+    root.innerHTML = `
+      <div class="cp-island-inner cp-island-compact" data-s="compact">
+        <span class="cp-island-dot" id="cpIslandDot"></span>
+        <span class="cp-island-txt" id="cpIslandTxt">入力待ち</span>
+      </div>
+      <div class="cp-island-inner cp-island-wide" data-s="wide">
+        <span class="cp-island-label">状態</span>
+        <strong id="cpIslandDetail">入力待ち</strong>
+      </div>`;
+    const W = api.S(132, 380, 24),
+      H = api.S(32, 300, 22);
+    const set = (mode, title, detail) => {
+      root.dataset.mode = mode;
+      document.getElementById("cpIslandTxt").textContent = title;
+      const d = document.getElementById("cpIslandDetail");
+      if (d) d.textContent = detail || title;
+      const dot = document.getElementById("cpIslandDot");
+      dot.className = "cp-island-dot " + mode;
+      const wide = mode === "fail" || mode === "run";
+      W.t = wide ? 260 : 148;
+      H.t = wide ? 52 : 32;
+    };
+    widgets._island = { set };
+    api.register({
+      frame(dt) {
+        step(W, dt);
+        step(H, dt);
+      },
+      render() {
+        root.style.width = W.x.toFixed(1) + "px";
+        root.style.height = H.x.toFixed(1) + "px";
+        root.style.borderRadius = Math.min(H.x / 2, 16) + "px";
+        root.querySelectorAll(".cp-island-inner").forEach((el) => {
+          el.classList.toggle("on", el.dataset.s === root.dataset.shape || (root.dataset.shape !== "wide" && el.dataset.s === "compact"));
+        });
+        if (H.x > 44) root.dataset.shape = "wide";
+        else root.dataset.shape = "compact";
+      },
+    });
+    set("idle", "入力待ち");
+  };
+
+  /* —— File drop (fixtures) —— */
+  widgets.initFileDrop = (root) => {
+    if (!root) return;
+    root.classList.add("cp-drop");
+    root.innerHTML = `
+      <button type="button" class="cp-drop-zone" id="cpDropZone" aria-label="ファイルを添付">
+        <span class="cp-drop-core" id="cpDropCore">
+          <svg class="cp-drop-ring" viewBox="0 0 72 72"><circle class="trk" cx="36" cy="36" r="33"/><circle class="arc" id="cpDropArc" cx="36" cy="36" r="33"/></svg>
+          <span class="cp-drop-up" id="cpDropUp" aria-hidden="true">↑</span>
+          <span class="cp-drop-pct" id="cpDropPct" hidden>0</span>
+          <span class="cp-drop-ok" id="cpDropOk" hidden>✓</span>
+        </span>
+        <span class="cp-drop-title" id="cpDropTitle">ファイルを添付</span>
+        <span class="cp-drop-sub" id="cpDropSub">テキスト・Markdown を要求に追記</span>
+      </button>
+      <input type="file" id="cpDropPick" hidden accept=".txt,.md,.markdown,.yaml,.yml,.json,.jsonl" tabindex="-1">`;
+    const CIRC = 2 * Math.PI * 33;
+    document.getElementById("cpDropArc").style.strokeDasharray = String(CIRC);
+    const ZS = api.S(1, 380, 16),
+      CS = api.S(1, 420, 14),
+      G = api.S(0, 260, 21),
+      K = api.S(0, 200, 26);
+    let phase = "idle",
+      p = 0,
+      tUp = 0,
+      fileReady = true;
+    const reset = () => {
+      phase = "idle";
+      p = 0;
+      G.t = 0;
+      K.t = 0;
+      document.getElementById("cpDropTitle").textContent = "ファイルを添付";
+      document.getElementById("cpDropSub").textContent = "テキスト・Markdown を要求に追記";
+      root.classList.remove("done");
+    };
+    const begin = (name) => {
+      phase = "upload";
+      p = 0;
+      tUp = 0;
+      G.t = 0;
+      document.getElementById("cpDropTitle").textContent = name + " を読み込み中";
+      document.getElementById("cpDropSub").textContent = "";
+    };
+    const done = () => {
+      phase = "done";
+      p = 1;
+      G.t = 1;
+      K.t = 1;
+      root.classList.add("done");
+      document.getElementById("cpDropTitle").textContent = "要求に追記しました";
+      document.getElementById("cpDropSub").textContent = "";
+      if (widgets._pendingFileText != null && widgets._onAttachFile) {
+        widgets._onAttachFile(widgets._pendingFileText, widgets._evidenceName || "file");
+        widgets._pendingFileText = null;
+      }
+      setTimeout(reset, 2800);
+    };
+    const zone = document.getElementById("cpDropZone");
+    const pick = document.getElementById("cpDropPick");
+    zone.addEventListener("click", () => pick.click());
+    zone.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        pick.click();
+      }
+    });
+    const loadFile = (f) => {
+      if (!f) return;
+      const nm = f.name.length > 24 ? f.name.slice(0, 22) + "…" : f.name;
+      widgets._evidenceName = f.name;
+      widgets._pendingFileText = null;
+      fileReady = false;
+      begin(nm);
+      const reader = new FileReader();
+      reader.onload = () => {
+        widgets._pendingFileText = typeof reader.result === "string" ? reader.result : "";
+        fileReady = true;
+      };
+      reader.onerror = () => {
+        widgets._pendingFileText = "";
+        fileReady = true;
+      };
+      reader.readAsText(f);
+    };
+    pick.addEventListener("change", () => {
+      const f = pick.files && pick.files[0];
+      if (!f) return;
+      loadFile(f);
+      pick.value = "";
+    });
+    zone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      ZS.t = 0.98;
+    });
+    zone.addEventListener("dragleave", () => {
+      ZS.t = 1;
+    });
+    zone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      ZS.t = 1;
+      const f = e.dataTransfer && e.dataTransfer.files[0];
+      if (f) loadFile(f);
+    });
+    api.register({
+      frame(dt) {
+        if (phase === "upload") {
+          tUp += dt;
+          p = clamp(tUp / 1.8, 0, 1);
+          if (tUp >= 1.8 && fileReady) done();
+        }
+        step(ZS, dt);
+        step(CS, dt);
+        step(G, dt);
+        step(K, dt);
+      },
+      render() {
+        zone.style.transform = `scale(${ZS.x.toFixed(3)})`;
+        document.getElementById("cpDropCore").style.transform = `scale(${CS.x.toFixed(3)})`;
+        document.getElementById("cpDropArc").style.strokeDashoffset = String(CIRC * (1 - p));
+        const g = clamp(G.x, 0, 1);
+        document.getElementById("cpDropCore").style.background =
+          g > 0.01 ? `color-mix(in srgb, var(--pass) ${(g * 100).toFixed(0)}%, var(--raised))` : "";
+        document.getElementById("cpDropPct").hidden = phase !== "upload";
+        document.getElementById("cpDropPct").textContent = String(Math.round(p * 100));
+        document.getElementById("cpDropOk").hidden = phase !== "done";
+      },
+    });
+  };
+
+  /* —— Command palette —— */
+  widgets.initCommandPalette = (root, hooks) => {
+    if (!root) return;
+    root.innerHTML = `
+      <div class="cp-pal" id="cpPal">
+        <button type="button" class="cp-pal-trig" id="cpPalTrig" aria-expanded="false">
+          <span>コマンド</span><kbd>⌘K</kbd>
+        </button>
+        <div class="cp-pal-box" id="cpPalBox">
+          <label class="cp-pal-q"><span class="sr-only">コマンド</span>
+            <input id="cpPalInput" placeholder="コマンドを検索" autocomplete="off" spellcheck="false">
+          </label>
+          <ul class="cp-pal-res" id="cpPalRes"><span class="cp-pal-hl" id="cpPalHl"></span></ul>
+        </div>
+      </div>`;
+    const baseCmds =
+      (hooks && hooks.commands) ||
+      [
+        ["サンプルを入れる", "tpl-sample", "S"],
+        ["要求の入力へ移動", "jump-request", "R"],
+        ["先に下書きを確かめる", "action-draft", "D"],
+        ["下書きへ移動", "jump-preview", "P"],
+      ];
+    let extraCmds = [];
+    let rows = baseCmds.map(([name, id, key]) => {
+      const li = document.createElement("li");
+      li.dataset.cmd = id;
+      li.innerHTML = `<span>${name}</span><kbd>${key}</kbd>`;
+      return { li, name, id, y: api.S(0, 300, 26), o: api.S(1, 300, 28), shown: true };
+    });
+    const res = document.getElementById("cpPalRes");
+    rows.forEach((r) => res.appendChild(r.li));
+
+    function mergeExtras() {
+      extraCmds.forEach(([name, id, key]) => {
+        if (rows.some((r) => r.id === id)) return;
+        const li = document.createElement("li");
+        li.dataset.cmd = id;
+        li.innerHTML = `<span>${name}</span>${key ? `<kbd>${key}</kbd>` : ""}`;
+        res.appendChild(li);
+        rows.push({ li, name, id, y: api.S(0, 300, 26), o: api.S(1, 300, 28), shown: true });
+      });
+    }
+    const W = api.S(120, 300, 26),
+      H = api.S(36, 280, 24),
+      O = api.S(0, 300, 28),
+      HY = api.S(0, 420, 30);
+    let open = false,
+      sel = 0;
+    const pal = document.getElementById("cpPal");
+    const trig = document.getElementById("cpPalTrig");
+    const box = document.getElementById("cpPalBox");
+    const input = document.getElementById("cpPalInput");
+
+    function vis() {
+      return rows.filter((r) => r.shown);
+    }
+    function layout() {
+      const v = input.value.trim().toLowerCase();
+      let k = 0;
+      rows.forEach((r) => {
+        r.shown = !v || r.name.toLowerCase().includes(v);
+        if (r.shown) {
+          r.y.t = k * 36;
+          r.idx = k++;
+        }
+        r.o.t = r.shown ? 1 : 0;
+      });
+      sel = Math.min(sel, Math.max(0, vis().length - 1));
+      HY.t = sel * 36;
+    }
+    function setOpen(o) {
+      open = o;
+      trig.setAttribute("aria-expanded", String(o));
+      box.classList.toggle("on", o);
+      W.t = o ? 300 : 120;
+      H.t = o ? 52 + rows.filter((r) => r.shown).length * 36 + 8 : 36;
+      O.t = o ? 1 : 0;
+      if (!o) {
+        input.value = "";
+        sel = 0;
+        layout();
+      } else input.focus();
+    }
+    function run(cmd) {
+      setOpen(false);
+      if (hooks && hooks.onCommand) hooks.onCommand(cmd);
+    }
+    trig.addEventListener("click", () => setOpen(true));
+    input.addEventListener("input", () => {
+      sel = 0;
+      layout();
+    });
+    input.addEventListener("keydown", (e) => {
+      const n = vis().length;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        sel = (sel + 1) % Math.max(n, 1);
+        HY.t = sel * 36;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        sel = (sel - 1 + n) % Math.max(n, 1);
+        HY.t = sel * 36;
+      }
+      if (e.key === "Enter") {
+        const c = vis()[sel];
+        if (c) run(c.id);
+      }
+      if (e.key === "Escape") setOpen(false);
+    });
+    rows.forEach((r) => r.li.addEventListener("click", () => run(r.id)));
+    document.addEventListener("keydown", (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setOpen(!open);
+      }
+    });
+    layout();
+    rows.forEach((r) => {
+      r.y.x = r.y.t;
+    });
+    api.register({
+      frame(dt) {
+        [W, H, O, HY].forEach((s) => step(s, dt));
+        rows.forEach((r) => {
+          step(r.y, dt);
+          step(r.o, dt);
+        });
+      },
+      render() {
+        pal.style.width = W.x.toFixed(1) + "px";
+        pal.style.height = H.x.toFixed(1) + "px";
+        const o = clamp(O.x, 0, 1);
+        trig.style.opacity = clamp(1 - o * 2.5, 0, 1).toFixed(3);
+        box.style.opacity = clamp(o * 2 - 0.6, 0, 1).toFixed(3);
+        rows.forEach((r) => {
+          const v = clamp(r.o.x, 0, 1);
+          r.li.style.opacity = v.toFixed(3);
+          r.li.style.transform = `translateY(${(r.y.x + (1 - v) * 8).toFixed(1)}px)`;
+        });
+        document.getElementById("cpPalHl").style.transform = `translateY(${HY.x.toFixed(1)}px)`;
+      },
+    });
+    let attentionCmds = [];
+    let attentionNodes = [];
+
+    function clearAttention() {
+      attentionNodes.forEach((n) => n.remove());
+      attentionNodes = [];
+    }
+
+    function setAttention(list) {
+      rows.filter((r) => r.attention).forEach((r) => r.li.remove());
+      rows = rows.filter((r) => !r.attention);
+      clearAttention();
+      attentionCmds = list && list.length ? list : [];
+      const head = document.createElement("li");
+      head.className = "cp-pal-head";
+      head.textContent = `要確認（${attentionCmds.length}）`;
+      res.insertBefore(head, res.firstChild);
+      attentionNodes.push(head);
+      let insertAfter = head;
+      if (!attentionCmds.length) {
+        const li = document.createElement("li");
+        li.className = "cp-pal-attn cp-pal-muted";
+        li.innerHTML = `<span>なし</span>`;
+        head.insertAdjacentElement("afterend", li);
+        attentionNodes.push(li);
+        layout();
+        return;
+      }
+      attentionCmds.forEach(([name, id]) => {
+        const li = document.createElement("li");
+        li.dataset.cmd = id;
+        li.className = "cp-pal-attn";
+        li.innerHTML = `<span>${name}</span>`;
+        insertAfter.insertAdjacentElement("afterend", li);
+        insertAfter = li;
+        attentionNodes.push(li);
+        const row = { li, name, id, y: api.S(0, 300, 26), o: api.S(1, 300, 28), shown: true, attention: true };
+        rows.unshift(row);
+        li.addEventListener("click", () => run(id));
+      });
+      layout();
+    }
+
+    widgets._palette = {
+      open: () => setOpen(true),
+      close: () => setOpen(false),
+      setExtras(list) {
+        extraCmds = list || [];
+        mergeExtras();
+        layout();
+      },
+      setAttention,
+    };
+  };
+
+  widgets.initIntake = (opts) => {
+    widgets.initThinkingSphere(document.getElementById(opts.thinkingSphereId));
+    widgets.initMorphIsland(document.getElementById(opts.morphIslandId));
+    widgets.initFileDrop(document.getElementById(opts.fileDropId));
+    widgets._onAttachFile = opts.onAttachFile;
+    widgets.initCommandPalette(document.getElementById(opts.commandPaletteId), {
+      onCommand: opts.onCommand,
+      commands: opts.commands,
+    });
+    if (widgets._island) widgets._island.set("idle", "入力待ち");
+  };
+
+  window.MotionIntake = widgets;
+})();

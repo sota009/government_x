@@ -7,43 +7,66 @@
 <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-<main>
-  <header>
-    <h1><label for="text">アプリへの要求</label></h1>
-    <span id="mode" class="tag" hidden>ドライラン</span>
+<div class="layout">
+<main class="main">
+  <header class="topbar">
+    <div class="topbar-intro">
+      <h1><label for="text">アプリへの要求</label></h1>
+    </div>
+    <div class="motion-row" aria-label="状態とショートカット">
+      <div id="morphIsland" data-motion-component="morph-island"></div>
+      <div id="commandPalette" class="cp-pal-wrap" data-motion-component="command-palette"></div>
+    </div>
   </header>
 
-  <textarea id="text" rows="10" maxlength="4000" autofocus></textarea>
-  <div class="bar meta">
-    <button type="button" id="sample" class="quiet">サンプル</button>
-    <span id="count" aria-hidden="true">0 / 4000</span>
-  </div>
-  <div class="bar">
-    <label class="check"><input type="checkbox" id="public_ok"> 公開してよい内容です</label>
-    <button type="button" id="submit" class="primary" disabled>送信して Issue を作成</button>
-  </div>
-  <div class="bar meta end">
-    <button type="button" id="format" class="quiet" disabled>先に下書きを確かめる</button>
+  <p class="mode-row">
+    <span id="mode" class="tag" hidden>ドライラン</span>
+  </p>
+
+  <section class="panel">
+    <textarea id="text" name="text" rows="10" maxlength="4000" autofocus></textarea>
+    <div id="fileDrop" data-motion-component="file-drop" aria-label="ファイルを添付"></div>
+    <div class="bar meta">
+      <button type="button" id="sample" class="quiet">サンプル</button>
+      <span id="count" aria-hidden="true">0 / 4000</span>
+    </div>
+    <div class="bar actions">
+      <label class="check"><input type="checkbox" id="public_ok"> 公開してよい内容です</label>
+      <button type="button" id="submit" class="primary" disabled>送信して Issue を作成</button>
+    </div>
+    <p class="bar meta end">
+      <button type="button" id="format" class="quiet" disabled>先に下書きを確かめる</button>
+    </p>
+  </section>
+
+  <div class="sphere-wrap" id="busySphere" hidden aria-live="polite">
+    <p id="busyLabel">処理中</p>
+    <canvas class="sphere-canvas" id="thinkingSphere" width="280" height="120" aria-label="処理中の表示"></canvas>
   </div>
 
   <p id="state" class="state" role="status" aria-live="polite"></p>
   <p id="error" class="error" role="alert" hidden></p>
 
-  <article id="preview" aria-labelledby="p_title" hidden>
-    <h2 id="p_title" tabindex="-1"></h2>
-    <h3>達成したいこと</h3><ul id="p_goal"></ul>
-    <h3>仕様・制約</h3><ul id="p_spec"></ul>
-    <h3>完了条件</h3><ul id="p_done"></ul>
+  <article id="preview" class="panel preview" aria-labelledby="p_title" hidden>
+    <h2 id="p_title" class="draft-title" tabindex="-1"></h2>
+    <h3>達成したいこと</h3>
+    <ul id="p_goal"></ul>
+    <h3>仕様・制約</h3>
+    <ul id="p_spec"></ul>
+    <h3>完了条件</h3>
+    <ul id="p_done"></ul>
     <div class="bar end">
-      <button type="button" id="create">Issueを作成</button>
+      <button type="button" id="create">Issue を作成</button>
     </div>
   </article>
 
-  <p id="result" class="result" tabindex="-1" hidden>
+  <p id="result" class="result panel" tabindex="-1" hidden>
     <span id="result_text"></span>
     <a id="result_link" target="_blank" rel="noopener noreferrer" hidden></a>
   </p>
 </main>
+</div>
+<script src="/static/motion-intake.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>
