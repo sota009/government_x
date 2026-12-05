@@ -3,7 +3,7 @@
 > このファイルとフォルダ `_dev_share/` は開発中の参照用です。**提出前に削除**してください。
 > 提出物・README・デモ・ファクトリーのプロンプトからは参照しないこと。
 
-最終更新: 2026-12-05 13:40 JST（聡汰側 / Dev Lead が随時更新）
+最終更新: 2026-12-05 13:45 JST（聡汰側 / Dev Lead が随時更新）
 
 ---
 
@@ -28,9 +28,19 @@
 4. **ログの形式**（ダッシュボード用）：`gov/demo/README.md` に JSONL の形式あり。本体のログがこれに近いと、ダッシュボードがそのまま使える。合わないところは変換を1枚かませれば済む。
 5. **説明責任の記録**：検知と修復が起きるたびに `gov/contracts/accountability-record.schema.json` の形で1件出す。公開用と行政用は `python3 gov/accountability/redact.py --audience public|agency --in <record.json> --out <out.json>` で伏せ字にかける。ルールは `gov/profile/disclosure_policy.yaml` とスキーマの `x-audience` だけを見る。
 
-> **作業中（変換の層）**：上の接続点を、コアの形式に依存しないようにする `gov/adapter/` を作っている。
-> コアからの入口は3つ：`python3 -m gov.adapter inject --stage plan|build|review|repair`（工程ごとの指示）、`check --target <dir> --config adapter.yaml --format json|jsonl|junit|sarif|markdown`（全ゲートの検査）、`events`（JSONL、標準出力、webhook に出す）。
-> 生成物の場所やログの形は `adapter.yaml` で対応づけるだけで済む。完成したら、この節を書き換える。
+### 2.1 変換の層 `gov/adapter/`（コアの形式に依存しない入口）✅
+
+コアの形が決まっていなくても、この3つを呼ぶだけでつながる（リポジトリのルートから実行）。
+```bash
+python3 -m gov.adapter inject --stage plan|build|review|repair [--format text|json]   # 工程ごとの行政向けの指示
+python3 -m gov.adapter check --target <dir> [--config adapter.yaml] [--format json|jsonl|junit|sarif|markdown]
+#   終了コード：0 は pass、1 は fail、2 は設定の誤り。markdown は修復エージェントにそのまま渡せる指摘
+python3 -m gov.adapter normalize --target <dir> --out /tmp/canonical [--config adapter.yaml]  # デバッグ用に、変換後の内容を書き出す
+```
+Python から使う場合：`from gov.adapter import inject, check`。イベントの出力は `gov/adapter/events.py`（標準出力、JSONL、webhook）。
+manifest の場所（ビルド結果の JSON の中に埋め込まれていても可）、ログの形（JSONL、JSON、プレーンテキスト）、フィールド名の対応は `adapter.yaml` に書くだけで済む。何も指定しなければ、上の 2. と同じ配置として扱う。
+フックの例は `gov/adapter/examples/core_hook.py`、詳細は `gov/adapter/README.md`。
+確認済み：形の違う架空のコア出力3種類（`gov/adapter/testdata/shape_{a,b,c}`）で、G1 の pass と fail が一致した。ほかのゲートは3種類での比較はまだしていない。
 
 ## 3. ゲート（行政向けの検査）
 
@@ -88,7 +98,7 @@
 
 | 時刻 (JST) | 内容 | 状態 |
 |---|---|---|
-| 13:35〜 | `gov/adapter/`：どんなコアにも挿せる入口（inject / check / events）と、形の違う3種類の架空のコア出力でのテスト | 作業中 |
+| 13:37 | `gov/adapter/`：どんなコアにも挿せる入口（inject / check / normalize / events）と、3種類の架空のコア出力でのテスト（`ea2d77c`, `fdb22f8`） | ✅ |
 | 13:36 | G9 と伏せ字のツールを、正式なスキーマと公開範囲のルールだけで動くように統一（`0c9ef19`） | ✅ |
 | 13:35 | ダッシュボードに説明責任の画面を追加、F6 と F7 のデモを含む（`d716ba8`） | ✅ |
 | 13:30 | G9、伏せ字のツール、F6・F7 の課題を追加（`4afb829`） | ✅ |
