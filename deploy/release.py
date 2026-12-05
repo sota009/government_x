@@ -11,8 +11,15 @@ Subcommands
   candidate   check the commit, collect every PR since production and
               resolve what each of them must show on the dev site
   stage       copy app/ into a clean directory and print its digest
+  bundle-api  only when app/service.json declares the government API: copy the
+              reviewed shared runtime (gov_api/) once and print its digest
+  api         migrate the D1 database, deploy the Worker of one environment and
+              prove it: commit-bound /health, applied migrations, smoke client
   deploy      deploy the staged site to one environment and confirm it
   verify      run the resolved per-PR checks against the dev site
+
+An app without app/service.json is a plain static site: `bundle-api` reports
+api=false, `api` is never run and none of the GOV_* settings is read.
 """
 from __future__ import annotations
 
@@ -32,6 +39,17 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from gov_api.contract import service_config_text  # noqa: E402  (the one definition of the declaration)
+from runner.service_contract import (  # noqa: E402
+    API_CAPABILITY,
+    SERVICE_FILE,
+    ContractError,
+    Route,
+    parse_service,
+    read_route,
+)
 
 DEV, PRODUCTION = "dev", "production"
 ENV_PREFIX = {DEV: "DEV", PRODUCTION: "PROD"}
@@ -96,6 +114,31 @@ HOSTNAME = re.compile(
 )
 PAGES_URL = re.compile(r"https://[a-z0-9-]+\.[a-z0-9-]+\.pages\.dev\b")
 CHECK_PATH = re.compile(r"^/[A-Za-z0-9._~/-]*$")
+
+
+# ---- the government API (Cloudflare Worker + D1), shipped only for an app that declares it ----
+API_SOURCE = "gov_api"
+API_ENTRY, API_SMOKE, API_MIGRATIONS = "worker.mjs", "smoke.mjs", "migrations"
+API_VERSION_FILE = "release.json"
+API_EXTENSIONS = frozenset({".mjs", ".js", ".json", ".sql"})
+# Never part of the runtime: tests, local tooling and anything that configures wrangler itself.
+API_SKIPPED_DIRS = frozenset({"tests", "test", "local", "node_modules", "docs", "examples", "__pycache__"})
+API_SKIPPED_FILES = re.compile(r"^(?:wrangler\.(?:toml|jsonc?)|package(?:-lock)?\.json|.*\.test\.m?js)$")
+MAX_API_FILES = 200
+MIGRATION_NAME = re.compile(r"^[0-9]{4}_[A-Za-z0-9_-]{1,80}\.sql$")
+D1_BINDING = "DB"
+COMPATIBILITY_DATE = "2025-09-01"
+# The names are fixed (provisioning: issue #51): a job can only ever touch the Worker and the database of its own
+# environment, and the D1 database carries the Worker's name.
+API_WORKERS = {DEV: "government-x-agent-dev", PRODUCTION: "government-x-agent-prod"}
+API_VARS = ("GOV_API_WORKER", "GOV_API_URL", "GOV_D1_DATABASE_ID")
+API_TOKENS = ("GOV_DEMO_AGENT_TOKEN_A", "GOV_DEMO_AGENT_TOKEN_B")
+API_DEPLOY_TOKENS = ("GOV_API_DEPLOY_TOKEN", "CLOUDFLARE_API_TOKEN")  # the dedicated one wins
+D1_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+DEMO_TOKEN = re.compile(r"^[\x21-\x7e]{32,256}$")  # what the Worker accepts
+WORKERS_DEV_URL = re.compile(r"https://[a-z0-9-]+\.[a-z0-9-]+\.workers\.dev\b")
+HEALTH_PATH = "/health"
+SMOKE_TIMEOUT = 300
 
 Fetch = Callable[..., tuple[int, str, bytes]]
 Sleep = Callable[[float], None]
@@ -318,10 +361,17 @@ class Repo:
 
     def app_commits(self, base: str | None, sha: str) -> list[str]:
         """Commits after base (or all of history), up to sha, that changed anything under app/."""
-        proc = subprocess.run(["git", "rev-list", f"{base}..{sha}" if base else sha, "--", "app"],
+        return self._commits(base, sha, "app")
+
+    def api_commits(self, base: str | None, sha: str) -> list[str]:
+        """The same for the shared API runtime (gov_api/): what an app that declares the API also ships."""
+        return self._commits(base, sha, API_SOURCE)
+
+    def _commits(self, base: str | None, sha: str, path: str) -> list[str]:
+        proc = subprocess.run(["git", "rev-list", f"{base}..{sha}" if base else sha, "--", path],
                               capture_output=True, text=True, cwd=self.cwd)
         if proc.returncode != 0:
-            raise GuardError(f"git could not list app changes: {proc.stderr.strip()[-300:]}")
+            raise GuardError(f"git could not list {path} changes: {proc.stderr.strip()[-300:]}")
         return proc.stdout.split()
 
 
@@ -435,33 +485,73 @@ def resolve_base(repo: Repo, sha: str) -> str | None:
     return base
 
 
-def collect_pulls(repo: Repo, base: str | None, sha: str) -> dict[int, dict]:
-    """Every merged pull request that changed app/ between production and the candidate."""
+def collect_pulls(repo: Repo, base: str | None, sha: str, api: bool = False) -> tuple[dict[int, dict], set[int]]:
+    """Every merged pull request that changed app/ between production and the candidate.
+
+    With `api` (the candidate's app declares the government API) the shared
+    runtime is part of what is shipped: pull requests that changed gov_api/ are
+    collected too, so a fix of the Worker or a migration is released without an
+    app change. Returns (pull requests, numbers of those that changed only the
+    runtime: they are verified by the API proof on dev, not by page text).
+    """
     commits = repo.app_commits(base, sha)
-    if len(commits) > MAX_APP_COMMITS:
+    runtime = [commit for commit in (repo.api_commits(base, sha) if api else []) if commit not in commits]
+    if len(commits) + len(runtime) > MAX_APP_COMMITS:
         raise GuardError(f"more than {MAX_APP_COMMITS} app commits since production; release in smaller steps")
-    if not commits:
-        raise Skip("the candidate has no app change since the production version")
+    if not commits and not runtime:
+        raise Skip("the candidate has no app change since the production version"
+                   + (" and no change of the government API runtime" if api else ""))
     pulls: dict[int, dict] = {}
+    page: set[int] = set()
     direct = []
-    for commit in commits:
+    for commit in commits + runtime:
         owners = [pull for pull in repo.api(f"commits/{commit}/pulls") if is_merged_into_main(pull, repo.name)]
         if not owners:
             direct.append(commit[:12])
         pulls.update((int(pull["number"]), pull) for pull in owners)
+        if commit in commits:
+            page.update(int(pull["number"]) for pull in owners)
     if direct:
         raise GuardError("the candidate contains unverified app changes that belong to no merged pull request: "
                          + ", ".join(direct))
     if len(pulls) > MAX_PRS:
         raise GuardError(f"more than {MAX_PRS} pull requests in one release")
-    return dict(sorted(pulls.items()))
+    return dict(sorted(pulls.items())), set(pulls) - page
 
 
-def check_release_candidate(repo: Repo, sha: str, required: str, checks_dir: Path) -> dict:
+def requested_route(repo: Repo, pull: Mapping[str, Any]) -> Route:
+    """What an issue this pull request closes asked of the government API (falsy: it did not select it).
+
+    The same trust as an acceptance line: the issue was written by a member of
+    the repository before the pull request existed. Only the fixed markers of
+    the intake count; a malformed one blocks instead of being guessed.
+    """
+    for number in referenced_issues(f"{pull.get('title', '')}\n{pull.get('body') or ''}", CLOSING_REF)[:MAX_ISSUES_PER_PR]:
+        try:
+            issue = repo.api(f"issues/{number}")
+        except GuardError:
+            continue
+        created, opened = str(issue.get("created_at") or ""), str(pull.get("created_at") or "")
+        if ("pull_request" in issue or issue.get("author_association") not in TRUSTED_ASSOCIATIONS
+                or not created or not opened or created >= opened):
+            continue
+        try:
+            route = read_route(issue.get("body"))
+        except ContractError:
+            raise GuardError(f"issue #{number} has a capability marker that is not in the fixed form") from None
+        if route:
+            return route
+    return Route()
+
+
+def check_release_candidate(repo: Repo, sha: str, required: str, checks_dir: Path,
+                            app_dir: Path | None = None) -> dict:
     """Everything that can be known before touching dev.
 
     Raises Skip when there is nothing to do for this commit and GuardError on
-    any gap. The pull requests are found here, never typed in.
+    any gap. The pull requests are found here, never typed in. With `app_dir`
+    (the candidate's app/), a pull request whose issue selected the government
+    API is only released with an app that declares it.
     """
     if not SHA.match(sha):
         raise GuardError("sha must be a full 40-character commit id")
@@ -475,7 +565,10 @@ def check_release_candidate(repo: Repo, sha: str, required: str, checks_dir: Pat
         raise Skip(f"not released until CI has succeeded on main: {error}") from None
 
     records, problems = [], []
-    pulls = collect_pulls(repo, base, sha)
+    declaration = site_declares_api(app_dir) if app_dir is not None else None
+    declared = declaration is not None
+    asked: tuple[int, tuple[str, ...]] | None = None  # the newest request that names procedures decides
+    pulls, runtime_only = collect_pulls(repo, base, sha, declared)
     for number, pull in pulls.items():
         try:
             merge_sha = str(pull["merge_commit_sha"])
@@ -484,31 +577,46 @@ def check_release_candidate(repo: Repo, sha: str, required: str, checks_dir: Pat
             if base is not None and repo.is_ancestor(merge_sha, base):
                 raise GuardError(f"is already in the production version {base[:12]}")
             passed = ci_passed(repo, str((pull.get("head") or {}).get("sha", "")), required)
+            if number in runtime_only:
+                records.append(pull_record(pull, passed, [dict(API_CHECK)], "the government API proof on dev"))
+                continue
+            route = requested_route(repo, pull) if app_dir is not None else Route()
+            if route and not declared:
+                raise GuardError(f"its issue selected the government API ({API_CAPABILITY}) but the app has no "
+                                 f"{SERVICE_FILE}: a static page cannot stand in for the API")
+            if route and route.procedures:
+                asked = (number, route.procedures)
             records.append(pull_record(pull, passed, *resolve_checks(repo, checks_dir, pull)))
         except GuardError as error:
             problems.append(f"#{number}: {error}")
+    if asked and declaration is not None and set(declaration["procedures"]) != set(asked[1]):
+        problems.append(f"#{asked[0]}: its issue asks the government API for {', '.join(asked[1])}, but the app "
+                        f"declares {', '.join(declaration['procedures'])}")
     if problems:
         raise GuardError("release blocked:\n  " + "\n  ".join(problems))
-    declared = {record["number"]: record["checks"] for record in records}
+    # Runtime-only pull requests show no page text: all of them are verified by the one API proof.
+    own = {record["number"]: record["checks"] for record in records if record["number"] not in runtime_only}
     try:
-        check_own_checks(declared)
+        check_own_checks(own)
     except GuardError:
         # Only now are repair links read: a release that passes without them never depends on them.
-        repairs = {number: repair_targets(repo, pull) for number, pull in pulls.items()}
+        repairs = {number: repair_targets(repo, pull) for number, pull in pulls.items() if number in own}
         if not any(repairs.values()):
             raise
-        check_own_checks(declared, repairs)
+        check_own_checks(own, repairs)
     return {"sha": sha, "base": base or "", "prs": records}
 
 
 # ------------------------------------------------- what each PR must show
 
 
-def load_checks(checks_dir: Path, number: int) -> list[dict]:
+def load_checks(checks_dir: Path, number: int, resolved: bool = False) -> list[dict]:
     """Read <checks_dir>/<number>.json: what the PR must show on the dev site.
 
     Only a path, an expected status and expected texts can be declared. There
-    is no way to declare a command.
+    is no way to declare a command. `resolved`: the file was written by this
+    release for the candidate (write_checks); only there may the one fixed API
+    check appear, which the release assigns to runtime-only pull requests.
     """
     path = checks_dir / f"{number}.json"
     where = f"{CHECKS_DIR}/{number}.json"
@@ -527,7 +635,8 @@ def load_checks(checks_dir: Path, number: int) -> list[dict]:
         raise GuardError(f"{where}: 'checks' must list at least one check")
     if len(checks) > MAX_CHECKS_PER_PR:
         raise GuardError(f"{where}: more than {MAX_CHECKS_PER_PR} checks")
-    return [_valid_check(item, f"{where} check {index}") for index, item in enumerate(checks, 1)]
+    return [dict(API_CHECK) if resolved and item == API_CHECK else _valid_check(item, f"{where} check {index}")
+            for index, item in enumerate(checks, 1)]
 
 
 def _valid_check(item: object, where: str) -> dict:
@@ -548,6 +657,11 @@ def _valid_check(item: object, where: str) -> dict:
             or not all(isinstance(text, str) and text.strip() and len(text) <= 300 for text in contains)):
         raise GuardError(f"{where}: 'contains' must list 1 to 10 expected texts")
     return {"name": name, "path": path, "status": status, "contains": list(contains)}
+
+
+# The check of a pull request that changed only the shared API runtime. It is not a page request: it passes
+# exactly when the API of this commit was deployed to dev and proven there (migrations, /health, smoke client).
+API_CHECK = {"name": "government API: migrations, commit-bound health and smoke client on dev", "api": "smoke"}
 
 
 def issue_checks(issue: Mapping[str, Any], pull: Mapping[str, Any]) -> list[dict]:
@@ -706,6 +820,11 @@ def check_static_tree(src: Path) -> list[str]:
                    and not d.startswith(".") and d.lower() not in FORBIDDEN_NAMES]
     if len(files) > MAX_FILES:
         problems.append(f"more than {MAX_FILES} files")
+    if SERVICE_FILE in files:
+        try:
+            parse_service((src / SERVICE_FILE).read_bytes())
+        except (ContractError, OSError) as error:
+            problems.append(f"{SERVICE_FILE}: not a valid API declaration ({error})")
     if problems:
         raise GuardError("app is not deployable:\n  " + "\n  ".join(sorted(problems)))
     return sorted(files)
@@ -911,8 +1030,13 @@ Wrangler = Callable[[Target, Path, str, Mapping[str, str]], str]
 def deploy_site(env: Mapping[str, str], name: str, site: Path, sha: str, digest: str,
                 verdict: Mapping[str, Any] | None = None, prs: list[int] | None = None,
                 require_content: bool = False, wrangler: Wrangler = run_wrangler,
-                fetch: Fetch = http_get, sleep: Sleep = time.sleep) -> dict:
-    """Deploy one environment. Production needs the verdict of the dev verification."""
+                fetch: Fetch = http_get, sleep: Sleep = time.sleep,
+                api_result: Mapping[str, Any] | None = None) -> dict:
+    """Deploy one environment. Production needs the verdict of the dev verification.
+
+    A site that declares the government API is only uploaded after the API of
+    the same commit was deployed and proven in this environment (`api_result`).
+    """
     if name not in ENV_PREFIX:
         raise GuardError(f"unknown environment: {name}")
     if not SHA.match(sha):
@@ -921,8 +1045,11 @@ def deploy_site(env: Mapping[str, str], name: str, site: Path, sha: str, digest:
     targets = load_config(env, names)
     target = targets[name]
     team = env["CF_ACCESS_TEAM_DOMAIN"]
+    api_digest = ""
+    if site_declares_api(site) is not None:  # the site itself says so; its bytes are checked against the digest below
+        api_digest = check_api_result(api_result, name, sha, digest)
     if name == PRODUCTION:
-        authorize_production(verdict, sha, prs or [], digest, targets[DEV])
+        authorize_production(verdict, sha, prs or [], digest, targets[DEV], api_digest)
     verify_site(site, sha, digest)
     token = AccessToken.from_env(env)
     if require_content and token is None:
@@ -944,10 +1071,388 @@ def deploy_site(env: Mapping[str, str], name: str, site: Path, sha: str, digest:
             "deployment_url": unique, "sha": sha, "digest": digest, "content": content}
 
 
+# ------------------------------------------------------- the government API
+
+
+@dataclass(frozen=True)
+class ApiTarget:
+    """The Worker and the D1 database of one environment."""
+
+    name: str
+    worker: str
+    url: str
+    database_id: str
+
+    @property
+    def host(self) -> str:
+        return site_host(self.url)
+
+
+def site_declares_api(site: Path) -> dict | None:
+    """The declaration inside an app/ or a staged site: None for a plain static site."""
+    path = site / SERVICE_FILE
+    if path.is_symlink():
+        raise GuardError(f"{SERVICE_FILE} must be a regular file")
+    if not path.exists():
+        return None
+    try:
+        return parse_service(path.read_bytes())
+    except (ContractError, OSError) as error:
+        raise GuardError(f"{SERVICE_FILE} is not a valid API declaration: {error}") from None
+
+
+def api_runtime_files(src: Path) -> list[str]:
+    """The files of the shared runtime that are shipped, or GuardError.
+
+    Only code, data and migrations: tests, documents, local tooling and any
+    wrangler configuration stay behind (the configuration is written by this
+    release, from the settings of the environment).
+    """
+    if src.is_symlink() or not src.is_dir():
+        raise GuardError(f"the app declares the government API, but the shared runtime {src.name}/ is not part of "
+                         "this commit; nothing is deployed until it is")
+    files, problems = [], []
+    for root, dirs, names in os.walk(src, followlinks=False):
+        root_path = Path(root)
+        for name in sorted(names):
+            path = root_path / name
+            rel = path.relative_to(src).as_posix()
+            if name.startswith(".") or path.suffix.lower() not in API_EXTENSIONS or API_SKIPPED_FILES.match(name):
+                continue
+            if rel in (SERVICE_FILE, API_VERSION_FILE):
+                continue  # written by the release itself
+            if path.is_symlink() or not path.is_file():
+                problems.append(f"{rel}: not a regular file")
+            elif path.stat().st_size > MAX_FILE_BYTES:
+                problems.append(f"{rel}: larger than {MAX_FILE_BYTES} bytes")
+            else:
+                files.append(rel)
+        for name in dirs:
+            if (root_path / name).is_symlink():
+                problems.append(f"{(root_path / name).relative_to(src).as_posix()}: symlinks are not allowed")
+        dirs[:] = sorted(d for d in dirs if not (root_path / d).is_symlink() and not d.startswith(".")
+                         and d.lower() not in API_SKIPPED_DIRS)
+    for required in (API_ENTRY, API_SMOKE):
+        if required not in files:
+            problems.append(f"{required}: required file of the shared runtime is missing")
+    migrations = [rel for rel in files if rel.startswith(API_MIGRATIONS + "/")]
+    if not migrations:
+        problems.append(f"{API_MIGRATIONS}/: at least one D1 migration is required")
+    problems += [f"{rel}: migrations are named like 0001_name.sql, directly in {API_MIGRATIONS}/"
+                 for rel in migrations if not MIGRATION_NAME.match(rel[len(API_MIGRATIONS) + 1:])]
+    if len(files) > MAX_API_FILES:
+        problems.append(f"more than {MAX_API_FILES} files")
+    if problems:
+        raise GuardError(f"{src.name}/ is not deployable:\n  " + "\n  ".join(sorted(problems)))
+    return sorted(files)
+
+
+def bundle_api(app: Path, src: Path, dest: Path, sha: str) -> str:
+    """Copy the shared runtime next to the app's declaration; return the bundle digest ('' = no API declared).
+
+    Built once per release and reused by every environment, like the site.
+    """
+    if not SHA.match(sha):
+        raise GuardError("sha must be a full 40-character commit id")
+    if site_declares_api(app) is None:
+        return ""
+    files = api_runtime_files(src)
+    if dest.exists() and any(dest.iterdir()):
+        raise GuardError(f"{dest} must be empty")
+    for rel in files:
+        target = dest / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src / rel, target, follow_symlinks=False)
+    shutil.copyfile(app / SERVICE_FILE, dest / SERVICE_FILE, follow_symlinks=False)
+    (dest / API_VERSION_FILE).write_text(json.dumps({"sha": sha}) + "\n", encoding="utf-8")
+    return tree_digest(dest)
+
+
+def bundle_migrations(api: Path) -> list[str]:
+    return sorted(path.name for path in (api / API_MIGRATIONS).glob("*.sql"))
+
+
+def verify_api_bundle(api: Path, site: Path, sha: str, api_digest: str) -> dict:
+    """The bundle is the one built for this commit and belongs to this site. Returns the declaration."""
+    if not api_digest or tree_digest(api) != api_digest:
+        raise GuardError("the API bundle to deploy is not the staged artifact (digest mismatch)")
+    try:
+        staged = json.loads((api / API_VERSION_FILE).read_text(encoding="utf-8")).get("sha")
+    except (OSError, ValueError, AttributeError):
+        staged = None
+    if staged != sha:
+        raise GuardError("the API bundle was built for a different commit")
+    declared = site_declares_api(site)
+    if declared is None:
+        raise GuardError("the site does not declare the government API; no API is deployed for it")
+    if (api / SERVICE_FILE).read_bytes() != (site / SERVICE_FILE).read_bytes():
+        raise GuardError("the API bundle and the site carry different declarations")
+    if not (api / API_ENTRY).is_file() or not (api / API_SMOKE).is_file() or not bundle_migrations(api):
+        raise GuardError("the API bundle is incomplete")
+    return declared
+
+
+def api_deploy_token(env: Mapping[str, str]) -> str:
+    return next((env[name] for name in API_DEPLOY_TOKENS if env.get(name, "").strip()), "")
+
+
+def load_api_target(env: Mapping[str, str], name: str) -> ApiTarget:
+    """The API settings of one environment, or GuardError. Read only for an app that declares the API.
+
+    Missing values say "not possible yet" (provisioning is a separate step,
+    done by the administrator); wrong values are errors of their own.
+    """
+    if name not in API_WORKERS:
+        raise GuardError(f"unknown environment: {name}")
+    missing = [var for var in (*API_VARS, *API_TOKENS) if not env.get(var, "").strip()]
+    if not api_deploy_token(env):
+        missing.append(" or ".join(API_DEPLOY_TOKENS))
+    if missing:
+        raise GuardError("a release was requested but is not possible yet: the app declares the government API and "
+                         f"the {name} environment has no value for " + ", ".join(missing)
+                         + f". Nothing was deployed to {name}")
+    worker, url, database_id = (env[var].strip() for var in API_VARS)
+    if worker != API_WORKERS[name]:
+        raise GuardError(f"GOV_API_WORKER of {name} must be {API_WORKERS[name]}")
+    if not D1_ID.match(database_id):
+        raise GuardError("GOV_D1_DATABASE_ID must be the id of the D1 database (lower-case UUID)")
+    try:
+        host = site_host(url)
+    except GuardError as error:
+        raise GuardError(f"GOV_API_URL: {error}") from None
+    pages = set()
+    for other in (DEV, PRODUCTION):
+        try:
+            pages.add(site_host(env.get(target_vars(other)[1], "")))
+        except GuardError:
+            pass
+    # Only the Worker's canonical address: it is the one wrangler reports for the deployment made with this
+    # job's own Cloudflare credentials (deployed_worker_url), so the resident tokens can be bound to it.
+    if host in pages or not host.endswith(".workers.dev") or host.count(".") != 3 or host.split(".")[0] != worker:
+        raise GuardError(f"GOV_API_URL of {name} must be https://{worker}.<account subdomain>.workers.dev")
+    tokens = [env[var] for var in API_TOKENS]
+    if not all(DEMO_TOKEN.match(token) for token in tokens):
+        raise GuardError(" and ".join(API_TOKENS) + " must be 32 to 256 printable ASCII characters without spaces")
+    others = {env.get(var, "") for var in ("CLOUDFLARE_API_TOKEN", "GOV_API_DEPLOY_TOKEN", "CF_ACCESS_CLIENT_SECRET")}
+    if tokens[0] == tokens[1] or others & set(tokens):
+        raise GuardError(" and ".join(API_TOKENS) + " must be two different values used for nothing else")
+    return ApiTarget(name, worker, url.strip().rstrip("/"), database_id)
+
+
+def wrangler_config(target: ApiTarget, sha: str, service_config: str) -> dict:
+    """The whole wrangler configuration: nothing of it is read from the repository.
+
+    Secrets are not in it. The Worker's GOV_DEMO_AGENT_TOKEN_A/B are set once
+    on the Worker by the administrator and survive every deploy.
+    """
+    return {
+        "name": target.worker,
+        "main": f"api/{API_ENTRY}",
+        "compatibility_date": COMPATIBILITY_DATE,
+        "workers_dev": True,
+        "send_metrics": False,
+        "vars": {"RELEASE_SHA": sha, "SERVICE_CONFIG": service_config},
+        "d1_databases": [{"binding": D1_BINDING, "database_name": target.worker, "database_id": target.database_id,
+                          "migrations_dir": f"api/{API_MIGRATIONS}"}],
+    }
+
+
+def api_child_env(env: Mapping[str, str], token: str) -> dict[str, str]:
+    """Environment of wrangler for the API: the deploy token and nothing else that is secret."""
+    child = {k: v for k, v in env.items() if not k.startswith(("CF_ACCESS_", "GOV_"))}
+    child.update(CLOUDFLARE_API_TOKEN=token, WRANGLER_SEND_METRICS="false", CI="true")
+    return child
+
+
+def run_api_wrangler(args: list[str], cwd: Path, env: Mapping[str, str]) -> str:
+    """One pinned wrangler command in the prepared directory. Returns its standard output."""
+    proc = subprocess.run(["npx", "--yes", WRANGLER, *args], cwd=cwd, env=dict(env),
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    print(proc.stdout)
+    print(proc.stderr, file=sys.stderr)
+    if proc.returncode != 0:
+        raise GuardError(f"wrangler {' '.join(args[:3])} failed (exit {proc.returncode})")
+    return proc.stdout
+
+
+def deployed_worker_url(log_text: str, target: ApiTarget) -> str:
+    """The address wrangler reports for the Worker it just deployed; it must be the configured one.
+
+    This is what ties GOV_API_URL to the deployment made with this job's own
+    Cloudflare credentials. A URL in another account, or one that merely
+    carries the Worker's name, is not reported by that deployment, so nothing
+    with a credential (the smoke client) is ever sent to it.
+    """
+    urls = sorted(set(WORKERS_DEV_URL.findall(log_text)))
+    if urls != [target.url]:
+        raise GuardError(f"GOV_API_URL of {target.name} is not the address wrangler reported for the deployed "
+                         f"Worker (reported: {len(urls)}); the smoke client was not run")
+    return urls[0]
+
+
+def redact(text: str, secrets: tuple[str, ...]) -> str:
+    for secret in secrets:
+        if secret:
+            text = text.replace(secret, "***")
+    return text
+
+
+def api_health(target: ApiTarget, sha: str, fetch: Fetch = http_get, secrets: tuple[str, ...] = (),
+               procedures: list[str] | None = None) -> tuple[bool, str]:
+    """(the API is healthy for exactly this commit, detail). Sent without any credential, redirects not followed.
+
+    Healthy is the Worker's own judgement (`ok`: release, declaration, resident
+    tokens and database all in place) plus what this release can compare: the
+    commit, the applied D1 schema being the one this code expects, and the
+    declared procedures. Only the names of failing checks are reported.
+    """
+    try:
+        status, _, body = fetch(f"https://{target.host}{HEALTH_PATH}")
+    except (urllib.error.URLError, OSError) as error:
+        return False, f"request failed: {type(error).__name__}"
+    text = body.decode("utf-8", errors="replace")
+    if any(secret and secret in text for secret in secrets):
+        raise GuardError(f"{HEALTH_PATH} of {target.name} answers with a credential")
+    try:
+        data = json.loads(text)
+        checks = data.get("checks")
+    except (ValueError, AttributeError):
+        return False, f"HTTP {status}, {HEALTH_PATH} is not the expected JSON"
+    if not isinstance(checks, dict):
+        return False, f"HTTP {status}, {HEALTH_PATH} is not the expected JSON"
+    failing = sorted(str(name)[:40] for name, passed in checks.items() if passed is not True)
+    if status != 200 or data.get("ok") is not True or failing:
+        return False, f"HTTP {status}, not healthy" + (": " + ", ".join(failing[:8]) if failing else "")
+    if data.get("sha") != sha:
+        return False, f"{HEALTH_PATH} does not report this commit"
+    schema = data.get("schema_version")
+    if (type(schema) is not int or schema != data.get("expected_schema_version")
+            or checks.get("database") is not True):
+        return False, "the D1 schema is not the one this commit expects (migrations)"
+    if procedures is not None and data.get("procedures") != procedures:
+        return False, "the API does not offer exactly the declared procedures"
+    return True, f"serves {sha}, schema {schema}"
+
+
+def probe_api(target: ApiTarget, sha: str, fetch: Fetch = http_get, sleep: Sleep = time.sleep,
+              attempts: int = 6, delay: float = 10.0, secrets: tuple[str, ...] = (),
+              procedures: list[str] | None = None) -> None:
+    detail = "no attempt made"
+    for attempt in range(attempts):
+        if attempt:
+            sleep(delay)
+        ok, detail = api_health(target, sha, fetch, secrets, procedures)
+        if ok:
+            return
+    raise GuardError(f"the government API of {target.name} is not healthy for {sha[:12]}: {detail}")
+
+
+def run_smoke(api: Path, target: ApiTarget, sha: str, env: Mapping[str, str]) -> None:
+    """Run the runtime's own smoke client against one environment.
+
+    It is the bundled gov_api/smoke.mjs, given only: the URL of this
+    environment (already shown to serve this commit, so the two resident
+    tokens go to that origin only), the two tokens, the commit and the
+    declaration it must find offered.
+    """
+    tokens = tuple(env.get(var, "") for var in API_TOKENS)
+    child = {"PATH": env.get("PATH", ""), "HOME": env.get("HOME", ""), "GOV_API_URL": target.url,
+             "RELEASE_SHA": sha, "SERVICE_CONFIG": service_config_text(api / SERVICE_FILE),
+             **dict(zip(API_TOKENS, tokens))}
+    try:
+        proc = subprocess.run(["node", API_SMOKE], cwd=api, env=child, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True, timeout=SMOKE_TIMEOUT)
+    except FileNotFoundError:
+        raise GuardError("node is required for the API smoke client") from None
+    except subprocess.TimeoutExpired:
+        raise GuardError(f"the API smoke client did not finish on {target.name} in {SMOKE_TIMEOUT} seconds") from None
+    print(redact(proc.stdout or "", tokens)[-6000:])
+    if proc.returncode != 0:
+        raise GuardError(f"the API smoke client failed on {target.name} (exit {proc.returncode})")
+
+
+ApiWrangler = Callable[[list[str], Path, Mapping[str, str]], str]
+Smoke = Callable[[Path, ApiTarget, str, Mapping[str, str]], None]
+
+
+def check_api_result(result: object, name: str, sha: str, digest: str) -> str:
+    """The proof of one environment's API deployment for this commit and site. Returns the bundle digest."""
+    if not isinstance(result, Mapping) or result.get("version") != 1:
+        raise GuardError(f"the site declares the government API, which was not deployed and proven on {name}")
+    if result.get("environment") != name:
+        raise GuardError("the API proof is from a different environment")
+    if result.get("sha") != sha or result.get("digest") != digest:
+        raise GuardError("the API proof is for a different commit or site")
+    api_digest, migrations = result.get("api_digest"), result.get("migrations")
+    if (not isinstance(api_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", api_digest)
+            or result.get("worker") != API_WORKERS[name] or not D1_ID.match(str(result.get("database_id")))
+            or not isinstance(migrations, list) or not migrations
+            or result.get("health") != "verified" or result.get("smoke") != "passed"):
+        raise GuardError(f"the API proof of {name} is incomplete: migrations, commit-bound health and the smoke "
+                         "client are all required")
+    try:
+        site_host(str(result.get("url")))
+    except GuardError:
+        raise GuardError("the API proof names no valid URL") from None
+    return api_digest
+
+
+def deploy_api(env: Mapping[str, str], name: str, api: Path, site: Path, sha: str, digest: str, api_digest: str,
+               verdict: Mapping[str, Any] | None = None, prs: list[int] | None = None,
+               wrangler: ApiWrangler = run_api_wrangler, smoke: Smoke = run_smoke,
+               fetch: Fetch = http_get, sleep: Sleep = time.sleep) -> dict:
+    """Migrate, deploy and prove the government API of one environment.
+
+    Order: every check that needs no network -> D1 migrations -> Worker ->
+    wrangler must report the configured URL as the deployed Worker's address ->
+    /health (no credential sent): healthy, this commit, the D1 schema this code
+    expects, the declared procedures -> the smoke client with the two resident
+    tokens (real reads and writes) -> /health again. Production additionally
+    needs the dev verdict for this very bundle, and must be a different Worker,
+    URL and database than dev.
+    """
+    if name not in ENV_PREFIX:
+        raise GuardError(f"unknown environment: {name}")
+    if not SHA.match(sha):
+        raise GuardError("sha must be a full 40-character commit id")
+    targets = load_config(env, (DEV, PRODUCTION) if name == PRODUCTION else (DEV,))
+    target = load_api_target(env, name)
+    verify_site(site, sha, digest)
+    declared = verify_api_bundle(api, site, sha, api_digest)
+    if name == PRODUCTION:
+        authorize_production(verdict, sha, prs or [], digest, targets[DEV], api_digest)
+        proven = (verdict or {}).get("api") or {}
+        if (proven.get("worker") == target.worker or proven.get("database_id") == target.database_id
+                or site_host(str(proven.get("url"))) == target.host):
+            raise GuardError("production must use a different Worker, URL and D1 database than dev")
+    staged = bundle_migrations(api)
+    procedures = list(declared["procedures"])
+    tokens = tuple(env[var] for var in API_TOKENS)
+    child = api_child_env(env, api_deploy_token(env))
+    with tempfile.TemporaryDirectory() as work_dir:
+        # Nothing but the verified bundle and the generated configuration is in wrangler's reach.
+        work = Path(work_dir)
+        shutil.copytree(api, work / "api")
+        config = wrangler_config(target, sha, service_config_text(api / SERVICE_FILE))
+        (work / "wrangler.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+        wrangler(["d1", "migrations", "apply", target.worker, "--remote", "--config", "wrangler.json"], work, child)
+        deployed_worker_url(wrangler(["deploy", "--config", "wrangler.json"], work, child), target)
+    probe_api(target, sha, fetch, sleep, secrets=tokens, procedures=procedures)
+    smoke(api, target, sha, env)
+    probe_api(target, sha, fetch, sleep, attempts=1, secrets=tokens, procedures=procedures)
+    return {"version": 1, "environment": name, "sha": sha, "digest": digest, "api_digest": api_digest,
+            "worker": target.worker, "url": target.url, "database_id": target.database_id,
+            "procedures": procedures, "migrations": staged, "health": "verified", "smoke": "passed"}
+
+
 # ------------------------------------------------------- dev verification
 
 
-def run_check(target: Target, check: Mapping[str, Any], token: AccessToken, fetch: Fetch) -> dict:
+def run_check(target: Target, check: Mapping[str, Any], token: AccessToken, fetch: Fetch,
+              api: Mapping[str, Any] | None = None) -> dict:
+    if check == API_CHECK:  # proven by the `api` step of this run; nothing about it is read from the page
+        return {"name": check["name"], "path": "(government API)", "api": True, "ok": api is not None,
+                "detail": "" if api is not None else "the government API was not deployed and proven on dev"}
     result = {"name": check["name"], "path": check["path"], "expected_status": check["status"],
               "status": None, "missing": [], "ok": False, "detail": ""}
     try:
@@ -967,18 +1472,22 @@ def run_check(target: Target, check: Mapping[str, Any], token: AccessToken, fetc
 
 def verify_release(target: Target, sha: str, digest: str, prs: list[int], checks_dir: Path,
                    token: AccessToken | None, fetch: Fetch = http_get, sleep: Sleep = time.sleep,
-                   attempts: int = 6, delay: float = 10.0) -> dict:
+                   attempts: int = 6, delay: float = 10.0, api: Mapping[str, Any] | None = None) -> dict:
     """Check every selected PR against the live dev site. Never raises for a failed check.
 
     The verdict is 'verified' only if dev served this commit before and after
-    the checks, every PR has declared checks, and every check passed.
+    the checks, every PR has declared checks, and every check passed. `api` is
+    the proven API deployment of dev (check_api_result) when the app declares
+    one: it is recorded in the verdict and must still answer for this commit.
     """
     verdict: dict[str, Any] = {"version": 1, "sha": sha, "digest": digest, "dev_url": target.url,
                                "prs": list(prs), "results": [], "verified": False, "reason": ""}
+    if api is not None:
+        verdict["api"] = dict(api)
     declared: dict[int, list[dict]] = {}
     for number in prs:
         try:
-            declared[number] = load_checks(checks_dir, number)
+            declared[number] = load_checks(checks_dir, number, resolved=True)
         except GuardError as error:
             verdict["results"].append({"pr": number, "status": "undefined", "detail": str(error), "checks": []})
     if not prs:
@@ -998,14 +1507,18 @@ def verify_release(target: Target, sha: str, digest: str, prs: list[int], checks
         return verdict
 
     for number, checks in declared.items():
-        results = [run_check(target, check, token, fetch) for check in checks]
+        results = [run_check(target, check, token, fetch, api) for check in checks]
         status = "passed" if results and all(item["ok"] for item in results) else "failed"
         verdict["results"].append({"pr": number, "status": status, "detail": "", "checks": results})
     verdict["results"].sort(key=lambda item: item["pr"])
 
     served, detail = served_sha(target, token, fetch)
+    api_ok, api_detail = (True, "") if api is None else api_health(
+        ApiTarget(DEV, str(api.get("worker")), str(api.get("url")), str(api.get("database_id"))), sha, fetch)
     if served != sha:
         verdict["reason"] = f"dev changed during the verification ({detail}); the results are void"
+    elif not api_ok:
+        verdict["reason"] = f"dev changed during the verification (API: {api_detail}); the results are void"
     elif all(item["status"] == "passed" for item in verdict["results"]) and len(verdict["results"]) == len(prs):
         verdict["verified"] = True
     else:
@@ -1015,8 +1528,13 @@ def verify_release(target: Target, sha: str, digest: str, prs: list[int], checks
 
 
 def authorize_production(verdict: Mapping[str, Any] | None, sha: str, prs: list[int], digest: str,
-                         dev: Target) -> None:
-    """Production is only reachable with a verdict for exactly this release."""
+                         dev: Target, api_digest: str = "") -> None:
+    """Production is only reachable with a verdict for exactly this release.
+
+    `api_digest`: the API bundle of a site that declares the government API.
+    Then the verdict must also hold dev's proven API deployment of that bundle;
+    a verdict about an API the site does not declare is refused as well.
+    """
     if not isinstance(verdict, Mapping) or verdict.get("version") != 1:
         raise GuardError("production needs the verdict of the dev verification")
     if verdict.get("verified") is not True:
@@ -1036,6 +1554,17 @@ def authorize_production(verdict: Mapping[str, Any] | None, sha: str, prs: list[
         checks = item.get("checks")
         if item.get("status") != "passed" or not checks or not all(check.get("ok") is True for check in checks):
             raise GuardError(f"#{item.get('pr')} was not verified on dev")
+    if not api_digest and any(check.get("api") for item in results for check in item["checks"]):
+        raise GuardError("the verdict rests on a government API that this site does not declare")
+    if api_digest:
+        try:
+            proven = check_api_result(verdict.get("api"), DEV, sha, digest)
+        except GuardError as error:
+            raise GuardError(f"the government API was not verified on dev: {error}") from None
+        if proven != api_digest:
+            raise GuardError("the verdict is for a different API bundle")
+    elif verdict.get("api") is not None:
+        raise GuardError("the verdict covers a government API that this site does not declare")
 
 
 # ---------------------------------------------------------------------- CLI
@@ -1057,7 +1586,7 @@ def cmd_plan(args: argparse.Namespace) -> None:
 def cmd_candidate(args: argparse.Namespace) -> None:
     try:
         info = check_release_candidate(Repo(args.repo, Path.cwd()), args.sha, required_check(os.environ),
-                                       Path(args.checks_dir))
+                                       Path(args.checks_dir), Path(args.app))
     except Skip as skip:
         emit_output(mode="skipped")
         report_idle("skipped", [str(skip)])
@@ -1084,6 +1613,41 @@ def cmd_stage(args: argparse.Namespace) -> None:
     summarize(f"Staged `{args.src}/` only. Site digest `{digest}`.")
 
 
+def cmd_bundle_api(args: argparse.Namespace) -> None:
+    dest = Path(args.dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    api_digest = bundle_api(Path(args.app), Path(args.src), dest, args.sha)
+    emit_output(api="true" if api_digest else "false", api_digest=api_digest)
+    if api_digest:
+        declared = site_declares_api(Path(args.app)) or {}
+        summarize(f"`{args.app}/{SERVICE_FILE}` declares the government API "
+                  f"({', '.join(f'`{p}`' for p in declared.get('procedures', []))}). "
+                  f"Bundled `{args.src}/` once. API bundle digest `{api_digest}`.")
+    else:
+        print(f"{args.app}/{SERVICE_FILE} does not exist: a static site, no API is bundled or deployed")
+
+
+def cmd_api(args: argparse.Namespace) -> None:
+    verdict = _read_json(args.verdict) if args.verdict else None
+    prs = parse_prs(args.prs) if args.env == PRODUCTION else None
+    result = deploy_api(os.environ, args.env, Path(args.api), Path(args.site), args.sha, args.digest,
+                        args.api_digest, verdict=verdict, prs=prs)
+    Path(args.out).write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    emit_output(api_url=result["url"])
+    summarize(
+        f"### Government API on `{result['environment']}`\n\n"
+        "| Item | Value |\n|---|---|\n"
+        f"| Commit | `{result['sha']}` |\n"
+        f"| API bundle digest | `{result['api_digest']}` |\n"
+        f"| Worker / D1 | `{result['worker']}` |\n"
+        f"| URL | {result['url']} |\n"
+        f"| Procedures | {cell(', '.join(result['procedures']))} |\n"
+        f"| D1 migrations of this commit | {len(result['migrations'])} applied; schema confirmed by `/health` |\n"
+        f"| `/health`: healthy, this commit, declared procedures | {result['health']} |\n"
+        f"| Smoke client (two residents, persistence) | {result['smoke']} |"
+    )
+
+
 def _read_json(path: str) -> Any:
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
@@ -1091,12 +1655,18 @@ def _read_json(path: str) -> Any:
         raise GuardError(f"cannot read {path}") from None
 
 
+def _read_optional(path: str) -> Any:
+    """The API proof of this job, or None when the `api` step did not run (a static site)."""
+    return _read_json(path) if path and Path(path).exists() else None
+
+
 def cmd_deploy(args: argparse.Namespace) -> None:
     verdict = _read_json(args.verdict) if args.verdict else None
     prs = parse_prs(args.prs) if args.env == PRODUCTION else None
     result = deploy_site(os.environ, args.env, Path(args.site), args.sha, args.digest,
                          verdict=verdict, prs=prs, require_content=args.require_content,
-                         wrangler=run_wrangler, fetch=http_get, sleep=time.sleep)
+                         wrangler=run_wrangler, fetch=http_get, sleep=time.sleep,
+                         api_result=_read_optional(args.api_result))
     emit_output(url=result["url"], deployment_url=result["deployment_url"])
     summarize(
         f"### Deployed to `{result['environment']}`\n\n"
@@ -1113,8 +1683,13 @@ def cmd_deploy(args: argparse.Namespace) -> None:
 def cmd_verify(args: argparse.Namespace) -> None:
     target = load_config(os.environ, (DEV,))[DEV]
     prs = parse_prs(args.prs)
+    api = None
+    if args.api_digest:  # the candidate bundled an API: its proof on dev is part of the verdict
+        api = _read_optional(args.api_result)
+        if check_api_result(api, DEV, args.sha, args.digest) != args.api_digest:
+            raise GuardError("the API proof is for a different API bundle")
     verdict = verify_release(target, args.sha, args.digest, prs, Path(args.checks_dir),
-                             AccessToken.from_env(os.environ), fetch=http_get, sleep=time.sleep)
+                             AccessToken.from_env(os.environ), fetch=http_get, sleep=time.sleep, api=api)
     Path(args.out).write_text(json.dumps(verdict, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     rows = []
     for item in verdict["results"]:
@@ -1124,6 +1699,9 @@ def cmd_verify(args: argparse.Namespace) -> None:
             outcome = "ok" if check["ok"] else "NG " + check["detail"]
             rows.append(f"| #{item['pr']} | {item['status']} | {cell(check['name'])} (`{check['path']}`) "
                         f"| {cell(outcome)} |")
+    if api:
+        rows.append(f"| API | proven | migrations {len(api['migrations'])}, `/health`, smoke client "
+                    f"(`{api['api_digest'][:12]}`) | ok |")
     summarize(
         f"### Verification on dev: {'verified' if verdict['verified'] else 'NOT verified'}\n\n"
         f"Commit `{args.sha}` on {target.url}\n\n"
@@ -1149,6 +1727,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--sha", required=True)
     p.add_argument("--checks-dir", default=CHECKS_DIR)
     p.add_argument("--out-checks", required=True)
+    p.add_argument("--app", default="app")
     p.set_defaults(func=cmd_candidate)
 
     p = sub.add_parser("stage")
@@ -1156,6 +1735,25 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dest", required=True)
     p.add_argument("--sha", required=True)
     p.set_defaults(func=cmd_stage)
+
+    p = sub.add_parser("bundle-api")
+    p.add_argument("--app", default="app")
+    p.add_argument("--src", default=API_SOURCE)
+    p.add_argument("--dest", required=True)
+    p.add_argument("--sha", required=True)
+    p.set_defaults(func=cmd_bundle_api)
+
+    p = sub.add_parser("api")
+    p.add_argument("--env", required=True, choices=(DEV, PRODUCTION))
+    p.add_argument("--api", required=True)
+    p.add_argument("--site", required=True)
+    p.add_argument("--sha", required=True)
+    p.add_argument("--digest", required=True)
+    p.add_argument("--api-digest", required=True)
+    p.add_argument("--verdict")
+    p.add_argument("--prs", default="")
+    p.add_argument("--out", required=True)
+    p.set_defaults(func=cmd_api)
 
     p = sub.add_parser("deploy")
     p.add_argument("--env", required=True, choices=(DEV, PRODUCTION))
@@ -1165,6 +1763,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--verdict")
     p.add_argument("--prs", default="")
     p.add_argument("--require-content", action="store_true")
+    p.add_argument("--api-result", default="", help="proof written by `api` for this environment (API apps only)")
     p.set_defaults(func=cmd_deploy)
 
     p = sub.add_parser("verify")
@@ -1173,6 +1772,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--prs", required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--checks-dir", default=CHECKS_DIR)
+    p.add_argument("--api-digest", default="", help="digest of the API bundle ('' for a static site)")
+    p.add_argument("--api-result", default="", help="proof written by `api --env dev`")
     p.set_defaults(func=cmd_verify)
     return parser
 

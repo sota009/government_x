@@ -70,6 +70,21 @@ python3 -m runner release --repo sota009/government_x --issue 12
 
 確認だけなら `python3 -m runner parse-issue <本文の md ファイル>`。
 
+## 行政手続き API の宣言（`app/service.json`）
+
+生成するアプリが行政手続き API（共通ランタイム `gov_api/`）を使うかどうかは、Issue の本文にある機械可読の行だけで決まります。自由記述からは推測しません。
+
+| Issue の行（受付 `intake/` が書く） | 意味 |
+|---|---|
+| `<!-- intake-capabilities-v1:citizen-agent-mcp -->`（ほかの ID と並んでよい） | API を選択。受付フォーム（#37）の最終行 `Capabilities: citizen-agent-mcp`、または受付が要求文から判定した結果 |
+| `<!-- intake-agent-procedures-v1:move-in,childbirth -->` | 要求が求める手続き。あるときは宣言の `procedures` がちょうどこれと一致すること |
+
+- 選択されているとき：モデルへの固定の指示に宣言の書き方を加え、出力に `app/service.json`（`{"version": 1, "procedures": [...]}`、ID は `move-in` と `childbirth`）がなければ、ローカル固定テストの指摘として失敗にし、PR を作りません（CI 失敗後の修正ループ `repair/` も同じ検査を通します）。形が違う、手続きが足りない・多い場合も同じです。静的な画面だけで要求を満たしたことにはしません。
+- 選択されていないとき：`app/service.json` の作成・変更は指摘になります。アプリが自分で API を有効にすることはできません。
+- 行が定型でない（行の途中にある、2回ある、未知の ID など）ときは、着手前に Issue の形式エラーで止まります。
+- 宣言の形の検証は `gov_api/contract.py` の1か所です。`runner/service_contract.py` はそれを呼び、経路の読み取りとファイルとしての検査（バイト数、UTF-8、通常ファイル）だけを足します。修正ループ（`repair/`）、レビュー担当への入力（`reviewer/`）、CI（`ci/site_check.py`）、リリース（`deploy/release.py`）も同じモジュールを使います。
+- API の実装・接続先・トークンは `app/` に書きません。書けるのは従来どおり `app/` の下だけで、配備は `deploy/README.md` のとおりリリースが行います。
+
 ## 多重着手を防ぐしくみ
 
 1. Issue の現在の担当・ラベル・完了条件を表示し、運用者に確認する。ほかの人が担当になっていれば、ここで止まる。
