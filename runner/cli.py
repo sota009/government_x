@@ -47,6 +47,8 @@ def build_parser():
     run.add_argument("--timeout", type=int, default=900)
     run.add_argument("--model-output", default="", help="claude を呼ばず、保存済みの出力 JSON を使う")
     run.add_argument("--extra-instructions", default="", help="運用者が用意した追加規則のファイル")
+    run.add_argument("--lessons", default="auto",
+                     help="障害から学んだ再発防止のファイル。既定は resilience の保存先、none で無効")
     run.add_argument("--result-json", default="", help="結果を JSON で書き出すパス")
     run.add_argument("--keep-workdir", action="store_true")
 
@@ -78,7 +80,15 @@ def _config(args):
     if getattr(args, "extra_instructions", ""):
         with open(args.extra_instructions, encoding="utf-8") as fh:
             extra = fh.read()
+    lessons = getattr(args, "lessons", "none")
+    if lessons == "auto" and not args.offline:
+        try:
+            from resilience.lessons import default_path
+            lessons = default_path(args.repo)
+        except ImportError:
+            lessons = "none"
     return Config(
+        lessons_file="" if lessons in ("none", "auto") else lessons,
         repo=args.repo,
         issue_number=args.issue,
         remote_url=remote,

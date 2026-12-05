@@ -78,6 +78,11 @@ ACCEPTANCE_LINE = re.compile(
     r"トップページのHTMLに「([^「」]+)」がそのまま書かれ、画面に表示される。?\s*$"
 )
 
+# An incident issue of resilience/ (line 1) and the pull requests it repairs (line 2).
+INCIDENT_LINE = re.compile(r"^<!-- factory-incident v=1 key=[0-9a-f]{12} class=app workflow=[a-z0-9-]{1,40} "
+                           r"run=\d{1,15} sha=[0-9a-f]{40} -->$")
+REPAIR_LINE = re.compile(r"^<!-- factory-repairs prs=(\d{1,7}(?:,\d{1,7}){0,9}) -->$")
+
 _ISSUE_LIST = r"\b[:\s]+((?:#\d+)(?:\s*(?:,|and)?\s*#\d+)*)"
 _CLOSING = r"close[sd]?|fix(?:e[sd])?|resolve[sd]?"
 ISSUE_REF = re.compile(rf"\b(?:{_CLOSING}|refs?){_ISSUE_LIST}", re.IGNORECASE)
@@ -470,7 +475,8 @@ def check_release_candidate(repo: Repo, sha: str, required: str, checks_dir: Pat
         raise Skip(f"not released until CI has succeeded on main: {error}") from None
 
     records, problems = [], []
-    for number, pull in collect_pulls(repo, base, sha).items():
+    pulls = collect_pulls(repo, base, sha)
+    for number, pull in pulls.items():
         try:
             merge_sha = str(pull["merge_commit_sha"])
             if not repo.is_ancestor(merge_sha, sha):
@@ -483,7 +489,15 @@ def check_release_candidate(repo: Repo, sha: str, required: str, checks_dir: Pat
             problems.append(f"#{number}: {error}")
     if problems:
         raise GuardError("release blocked:\n  " + "\n  ".join(problems))
-    check_own_checks({record["number"]: record["checks"] for record in records})
+    declared = {record["number"]: record["checks"] for record in records}
+    try:
+        check_own_checks(declared)
+    except GuardError:
+        # Only now are repair links read: a release that passes without them never depends on them.
+        repairs = {number: repair_targets(repo, pull) for number, pull in pulls.items()}
+        if not any(repairs.values()):
+            raise
+        check_own_checks(declared, repairs)
     return {"sha": sha, "base": base or "", "prs": records}
 
 
@@ -595,16 +609,53 @@ def resolve_checks(repo: Repo, checks_dir: Path, pull: Mapping[str, Any]) -> tup
     return checks, "issue " + ", ".join(f"#{n}" for n in issues)
 
 
-def check_own_checks(declared: Mapping[int, list[dict]]) -> None:
+def repair_targets(repo: Repo, pull: Mapping[str, Any]) -> list[int]:
+    """The pull requests whose behaviour this one restores, or [].
+
+    A repair closes exactly one incident issue (resilience/): line 1 is the
+    incident marker, line 2 names the pull requests. The statement is trusted
+    like an acceptance line: written by a member of the repository, before the
+    pull request existed. Anything else is not a repair.
+    """
+    issues = referenced_issues(f"{pull.get('title', '')}\n{pull.get('body') or ''}", CLOSING_REF)
+    if len(issues) != 1:
+        return []
+    try:
+        issue = repo.api(f"issues/{issues[0]}")
+    except GuardError:
+        return []
+    created, opened = str(issue.get("created_at") or ""), str(pull.get("created_at") or "")
+    if ("pull_request" in issue or issue.get("author_association") not in TRUSTED_ASSOCIATIONS
+            or not created or not opened or created >= opened):
+        return []
+    lines = (issue.get("body") or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    match = REPAIR_LINE.match(lines[1].strip()) if len(lines) > 1 and INCIDENT_LINE.match(lines[0].strip()) else None
+    return sorted({int(number) for number in match.group(1).split(",")}) if match else []
+
+
+def check_own_checks(declared: Mapping[int, list[dict]], repairs: Mapping[int, list[int]] | None = None) -> None:
     """Pull requests may share assertions, but each needs at least one of its own.
 
     A PR whose every check is also required of another PR of the release has
     not been verified on its own behaviour.
+
+    A repair (`repairs`: number -> the pull requests it restores) has no
+    behaviour of its own to show: it is verified against what those pull
+    requests must show. It is left out of this comparison only if every one of
+    them is in this release, was opened before it, and the repair is checked
+    for nothing they are not checked for. Its checks still run on dev.
     """
     keys = {number: {(check["path"], check["status"], tuple(sorted(check["contains"]))) for check in checks}
             for number, checks in declared.items()}
+    linked = {
+        number for number, targets in (repairs or {}).items()
+        if number in keys and targets and all(target in keys and target < number for target in targets)
+        and keys[number] <= set().union(*(keys[target] for target in targets))
+    }
     for number, own in keys.items():
-        others = set().union(*(other for n, other in keys.items() if n != number))
+        if number in linked:
+            continue
+        others = set().union(*(other for n, other in keys.items() if n != number and n not in linked))
         if not own - others:
             raise GuardError(
                 f"#{number} has no check of its own (every check is shared with another pull request)"
