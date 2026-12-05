@@ -50,6 +50,13 @@ class PromptTest(unittest.TestCase):
         system, _ = build_prompts(7, "t", spec, [], "個人情報をログに出さない")
         self.assertIn("個人情報をログに出さない", system)
 
+    def test_no_mandatory_disclaimer_and_deletions_are_respected(self):
+        system, _ = build_prompts(7, "t", parse_issue_body(ISSUE_BODY), [])
+        self.assertNotIn("架空であることを画面に明示", system)
+        self.assertIn("実在の個人・団体の情報、認証情報、秘密は書かない", system)
+        self.assertIn("Issue が明示的に求めた場合だけ書く", system)
+        self.assertIn("Issue が削除を求めた文言や要素は取り除く", system)
+
 
 class EnvTest(unittest.TestCase):
     def test_tokens_are_not_passed_to_the_model_process(self):
