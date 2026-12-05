@@ -56,7 +56,9 @@ class ServerTest(unittest.TestCase):
         status, html, headers = self.request("GET", "/")
         self.assertEqual(status, 200)
         self.assertIn('<html lang="ja">', html)
-        self.assertIn("公開してよい開発要求だけ", html)
+        self.assertIn("公開してよい内容です", html)
+        for needed in ('<label for="text">', 'id="public_ok"', 'role="alert"', 'aria-live="polite"', 'id="create"'):
+            self.assertIn(needed, html)
         self.assertNotIn("http://", html)
         self.assertNotIn("https://", html)  # 外部の資源を読み込まない
         self.assertIn("default-src 'none'", headers["Content-Security-Policy"])
