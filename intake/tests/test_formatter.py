@@ -9,6 +9,7 @@ from intake.formatter import (
     HEADING_GOAL,
     HEADING_SPEC,
     OUTPUT_SCHEMA,
+    SYSTEM_PROMPT,
     VERIFY_LINE,
     ClaudeFormatter,
     build_agent_env,
@@ -84,6 +85,15 @@ class VerifyTextTest(unittest.TestCase):
         body = render_issue_body(formatted, "a" * 24)
         self.assertIn("- [ ] トップページのHTMLに「出店は8店です」がそのまま書かれ、画面に表示される\n", body)
         self.assertIn("verify", OUTPUT_SCHEMA["required"])
+
+    def test_prompt_keeps_deleted_text_out_of_verify_and_adds_no_disclaimers(self):
+        self.assertIn("要求が削除を求めた文言は決して使わず", SYSTEM_PROMPT)
+        self.assertIn("変更後も表示される文言を使います", SYSTEM_PROMPT)
+        self.assertIn("要求に書かれていなければ足さない", SYSTEM_PROMPT)
+        self.assertIn("出力へ写しません", SYSTEM_PROMPT)  # 個人情報・資格情報の扱いは変えない
+        # 削除だけの要求でも、残す見出し1つで自動確認の行が作れる。
+        formatted = validate_formatted(dict(SAMPLE_FORMATTED, verify=["出店の一覧"]), need_verify=True)
+        self.assertEqual(formatted.done[-1], VERIFY_LINE.format("出店の一覧"))
 
     def test_stored_result_round_trips_without_adding_lines_twice(self):
         formatted = validate_formatted(MODEL_OUTPUT, need_verify=True)
