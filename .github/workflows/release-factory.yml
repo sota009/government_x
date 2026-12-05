@@ -33,7 +33,7 @@ jobs:
       contents: read
     environment:
       name: production
-      url: https://civicworks-factory.pages.dev
+      url: https://clearpath-factory.pages.dev
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
     steps:
