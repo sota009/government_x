@@ -33,6 +33,8 @@ from runner.errors import PreconditionError, RunnerError
 from runner.github import GitHubError
 from runner.issue_spec import parse_issue_body
 
+from factory_notifications.recovery import try_notify_handoff
+
 from . import acceptance, render
 from .classify import APP, EXTERNAL, FAILED, TRANSIENT, UNKNOWN, diagnose, idle_mode, reach, workflow_name
 from .lessons import lesson_ids, release_module
@@ -529,6 +531,11 @@ class Agent:
             }
             self.state.incidents[rid] = incident
             self._note("detected", incident, kind=APP, reason="repair-exhausted")
+            if not self.dry_run:
+                with contextlib.suppress(Exception):
+                    try_notify_handoff(repository=self.gh.repo, issue_number=issue["number"],
+                                       pr_number=marker["pr"], commit_sha=sha, gh=self.gh,
+                                       ledger=self.state.dir / "factory-notifications.sqlite")
             evidence = [f"repair:{issue['number']}:{n}" for n in range(1, max(1, len(attempts)) + 1)]
             incident["lessons"] = self._learn(incident, evidence)
             active = [i for i in incident["lessons"] if self.lessons.is_active(i)]

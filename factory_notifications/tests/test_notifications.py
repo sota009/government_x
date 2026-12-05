@@ -22,12 +22,28 @@ class NotificationTests(unittest.TestCase):
     def post(self, url, body):
         self.sent.append((url, json.loads(body)))
 
-    def test_message_has_event_and_all_canonical_links(self):
-        self.assertEqual(notify(self.event, WEBHOOK, self.ledger, post=self.post), Delivery.SENT)
-        text = self.sent[0][1]["text"]
-        self.assertIn("behavioral verification failed on dev", text)
-        for path in ("issues/28", "pull/31", "actions/runs/123", "commit/" + SHA):
-            self.assertIn("https://github.com/org/repo/" + path, text)
+    def test_three_kinds_format_messages_with_expected_github_links(self):
+        root = "https://github.com/org/repo/"
+        cases = (
+            (EventKind.RECOVERY_HANDOFF, (28,), (31,),
+             "Recovery agent took over after the repair limit",
+             ("issues/28", "pull/31", "actions/runs/42", "commit/" + SHA)),
+            (EventKind.DEV_VERIFICATION_FAILED, (), (4,),
+             "behavioral verification failed on dev",
+             ("pull/4", "actions/runs/123", "commit/" + SHA)),
+            (EventKind.PRODUCTION_DEPLOYED, (), (31,),
+             "production deployment completed",
+             ("pull/31", "actions/runs/123", "commit/" + SHA)),
+        )
+        for kind, issues, prs, phrase, paths in cases:
+            with self.subTest(kind=kind.value):
+                run_id = "42" if kind is EventKind.RECOVERY_HANDOFF else "123"
+                event = Event(kind, "org/repo", run_id, SHA, issues=issues, prs=prs)
+                self.assertEqual(notify(event, WEBHOOK, self.ledger, post=self.post), Delivery.SENT)
+                text = self.sent[-1][1]["text"]
+                self.assertIn(phrase, text)
+                for path in paths:
+                    self.assertIn(root + path, text)
 
     def test_each_kind_once_per_run_even_with_parallel_attempts(self):
         with ThreadPoolExecutor(max_workers=8) as pool:

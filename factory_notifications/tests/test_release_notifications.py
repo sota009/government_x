@@ -120,6 +120,15 @@ class ReleaseNotificationTests(unittest.TestCase):
     def test_missing_webhook_never_claims_ref(self):
         self.assertEqual(notify_with_claim(EVENT, "", lambda: self.fail("unexpected claim")), Delivery.UNAVAILABLE)
 
+    def test_release_entrypoint_skips_when_webhook_unset(self):
+        env = {"FACTORY_NOTIFICATION_KIND": "production_deployed", "PRS": "4", "SHA": SHA,
+               "GITHUB_REPOSITORY": "org/repo", "GITHUB_RUN_ID": "123"}
+        with patch.dict(os.environ, env, clear=True), patch("factory_notifications.release.notify_with_claim") as send:
+            with patch("sys.stdout") as stdout:
+                self.assertEqual(main(), 0)
+                send.assert_not_called()
+                self.assertTrue(any("FACTORY_SLACK_WEBHOOK_URL unset" in str(c) for c in stdout.write.call_args_list))
+
     def test_failed_send_is_not_retried(self):
         github = FakeGitHub()
         def fail(*_):

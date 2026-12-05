@@ -54,15 +54,19 @@ Tag creation, Slack delivery, and recovery after a rerun still require verificat
 actual repository after review and deployment. Tests use a simulated GitHub API.
 No refs or deployments were created by these tests.
 
-## Recovery contract
+## Recovery handoff
 
-`recovery_handoff` means a recovery agent actually took over after the repair
-limit. The current `repair` loop hands off to a human and must not emit it. At
-inspection, PR #35 detected that human handoff and recorded lessons but did not
-establish a recovery-agent takeover or an Actions run ID for the repair incident.
-No recovery producer is connected. A future producer must establish those facts,
-include both the repair issue and PR, use a stable real run identity, and isolate
-all validation and delivery failures from the repair outcome.
+`recovery_handoff` means the incident agent (`resilience/`) took over after the
+repair loop posted `<!-- factory-repair-handoff -->`. The repair loop itself does
+not send this notification.
+
+During each cycle, when an open fix issue has our handoff marker, the agent
+records a `repair-exhausted` incident, resolves the PR's matching `pr-checks`
+workflow run for the failed head SHA, and calls `factory_notifications.recovery`.
+Delivery uses the SQLite ledger under the resilience state directory
+(`factory-notifications.sqlite`). The same dedupe and non-blocking rules apply:
+a missing `FACTORY_SLACK_WEBHOOK_URL`, a failed send, or an unavailable ledger
+does not change the incident outcome.
 
 ## Local use
 
