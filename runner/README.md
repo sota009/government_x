@@ -38,6 +38,7 @@ python3 -m runner release --repo sota009/government_x --issue 12
 | `--base main` | PR の向き先。作業はこのブランチの最新から始めます |
 | `--model <名前>` | `claude --model` に渡す値 |
 | `--extra-instructions <ファイル>` | 運用者が用意した追加の規則を、生成の指示に足す（後述） |
+| `--lessons <ファイル>` | 障害から学んだ再発防止（`resilience/`）。既定はその保存先を読む。`none` で無効。生成の指示に規則が足され、PR の前に検査が 1 つ増える |
 | `--result-json <パス>` | 結果を JSON で書き出す（標準出力にも同じものが出ます） |
 | `--state-dir <ディレクトリ>` | 実行状態の置き場所。既定は `~/.local/state/factory-runner` |
 | `--model-output <ファイル>` | claude を呼ばず、保存済みの出力 JSON を使う（実演・検証用） |
