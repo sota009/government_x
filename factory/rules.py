@@ -19,6 +19,7 @@ from runner.safe_write import APP_DIR
 _INTAKE = re.compile(r"^<!-- intake-request-id: [0-9a-f]{24} -->\s*$", re.M)
 _INCIDENT = re.compile(r"<!-- factory-incident v=1 key=[0-9a-f]{12} class=app workflow=[a-z0-9-]{1,40} "
                        r"run=\d{1,15} sha=[0-9a-f]{40} -->")
+TARGET_FACTORY = "target:factory"  # work on the factory itself: never a request for the generated application
 _RUNNER_MARKER = re.compile(r"^<!-- factory-runner (\{.*\}) -->\s*$", re.M)
 
 
@@ -27,8 +28,13 @@ def source_kind(issue, login):
 
     It must be written by the trusted account, carry exactly one source marker
     and have the three sections the runner needs. Operations issues, repair
-    issues and anything from another author fail at least one of these."""
+    issues and anything from another author fail at least one of these.
+
+    Labels only ever narrow this: `target:factory` takes an issue out, and no
+    label (`target:app` included) lets one in. Issues from before the labels pass as they did."""
     body = issue.get("body") or ""
+    if TARGET_FACTORY in (issue.get("labels") or []):
+        return None
     if issue.get("is_pr") or str(issue.get("state")).lower() != "open" or issue.get("user") != login:
         return None
     incident = bool(_INCIDENT.fullmatch(body.split("\n", 1)[0].strip()))

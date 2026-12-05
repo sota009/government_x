@@ -9,7 +9,7 @@ python3 -m repair run --repo <owner/name> --pr <PR番号> --reviewer <レビュ�
 1 回の実行でやること:
 
 1. PR の最新 head SHA について、`factory-ci` の結果と、信頼するレビュー担当（`--reviewer`）の修正要求を読む。
-2. 失敗か修正要求があれば、修正 Issue を 1 件だけ起票する（元の Issue・PR・失敗した run／レビューの URL・対象 SHA を記載）。
+2. 失敗か修正要求があれば、修正 Issue を 1 件だけ起票する（元の Issue・PR・失敗した run／レビューの URL・対象 SHA を記載。生成アプリの修復なので `target:app` を付ける。リポジトリにこのラベルが必要）。
 3. ローカルの担当がその Issue を受け取り（担当に設定）、ツールなしの Claude Code に `app/` の変更だけを作らせ、同じ PR ブランチへ push する。
 4. 新しい SHA の `factory-ci` を待つ。まだ失敗なら上限（`--max-attempts`、既定 2 回）まで繰り返し、超えたら Issue と PR に書いて人に引き継ぐ。
 5. 成功したら終了。その SHA のレビューとマージは、実装者とは別の担当が行う。マージ後に `python3 -m repair close` で修正 Issue を閉じる。

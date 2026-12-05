@@ -86,8 +86,20 @@ class ApiClientTest(unittest.TestCase):
         request = opener.requests[0]
         self.assertEqual(request.full_url, f"https://api.github.com/repos/{REPO}/issues")
         self.assertEqual(request.get_header("Authorization"), f"Bearer {FAKE_TOKEN}")
-        self.assertEqual(json.loads(request.data), {"title": "題", "body": "本文", "labels": ["intake"]})
+        self.assertEqual(json.loads(request.data), {"title": "題", "body": "本文", "labels": ["target:app", "intake"]})
         self.assertNotIn(FAKE_TOKEN, json.dumps(ref.to_dict()))
+
+    def test_target_app_is_always_the_only_target_label(self):
+        # 設定なしでも付く。設定の追加ラベルは併用でき、別の対象ラベルと重複は入らない。
+        for extra, want in (((), ["target:app"]),
+                            (("role:intake", "target:factory", "Target:App", "target:app", "role:intake"),
+                             ["target:app", "role:intake"])):
+            opener = FakeOpener(post=issue(7))
+            GitHubApiClient(REPO, FAKE_TOKEN, labels=extra, opener=opener).create_issue("題", "本文")
+            self.assertEqual(json.loads(opener.requests[0].data)["labels"], want)
+            gh = FakeGh(create_stdout=f"https://github.com/{REPO}/issues/31\n")
+            GhCliClient(REPO, labels=extra, runner=gh).create_issue("題", "本文")
+            self.assertEqual([a for a in gh.calls[0][0] if a.startswith("--label=")], [f"--label={x}" for x in want])
 
     def test_errors_do_not_leak_token(self):
         error = urllib.error.HTTPError("u", 401, f"bad {FAKE_TOKEN}", {}, io.BytesIO())
@@ -154,7 +166,7 @@ class GhClientTest(unittest.TestCase):
         argv, kwargs = gh.calls[0]
         self.assertEqual(argv[:5], ["gh", "issue", "create", "--repo", REPO])
         self.assertIn("--title=--title-like", argv)  # 題名がオプションとして解釈されない
-        self.assertIn("--label=intake", argv)
+        self.assertEqual([a for a in argv if a.startswith("--label=")], ["--label=target:app", "--label=intake"])
         self.assertEqual(kwargs["input"], "本文")
         self.assertNotIn("本文", argv)
         self.assertNotIn("shell", kwargs)

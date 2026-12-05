@@ -25,6 +25,21 @@ API_ROOT = "https://api.github.com"
 PAGE_SIZE = 100
 MAX_LOOKUP_PAGES = 20
 CLOCK_SKEW_SEC = 600  # サーバと GitHub の時計のずれを見込む
+TARGET_PREFIX = "target:"
+TARGET_APP = "target:app"  # このフォームから作る Issue は、生成されるアプリへの要求
+
+
+def issue_labels(extra: Sequence[str] = ()) -> list[str]:
+    """作成する Issue のラベル。対象は常に target:app の1つだけで、設定では変えられない。
+
+    設定の追加ラベル（担当・進行用）は併用できる。target: で始まるものは捨て、重複は1つにする。
+    ラベルは分類のためのもので、実装へ進めてよいかは投稿者とマーカーで決まる（factory/rules.py）。
+    """
+    labels = [TARGET_APP]
+    for label in extra:
+        if not label.lower().startswith(TARGET_PREFIX) and label not in labels:
+            labels.append(label)
+    return labels
 
 
 @dataclass(frozen=True)
@@ -96,7 +111,7 @@ class GitHubApiClient:
                  timeout_sec: int = 30):
         if not REPO_RE.match(repo):
             raise ValueError("リポジトリは owner/name の形で指定してください")
-        self._repo, self._token, self._labels = repo, token, list(labels)
+        self._repo, self._token, self._labels = repo, token, issue_labels(labels)
         self._opener, self._timeout = opener, timeout_sec
 
     def _call(self, method: str, path: str, payload: Optional[dict] = None):
@@ -121,9 +136,7 @@ class GitHubApiClient:
             raise _fail(f"{method} {path} -> {type(exc).__name__}") from exc
 
     def create_issue(self, title: str, body: str) -> IssueRef:
-        payload = {"title": title, "body": body}
-        if self._labels:
-            payload["labels"] = self._labels
+        payload = {"title": title, "body": body, "labels": self._labels}
         data = self._call("POST", "/issues", payload)
         return issue_ref_from_url(data.get("html_url") if isinstance(data, dict) else None)
 
@@ -136,7 +149,8 @@ class GhCliClient:
                  timeout_sec: int = 60):
         if not REPO_RE.match(repo):
             raise ValueError("リポジトリは owner/name の形で指定してください")
-        self._repo, self._labels, self._gh, self._runner, self._timeout = repo, list(labels), gh_bin, runner, timeout_sec
+        self._repo, self._labels, self._gh, self._runner, self._timeout = (
+            repo, issue_labels(labels), gh_bin, runner, timeout_sec)
 
     def _run(self, args: list[str], stdin: Optional[str] = None) -> str:
         try:
