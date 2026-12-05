@@ -1,0 +1,6 @@
+.topbar { align-items: center; }
+.nav-link, .origin a, #openForm { color: var(--accent); }
+.nav-link, #openForm { display: inline-flex; align-items: center; min-height: 44px; }
+.origin { font-size: 13px; color: var(--secondary); overflow-wrap: anywhere; }
+.too-long-text { margin: 0; }
+#copySource { margin-top: 12px; min-height: 0; }

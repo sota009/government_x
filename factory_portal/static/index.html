@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>アプリへの要求</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/portal.css">
+</head>
+<body>
+<div class="layout">
+<main class="main">
+  <header class="topbar">
+    <div class="topbar-intro">
+      <h1><label for="text">アプリへの要求</label></h1>
+    </div>
+    <a class="nav-link" href="/dashboard/">ダッシュボード</a>
+  </header>
+
+  <section class="panel" lang="en" id="capPicker" hidden>
+    <h2 class="panel-title">Government capabilities</h2>
+    <div id="capList" class="cap-grid" role="group" aria-label="Optional government capabilities"></div>
+  </section>
+
+  <form class="panel" id="requestForm">
+    <textarea id="text" name="text" rows="10" maxlength="{{MAX_REQUEST_CHARS}}" required autofocus></textarea>
+    <div class="bar actions">
+      <span class="origin">送信先: <a href="{{ISSUE_FORM_URL}}" target="_blank" rel="noopener noreferrer">github.com/{{REPO}}</a>（公開Issue）</span>
+      <button type="submit" id="submit" class="primary">GitHubで送信</button>
+    </div>
+  </form>
+
+  <section class="panel" id="tooLong" role="alert" hidden>
+    <p class="too-long-text">長いためGitHubのフォームへ自動入力できません。コピーして貼り付けてください。</p>
+    <div class="bar">
+      <button type="button" id="copy">要求をコピー</button>
+      <a id="openForm" href="{{ISSUE_FORM_URL}}" target="_blank" rel="noopener noreferrer">GitHubのフォームを開く</a>
+    </div>
+    <p id="copyState" class="state" role="status" aria-live="polite"></p>
+    <textarea id="copySource" rows="6" readonly hidden aria-label="コピーする内容"></textarea>
+  </section>
+</main>
+</div>
+<script src="/static/config.js"></script>
+<script src="/static/portal.js"></script>
+</body>
+</html>
