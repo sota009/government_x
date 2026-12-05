@@ -1,0 +1,117 @@
+{
+  "app_name": "ClearPath OnceOnly Benefits",
+  "programs": ["snap_fy2026", "medicaid_adult_expansion_2026"],
+  "data_fields": [
+    {
+      "name": "household_size",
+      "pii_class": "none",
+      "source": "citizen_entry",
+      "provenance_required": true,
+      "retention_days": 2555,
+      "reuse_allowed_for": ["snap_eligibility", "medicaid_eligibility", "cross_county_transfer"]
+    },
+    {
+      "name": "monthly_gross_income",
+      "pii_class": "sensitive",
+      "source": "income_verification_connector_synthetic",
+      "provenance_required": true,
+      "retention_days": 1095,
+      "reuse_allowed_for": ["snap_eligibility", "medicaid_eligibility"]
+    },
+    {
+      "name": "applicant_case_token",
+      "pii_class": "pii",
+      "source": "identity_provider_synthetic",
+      "provenance_required": true,
+      "retention_days": 365,
+      "reuse_allowed_for": ["snap_eligibility", "medicaid_eligibility", "cross_county_transfer"]
+    },
+    {
+      "name": "residence_county_fips",
+      "pii_class": "none",
+      "source": "citizen_entry",
+      "provenance_required": true,
+      "retention_days": 2555,
+      "reuse_allowed_for": ["cross_county_transfer"]
+    }
+  ],
+  "consents": [
+    {
+      "id": "consent_snap_v1",
+      "purpose": "snap_eligibility",
+      "fields": ["household_size", "monthly_gross_income", "applicant_case_token"],
+      "scope": "state_snap_agency_synthetic",
+      "expires_days": 365,
+      "revocable": true
+    },
+    {
+      "id": "consent_medicaid_reuse_v1",
+      "purpose": "medicaid_eligibility",
+      "fields": ["household_size", "monthly_gross_income", "applicant_case_token"],
+      "scope": "state_medicaid_agency_synthetic",
+      "expires_days": 365,
+      "revocable": true
+    },
+    {
+      "id": "consent_county_transfer_v1",
+      "purpose": "cross_county_transfer",
+      "fields": ["household_size", "applicant_case_token", "residence_county_fips"],
+      "scope": "inter_county_hub_synthetic",
+      "expires_days": 180,
+      "revocable": true
+    }
+  ],
+  "audit": {
+    "events": [
+      "consent_granted",
+      "consent_revoked",
+      "data_fetch",
+      "data_reuse",
+      "eligibility_determination",
+      "agent_tool_invoked",
+      "application_submitted"
+    ],
+    "sink": "audit.jsonl",
+    "excludes_pii": true
+  },
+  "agent_interface": {
+    "protocol": "mcp",
+    "tools": [
+      {
+        "name": "get_application_status",
+        "scopes": ["read:case_status"],
+        "writes": false,
+        "requires_human_confirmation": false,
+        "delegation": "user-consented"
+      },
+      {
+        "name": "prefill_from_once_only_store",
+        "scopes": ["read:consented_fields"],
+        "writes": false,
+        "requires_human_confirmation": true,
+        "delegation": "user-consented"
+      },
+      {
+        "name": "submit_snap_application",
+        "scopes": ["write:snap_application"],
+        "writes": true,
+        "requires_human_confirmation": true,
+        "delegation": "user-consented"
+      },
+      {
+        "name": "submit_medicaid_application",
+        "scopes": ["write:medicaid_application"],
+        "writes": true,
+        "requires_human_confirmation": true,
+        "delegation": "user-consented"
+      }
+    ]
+  },
+  "accessibility": {
+    "wcag": "2.1-AA"
+  },
+  "notices": {
+    "plain_language": true,
+    "appeal_info": true
+  }
+}

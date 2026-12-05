@@ -1,0 +1,141 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://government-x.hackathon/gov-manifest.schema.json",
+  "title": "Government application manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "app_name",
+    "programs",
+    "data_fields",
+    "consents",
+    "audit",
+    "agent_interface",
+    "accessibility",
+    "notices"
+  ],
+  "properties": {
+    "app_name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "programs": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "minItems": 1
+    },
+    "data_fields": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "pii_class",
+          "source",
+          "provenance_required",
+          "retention_days",
+          "reuse_allowed_for"
+        ],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "pii_class": {
+            "type": "string",
+            "enum": ["none", "pii", "sensitive", "fti"]
+          },
+          "source": { "type": "string", "minLength": 1 },
+          "provenance_required": { "type": "boolean" },
+          "retention_days": { "type": "integer", "minimum": 0 },
+          "reuse_allowed_for": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "consents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "purpose", "fields", "scope", "expires_days", "revocable"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "purpose": { "type": "string", "minLength": 1 },
+          "fields": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "minItems": 1
+          },
+          "scope": { "type": "string", "minLength": 1 },
+          "expires_days": { "type": "integer", "minimum": 1 },
+          "revocable": { "type": "boolean" }
+        }
+      }
+    },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["events", "sink", "excludes_pii"],
+      "properties": {
+        "events": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1
+        },
+        "sink": { "type": "string", "minLength": 1 },
+        "excludes_pii": { "type": "boolean" }
+      }
+    },
+    "agent_interface": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["protocol", "tools"],
+      "properties": {
+        "protocol": { "const": "mcp" },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "scopes",
+              "writes",
+              "requires_human_confirmation",
+              "delegation"
+            ],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "scopes": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 },
+                "minItems": 1
+              },
+              "writes": { "type": "boolean" },
+              "requires_human_confirmation": { "type": "boolean" },
+              "delegation": { "const": "user-consented" }
+            }
+          }
+        }
+      }
+    },
+    "accessibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["wcag"],
+      "properties": {
+        "wcag": { "const": "2.1-AA" }
+      }
+    },
+    "notices": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["plain_language", "appeal_info"],
+      "properties": {
+        "plain_language": { "type": "boolean" },
+        "appeal_info": { "type": "boolean" }
+      }
+    }
+  }
+}
