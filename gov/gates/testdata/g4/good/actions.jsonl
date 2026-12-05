@@ -1,0 +1,4 @@
+{"op":"income_fetch","case_id":"c_001"}
+{"op":"determination","case_id":"c_001"}
+{"op":"income_fetch","case_id":"c_002"}
+{"op":"determination","case_id":"c_002"}

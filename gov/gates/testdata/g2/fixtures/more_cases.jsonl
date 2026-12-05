@@ -1,0 +1,3 @@
+{"id":"single_low","input":{"household_size":1,"monthly_gross_income":900},"expected":{"eligible":true}}
+{"id":"single_high","input":{"household_size":1,"monthly_gross_income":4000},"expected":{"eligible":false}}
+{"id":"family_of_four_under","input":{"household_size":4,"monthly_gross_income":3400},"expected":{"eligible":true}}
