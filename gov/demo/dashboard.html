@@ -35,14 +35,44 @@ button { font: inherit; cursor: pointer; color: inherit; }
 
 .layout {
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   min-height: 100vh;
+  overflow-x: hidden;
 }
+@media (min-width: 900px) {
+  .layout { grid-template-columns: 260px minmax(0, 1fr); }
+}
+.rail-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--hairline);
+  background: var(--card);
+  width: 100%;
+  text-align: left;
+}
+.rail-toggle kbd { font-size: 11px; color: var(--muted); }
+@media (min-width: 900px) { .rail-toggle { display: none; } }
 .rail {
   background: #0c0c0d;
   color: #ececec;
   padding: 20px 14px;
   border-right: 1px solid #262626;
+}
+@media (max-width: 899px) {
+  .rail {
+    position: fixed; left: 0; top: 0; bottom: 0; z-index: 150;
+    width: min(280px, 88vw); transform: translateX(-105%);
+    transition: transform 0.2s ease;
+    overflow-y: auto;
+  }
+  .rail.open { transform: translateX(0); }
+  body.rail-open::before {
+    content: ""; position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 140;
+  }
 }
 .rail h1 { margin: 0; font-size: 15px; font-weight: 600; }
 .rail .sub { margin: 4px 0 20px; font-size: 11px; color: #9a9a9a; font-family: var(--mono); }
@@ -65,10 +95,56 @@ button { font: inherit; cursor: pointer; color: inherit; }
 }
 .nav-views button.on { background: #1a1a1d; color: #fff; }
 
-.main { padding: 20px 24px 40px; max-width: 1280px; }
+.main { padding: 12px 14px 32px; max-width: 1280px; min-width: 0; }
+@media (min-width: 900px) { .main { padding: 20px 24px 40px; } }
 .topbar {
-  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 16px;
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px;
 }
+.promo-strip {
+  display: grid; gap: 8px; grid-template-columns: 1fr;
+  margin-bottom: 14px; padding: 12px 14px;
+  background: var(--card); border: 1px solid var(--hairline); border-radius: var(--radius);
+  font-size: 13px;
+}
+@media (min-width: 700px) {
+  .promo-strip { grid-template-columns: auto 1fr auto; align-items: center; gap: 14px; }
+}
+.promo-branch { font-family: var(--mono); font-size: 12px; color: var(--secondary); }
+.promo-checks { color: var(--text); }
+.promo-state { font-weight: 500; }
+.promo-state.blocked { color: var(--fail); }
+.promo-state.ready { color: var(--pass); }
+.promo-reason { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
+.factory-stages { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; }
+.stage-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+  border-radius: 999px; border: 1px solid var(--hairline); background: var(--raised); font-size: 12px;
+}
+.stage-pill .st-label { color: var(--muted); font-size: 11px; }
+.stage-pill.on { border-color: var(--accent); background: #eff6ff; }
+.stage-pill.done { border-color: var(--pass); background: #f0fdf4; }
+.stage-pill.wait { opacity: 0.75; }
+.approvals-pill {
+  padding: 6px 12px; border-radius: 999px; border: 1px solid #fcd34d;
+  background: #fffbeb; color: #92400e; font-size: 12px; font-weight: 500;
+}
+.approvals-pill[hidden] { display: none !important; }
+.compare-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
+.compare-panel {
+  display: grid; grid-template-columns: 1fr; gap: 12px; margin-bottom: 14px;
+}
+@media (min-width: 640px) { .compare-panel.on { grid-template-columns: 1fr 1fr; } }
+.compare-card { border: 1px solid var(--hairline); border-radius: 8px; padding: 10px; font-size: 12px; }
+.compare-card h4 { margin: 0 0 8px; font-size: 13px; }
+.compact-timeline { margin: 0 0 12px; padding: 0; list-style: none; }
+.compact-timeline li {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  padding: 8px 0; border-bottom: 1px solid var(--hairline); font-size: 13px;
+}
+.attempt-badge { font-size: 11px; padding: 2px 8px; border-radius: 6px; background: var(--raised); }
+.attempt-badge.fail { background: #fee2e2; color: var(--fail); }
+.attempt-badge.pass { background: #dcfce7; color: var(--pass); }
+.pipeline-wrap[hidden] { display: none !important; }
 .topbar h2 { margin: 4px 0 0; font-size: 22px; font-weight: 500; }
 .meta { color: var(--secondary); font-size: 13px; margin: 0; }
 .motion-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
@@ -133,14 +209,22 @@ button { font: inherit; cursor: pointer; color: inherit; }
   margin: 0; max-height: 360px; overflow: auto; background: #111; color: #e5e5e5;
   padding: 12px; border-radius: 8px; font-family: var(--mono); font-size: 11px;
 }
-#logStream {
-  font-family: var(--mono); font-size: 11px; max-height: 420px; overflow: auto;
-  background: #0a0a0a; color: #d4d4d4; border-radius: 8px; padding: 8px;
+.log-table-wrap { overflow-x: auto; max-width: 100%; }
+.log-table {
+  width: 100%; border-collapse: collapse; font-size: 12px; min-width: 320px;
 }
-.log-line { padding: 2px 0; border-bottom: 1px solid #1f1f1f; white-space: pre-wrap; }
-.log-line.fail { color: #fca5a5; }
-.log-line.pass { color: #86efac; }
-.log-line.hl { background: #1e3a5f; }
+.log-table th {
+  text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--hairline);
+  color: var(--muted); font-weight: 500; font-size: 11px; background: var(--raised);
+}
+.log-table td { padding: 7px 6px; border-bottom: 1px solid var(--hairline); vertical-align: top; }
+.log-table tr.fail td { background: #fef2f2; }
+.log-table tr.pass td { background: #f7fdf9; }
+.log-table tr.hl td { outline: 2px solid var(--accent); outline-offset: -2px; }
+.log-table .col-time { font-family: var(--mono); font-size: 11px; white-space: nowrap; color: var(--secondary); }
+.log-table .col-task { font-weight: 500; max-width: 160px; }
+.log-table .col-summary { color: var(--secondary); }
+.log-table .col-actor { color: var(--muted); font-size: 11px; white-space: nowrap; }
 
 .task-board { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
 .task-col { background: var(--raised); border-radius: 8px; padding: 8px; min-height: 140px; }
@@ -169,15 +253,26 @@ button { font: inherit; cursor: pointer; color: inherit; }
 .meter-total { margin: 6px 0 0; font-size: 24px; font-family: var(--mono); font-weight: 500; }
 .meter-bar { position: relative; height: 10px; margin-top: 10px; border-radius: 999px; background: var(--raised); overflow: hidden; }
 .meter-seg { position: absolute; top: 0; height: 10px; border-radius: 999px; }
-.meter-seg[data-gate="G1"] { background: #2563eb; }
-.meter-seg[data-gate="G2"] { background: #7c3aed; }
-.meter-seg[data-gate="G3"] { background: #525252; }
-.meter-seg[data-gate="G4"] { background: #16a34a; }
-.meter-seg[data-gate="G5"] { background: #ca8a04; }
-.meter-seg[data-gate="G6"] { background: #0d9488; }
-.meter-seg[data-gate="G7"] { background: #db2777; }
-.meter-seg[data-gate="G8"] { background: #4f46e5; }
-.meter-seg[data-gate="G9"] { background: #64748b; }
+.meter-seg[data-state="pass"] { background: var(--pass); }
+.meter-seg[data-state="fail"] { background: var(--fail); }
+.meter-seg[data-state="pending"] { background: #a3a3a3; }
+.meter-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; font-size: 11px; color: var(--muted); }
+.meter-legend i.lg { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+.meter-legend i.pass { background: var(--pass); }
+.meter-legend i.fail { background: var(--fail); }
+.meter-legend i.pending { background: #a3a3a3; }
+.cp-pal-res li.cp-pal-head {
+  font-size: 11px; font-weight: 600; letter-spacing: 0.02em;
+  color: var(--warn); cursor: default; padding-top: 10px;
+}
+.cp-pal-res li.cp-pal-head:hover { background: transparent; }
+.explain-findings { margin: 0 0 12px; padding-left: 18px; font-size: 13px; }
+.explain-artifacts { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
+.explain-artifacts a, .explain-artifacts button {
+  font-size: 12px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--hairline); background: var(--raised);
+}
+details.tech-details { margin-top: 12px; font-size: 12px; color: var(--muted); }
+details.tech-details summary { cursor: pointer; color: var(--secondary); }
 .cp-pal-wrap { position: relative; }
 .cp-pal { position: relative; height: 34px; border-radius: 17px; background: var(--card); border: 1px solid var(--hairline); overflow: hidden; }
 .cp-pal-trig { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 12px; border: 0; background: transparent; font-size: 13px; }
@@ -225,7 +320,7 @@ body.explain-open .explain-drawer-wrap { pointer-events: auto; }
 </head>
 <body>
 <div class="layout">
-  <aside class="rail">
+  <aside class="rail" id="appRail" aria-label="Navigation">
     <h1>Gov factory</h1>
     <p class="sub">compliance monitor · synthetic</p>
     <h2>Runs</h2>
@@ -249,25 +344,49 @@ body.explain-open .explain-drawer-wrap { pointer-events: auto; }
   </aside>
 
   <main class="main">
-    <header class="topbar">
+    <button type="button" class="rail-toggle" id="railToggle" aria-expanded="false" aria-controls="appRail">
+      <span>Menu</span><kbd>sidebar</kbd>
+    </button>
+    <article class="promo-strip" id="promoStrip" aria-live="polite">
       <div>
+        <span class="promo-branch" id="promoBranch">Branch …</span>
+        <p class="promo-checks" id="promoChecks">Checks before merge</p>
+      </div>
+      <div>
+        <p class="promo-state" id="promoState">—</p>
+        <p class="promo-reason" id="promoReason"></p>
+      </div>
+    </article>
+    <header class="topbar">
+      <div style="min-width:0;flex:1 1 200px">
         <div class="motion-row">
           <div id="morphIsland" data-motion-component="morph-island" aria-live="polite"></div>
           <div id="commandPalette" data-motion-component="command-palette"></div>
+          <button type="button" class="approvals-pill" id="approvalsPill" hidden>Approvals waiting</button>
         </div>
-        <h2 id="pageTitle">Generated app factory run</h2>
+        <h2 id="pageTitle">Software factory run</h2>
         <p class="meta" id="meta">Loading…</p>
-        <p class="mono" id="requestMeta" style="margin-top:4px;color:var(--muted)"></p>
+        <p class="hint" id="demoDataNote" style="margin:4px 0 0">All metrics on this page are synthetic demo data.</p>
+        <div class="factory-stages" id="factoryStages" aria-label="Factory stages"></div>
       </div>
-      <article class="panel meter-card" id="storageMeter" data-motion-component="storage-meter" style="width:min(280px,100%);margin:0"></article>
+      <article class="panel meter-card" id="storageMeter" data-motion-component="storage-meter" style="width:min(280px,100%);margin:0;flex:0 1 auto"></article>
     </header>
 
     <div id="error" hidden role="alert"></div>
     <div id="content" hidden>
 
       <section class="panel" data-view-panel="overview">
-        <h3>Live pipeline · plan → build → test → gate → repair → deploy</h3>
-        <div id="activityFeed"></div>
+        <div class="compare-bar">
+          <label><input type="checkbox" id="compareRunsToggle"> Compare Once-only vs Certificate check results</label>
+        </div>
+        <div class="compare-panel" id="comparePanel" hidden></div>
+        <h3>Run timeline (this request)</h3>
+        <ul class="compact-timeline" id="compactTimeline"></ul>
+        <button type="button" id="togglePipeline" aria-expanded="false" style="margin-bottom:12px;padding:6px 12px;border-radius:8px;border:1px solid var(--hairline);background:var(--card)">Open full timeline</button>
+        <div class="pipeline-wrap" id="pipelineWrap" hidden>
+          <h3>Full factory pipeline · plan → build → test → check → fix → release</h3>
+          <div id="activityFeed"></div>
+        </div>
         <div class="grid-2" style="margin-top:16px">
           <div>
             <h3>Compliance checks (nine automated tests)</h3>
@@ -285,7 +404,7 @@ body.explain-open .explain-drawer-wrap { pointer-events: auto; }
         <h3>Compliance matrix</h3>
         <p class="hint">Each row is a legal requirement from the government profile. Links open public law citations (synthetic demo).</p>
         <table class="matrix-table">
-          <thead><tr><th>Ref</th><th>Requirement</th><th>Legal citation</th><th>Automated check</th><th>Status</th><th>Log / Explain</th></tr></thead>
+          <thead><tr><th>Requirement</th><th>Legal citation</th><th>Automated check</th><th>Status</th><th>Explain</th></tr></thead>
           <tbody id="matrixBody"></tbody>
         </table>
       </section>
@@ -327,14 +446,19 @@ body.explain-open .explain-drawer-wrap { pointer-events: auto; }
       </section>
 
       <section class="panel" data-view-panel="logs" hidden id="view-logs">
-        <h3>Structured agent log</h3>
+        <h3>Factory log (readable for reviewers)</h3>
         <div class="log-filters">
           <button type="button" class="on" data-log-filter="all">All</button>
-          <button type="button" data-log-filter="gates">Checks</button>
-          <button type="button" data-log-filter="repair">Repairs</button>
-          <button type="button" data-log-filter="deploy">Deploy</button>
+          <button type="button" data-log-filter="gates">Compliance checks</button>
+          <button type="button" data-log-filter="repair">Fixes</button>
+          <button type="button" data-log-filter="deploy">Releases</button>
         </div>
-        <div id="logStream" role="log" aria-live="polite"></div>
+        <div class="log-table-wrap" role="log" aria-live="polite">
+          <table class="log-table">
+            <thead><tr><th>Time</th><th>Task</th><th>Summary</th><th>Actor</th></tr></thead>
+            <tbody id="logStream"></tbody>
+          </table>
+        </div>
       </section>
     </div>
   </main>
@@ -342,7 +466,7 @@ body.explain-open .explain-drawer-wrap { pointer-events: auto; }
 
 <div id="explainDrawer" class="explain-drawer-wrap" aria-hidden="true">
   <div class="explain-backdrop" aria-hidden="true"></div>
-  <div class="explain-panel" role="dialog" aria-labelledby="explainTitle">
+  <div class="explain-panel" role="dialog" aria-modal="true" aria-labelledby="explainTitle">
     <header>
       <h3 id="explainTitle">What happened</h3>
       <button type="button" class="btn-explain" id="explainClose" style="margin:0">Close</button>

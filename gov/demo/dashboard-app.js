@@ -43,6 +43,10 @@ let accountabilityRecords = {};
 let accountabilityPublished = {};
 let explainAudience = "vendor_internal";
 let explainCtx = null;
+const DEMO_SOURCE_SHA = "5fe9612";
+let compareRunsOn = false;
+let pipelineOpen = false;
+let droppedEvidenceFile = null;
 const ACC_STATUS_ORDER = [
   "detected",
   "investigating",
@@ -71,6 +75,102 @@ function parseLog(text) {
     events.push(event);
   });
   return events.sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
+}
+
+function runGateStates(events) {
+  return GATE_ORDER.map((g) => {
+    const { overall } = latestGateStatus(events, g);
+    if (overall === "pass") return "pass";
+    if (overall === "fail") return "fail";
+    return "pending";
+  });
+}
+
+function checksPassedCount(events) {
+  return runGateStates(events).filter((s) => s === "pass").length;
+}
+
+function repairsInProgress(events) {
+  return events.some((e, i) => {
+    if (e.event !== "attempt_started" || !String(e.actor).startsWith("repair:")) return false;
+    return !events.slice(i + 1).some(
+      (x) => x.task_id === e.task_id && x.event === "attempt_finished" && x.attempt === e.attempt
+    );
+  });
+}
+
+function promotionState(events) {
+  const passed = checksPassedCount(events);
+  const total = GATE_ORDER.length;
+  const states = runGateStates(events);
+  const blockers = [];
+  states.forEach((st, i) => {
+    if (st === "fail") blockers.push(`${C().gateName(GATE_ORDER[i])} still failing`);
+  });
+  if (activeRunId === "run_accountability_incidents") {
+    const f7fail = events.some((e) => e.task_id === "task_f7_leak" && e.event === "gate_result" && e.status === "fail");
+    if (f7fail) blockers.push("Public incident report not cleared for release");
+  }
+  if (repairsInProgress(events)) blockers.push("Factory fix still running");
+  const needsApproval = events.some(
+    (e) => e.task_id === "task_f5_agent" && e.event === "gate_result" && e.gate === "G8" && e.status === "fail"
+  );
+  if (needsApproval) blockers.push("Citizen assistant submit needs human approval");
+  const deployOk = events.some((e) => e.event === "deploy" && e.status === "ok");
+  const ready = blockers.length === 0 && passed === total && deployOk;
+  return {
+    branch: C().FACTORY_BRANCH,
+    passed,
+    total,
+    blocked: blockers.length > 0 || passed < total,
+    ready,
+    reason: blockers.length ? blockers.join("; ") : ready ? "All nine checks passed and release recorded (demo)." : "Checks still running (demo).",
+  };
+}
+
+function factoryStageStatus(events) {
+  const hasPlan = events.some((e) => e.event === "task_created");
+  const building = events.some(
+    (e, i) =>
+      e.event === "attempt_started" &&
+      !String(e.actor).startsWith("repair:") &&
+      !events.slice(i + 1).some((x) => x.task_id === e.task_id && x.event === "attempt_finished")
+  );
+  const repairs = repairsInProgress(events);
+  const hasGate = events.some((e) => e.event === "gate_result");
+  const allPass = checksPassedCount(events) === GATE_ORDER.length;
+  const spec = hasPlan ? (hasGate || building ? "done" : "active") : "wait";
+  const develop = building || repairs ? "active" : hasPlan && !hasGate ? "done" : hasPlan ? "wait" : "wait";
+  const review = allPass ? "done" : hasGate ? "active" : "wait";
+  return { spec, develop, review };
+}
+
+function buildAttentionItems(events) {
+  const items = [];
+  GATE_ORDER.forEach((g) => {
+    const { overall } = latestGateStatus(events, g);
+    if (overall === "fail") {
+      items.push([`Failed: ${C().gateName(g)}`, `gate-${g}`]);
+    }
+  });
+  if (activeRunId === "run_accountability_incidents") {
+    if (events.some((e) => e.task_id === "task_f7_leak" && e.event === "report_published" && e.status === "blocked")) {
+      items.push(["Blocked: public incident draft", "explain-f7"]);
+    }
+  }
+  if (repairsInProgress(events)) items.push(["Fix in progress", "view-logs-repair"]);
+  if (
+    events.some((e) => e.task_id === "task_f5_agent" && e.event === "gate_result" && e.gate === "G8" && e.status === "fail")
+  ) {
+    items.push(["Approval: confirm before submit", "seed-f5_agent"]);
+  }
+  return items;
+}
+
+function fixCommitLabel(record) {
+  const c = record?.fix?.commit;
+  if (!c || c === "n/a" || String(c).startsWith("repair_")) return "demo: no real commit yet";
+  return c;
 }
 
 function latestGateStatus(events, gate) {
@@ -237,7 +337,12 @@ function buildLogNarrative(ctx) {
     impact: { programs: ["synthetic"], citizen_harm: fail ? "wrong_decision" : "none", affected_cases_count: 0 },
     timeline: timeline.length ? timeline : [{ at: evs[0]?.ts || new Date().toISOString(), actor: { type: "agent", id: "factory" }, action: "No structured incident record for this slice.", evidence_ref: "log" }],
     root_cause: fail ? C().stripCodes(fail.detail) : "See linked log lines.",
-    fix: { commit: repairs.length ? `repair_${taskId || "run"}` : "n/a", rules_changed: [], tests_added: [] },
+    fix: { commit: repairs.length ? DEMO_SOURCE_SHA : "n/a", rules_changed: [], tests_added: [] },
+    findings: fail
+      ? [C().stripCodes(fail.detail), seed?.summary].filter(Boolean)
+      : seed?.summary
+        ? [seed.summary]
+        : [],
     verification: {
       gates: fail ? [{ gate: fail.gate, status: pass ? "pass" : "fail" }] : [],
       regression_cases_rerun: pass ? 1 : 0,
@@ -347,7 +452,7 @@ async function renderExplainPanel() {
     return `<span class="explain-step ${cls}">${s}</span>`;
   }).join("");
   const timeline = (view.timeline || [])
-    .map((t) => `<li><time class="mono">${t.at}</time> ${actorLabel(t.actor)}: ${C().stripCodes(t.action)}</li>`)
+    .map((t) => `<li><time class="mono">${C().formatLogTime(t.at)}</time> ${actorLabel(t.actor)}: ${C().stripCodes(t.action)}</li>`)
     .join("");
   const gates = (view.verification?.gates || [])
     .map(
@@ -355,36 +460,66 @@ async function renderExplainPanel() {
         `<span class="pill ${g.status === "pass" ? "pass" : "fail"}" data-gate="${g.gate}">${C().gateName(g.gate)} ${g.status}</span>`
     )
     .join(" ");
+  const findings = (view.findings || record.findings || [])
+    .concat(view.root_cause ? [view.root_cause] : [])
+    .filter(Boolean)
+    .map((f) => `<li>${C().stripCodes(f)}</li>`)
+    .join("");
+  const dropArt = droppedEvidenceFile
+    ? `<span class="pill ok">Attached: ${droppedEvidenceFile}</span>`
+    : "";
   const logLines = eventsForContext(explainCtx)
-    .slice(-8)
-    .map((e) => `${e.ts} ${e.event} ${C().humanizeLogEvent(e)}`)
+    .slice(-6)
+    .map((e) => `${C().formatLogTime(e.ts)} · ${C().logSummary(e)}`)
     .join("\n");
+  const commitNote = fixCommitLabel(view);
 
   body.innerHTML = `
-    <p class="mono hint">${view.id} · ${explainAudience.replace("_", " ")}</p>
+    <p class="hint">Synthetic demo · audience: ${explainAudience.replace(/_/g, " ")}</p>
     <div class="explain-stepper">${stepper}</div>
+    <h4 style="font-size:12px;margin:12px 0 6px">What the check found</h4>
+    <ul class="explain-findings">${findings || "<li>No single-line finding in this slice (demo).</li>"}</ul>
+    <h4 style="font-size:12px;margin:12px 0 6px">Artifacts</h4>
+    <div class="explain-artifacts">
+      <button type="button" id="explainExportJson">Finding summary (JSON)</button>
+      <button type="button" id="explainExportHtml">Printable export</button>
+      <button type="button" id="explainRulesDiff">Rules file diff (demo)</button>
+      ${dropArt}
+    </div>
     <dl class="explain-dl">
-      <dt>What happened</dt><dd>${C().stripCodes(view.root_cause || record.detected?.signal || "—")}</dd>
-      <dt>Trigger</dt><dd>${view.trigger?.type || "—"} · ${formatLegalRef(view.trigger?.legal_ref)}</dd>
-      <dt>Impact</dt><dd>harm ${view.impact?.citizen_harm || "none"} · cases ${view.impact?.affected_cases_count ?? "—"}</dd>
-      <dt>Fix</dt><dd class="mono">${view.fix?.commit || "—"}</dd>
+      <dt>Trigger</dt><dd>${view.trigger?.type || "—"} · ${formatLegalRef(view.trigger?.legal_ref) || "—"}</dd>
+      <dt>Fix status</dt><dd>${commitNote}</dd>
     </dl>
     <h4 style="font-size:12px;margin:14px 0 6px">Actions taken</h4>
     <ol class="explain-timeline">${timeline}</ol>
     <h4 style="font-size:12px;margin:14px 0 6px">Verification</h4>
-    <p>${gates || "—"} · regression ${view.verification?.regression_cases_rerun ?? 0}</p>
-    <h4 style="font-size:12px;margin:14px 0 6px">Follow-up</h4>
-    <p>${view.improvement || "—"}</p>
-    <h4 style="font-size:12px;margin:14px 0 6px">Linked evidence</h4>
-    <pre class="explain-evidence">${logLines || "No log lines in this slice."}</pre>
+    <p>${gates || "—"}</p>
+    <p class="hint">Follow-up: ${view.improvement || "—"}</p>
+    <pre class="explain-evidence" aria-label="Linked log excerpt">${logLines || "No log lines in this slice."}</pre>
+    <details class="tech-details">
+      <summary>Technical details (internal ids)</summary>
+      <p class="mono">Record ${view.id}</p>
+      <p class="mono">Demo pack ref ${DEMO_SOURCE_SHA}</p>
+    </details>
     <div class="explain-export">
-      <button type="button" id="explainExportJson">Export JSON</button>
-      <button type="button" id="explainExportHtml">Printable HTML</button>
       <button type="button" id="explainJumpLogs">Open in logs</button>
     </div>`;
 
   document.getElementById("explainExportJson")?.addEventListener("click", () => exportExplain("json", view));
   document.getElementById("explainExportHtml")?.addEventListener("click", () => exportExplain("html", view));
+  document.getElementById("explainRulesDiff")?.addEventListener("click", () => {
+    const diff = {
+      demo: true,
+      file: "gov/rules/snap_fy2026.yaml",
+      note: "Synthetic diff preview for judges (not a live patch).",
+    };
+    const blob = new Blob([JSON.stringify(diff, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "rules-diff-demo.json";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
   document.getElementById("explainJumpLogs")?.addEventListener("click", () => {
     setView("logs");
     if (explainCtx.gate) setLogFilter("gates");
@@ -397,7 +532,7 @@ function openExplain(ctx) {
   explainCtx = { ...ctx };
   if (ctx.runId) setActiveRun(ctx.runId);
   renderExplainPanel();
-  window.MotionDashboard?._explain?.open();
+  window.MotionDashboard?._explain?.open(document.activeElement);
 }
 
 function buildPaletteExtras() {
@@ -426,15 +561,15 @@ function renderCompliance(events) {
     const gate = req.gate || "—";
     const ref = req.legal_refs[0];
     const tr = document.createElement("tr");
+    tr.dataset.reqId = req.id;
     tr.innerHTML = `
-      <td class="mono">${req.id}</td>
       <td>${req.title}</td>
       <td class="legal"><a href="${ref.url}" target="_blank" rel="noopener">${ref.name}</a>${
-      ref.unverified ? ' <span class="tag">unverified</span>' : ""
+      ref.unverified ? ' <span class="tag">unverified link (demo)</span>' : ""
     }</td>
-      <td>${gate === "—" ? "—" : C().gateName(gate)}</td>
+      <td>${gate === "—" ? "App settings review" : C().gateName(gate)}</td>
       <td><span class="pill ${st}">${st}</span></td>
-      <td class="mono ev-cell"><a href="#view-logs" data-goto-logs="${gate}">gate log</a></td>`;
+      <td class="ev-cell"><a href="#view-logs" data-goto-logs="${gate}">View log</a></td>`;
     tbody.appendChild(tr);
     const evCell = tr.querySelector(".ev-cell");
     if (req.gate) {
@@ -660,6 +795,7 @@ function renderPipelineActivity(events) {
 
 function renderLogStream() {
   const stream = document.getElementById("logStream");
+  if (!stream) return;
   stream.innerHTML = "";
   runEvents()
     .filter((e) => {
@@ -669,29 +805,125 @@ function renderLogStream() {
       return true;
     })
     .forEach((e) => {
-      const line = document.createElement("div");
-      line.className = "log-line" + (e.status === "fail" ? " fail" : e.status === "pass" ? " pass" : "");
-      line.dataset.task = e.task_id;
-      line.dataset.gate = e.gate || "";
-      const check = e.gate ? C().gateName(e.gate) : "";
-      line.textContent = `${e.ts}  ${e.event.padEnd(16)}  ${check.padEnd(28)}  ${e.actor.padEnd(18)}  ${C().humanizeLogEvent(e)}`;
-      if (e.gate) line.dataset.gate = e.gate;
+      const tr = document.createElement("tr");
+      tr.className = e.status === "fail" ? "fail" : e.status === "pass" ? "pass" : "";
+      tr.dataset.task = e.task_id;
+      tr.dataset.gate = e.gate || "";
+      const tdTime = document.createElement("td");
+      tdTime.className = "col-time";
+      tdTime.textContent = C().formatLogTime(e.ts);
+      const tdTask = document.createElement("td");
+      tdTask.className = "col-task";
+      tdTask.textContent = C().taskName(e.task_id);
+      const tdSum = document.createElement("td");
+      tdSum.className = "col-summary";
+      tdSum.textContent = C().logSummary(e);
+      const tdActor = document.createElement("td");
+      tdActor.className = "col-actor";
+      tdActor.textContent = C().actorDisplay(e.actor);
+      tr.append(tdTime, tdTask, tdSum, tdActor);
       if (e.status === "fail" || e.event === "incident_opened" || e.event === "incident_status") {
-        line.appendChild(explainButton({ taskId: e.task_id, gate: e.gate || undefined, runId: e.run_id, eventTs: e.ts }));
+        tdSum.appendChild(explainButton({ taskId: e.task_id, gate: e.gate || undefined, runId: e.run_id, eventTs: e.ts }));
       }
-      stream.appendChild(line);
+      stream.appendChild(tr);
     });
 }
 
 function highlightLog({ taskId, gate }) {
-  document.querySelectorAll(".log-line").forEach((l) => l.classList.remove("hl"));
-  for (const l of document.querySelectorAll(".log-line")) {
+  document.querySelectorAll("#logStream tr").forEach((l) => l.classList.remove("hl"));
+  for (const l of document.querySelectorAll("#logStream tr")) {
     if (taskId && l.dataset.task !== taskId) continue;
     if (gate && l.dataset.gate !== gate) continue;
     l.classList.add("hl");
     l.scrollIntoView({ block: "nearest" });
     break;
   }
+}
+
+function renderPromotion(events) {
+  const p = promotionState(events);
+  const branchEl = document.getElementById("promoBranch");
+  const checksEl = document.getElementById("promoChecks");
+  const stateEl = document.getElementById("promoState");
+  const reasonEl = document.getElementById("promoReason");
+  if (branchEl) branchEl.textContent = `Dev branch ${p.branch} · demo data`;
+  if (checksEl) checksEl.textContent = `${p.passed}/${p.total} checks passed before merge to main`;
+  if (stateEl) {
+    stateEl.textContent = p.ready ? "Promotion ready (demo)" : "Promotion blocked (demo)";
+    stateEl.className = "promo-state " + (p.ready ? "ready" : "blocked");
+  }
+  if (reasonEl) reasonEl.textContent = p.reason;
+  if (window.MotionDashboard?.setFactoryState) {
+    MotionDashboard.setFactoryState({
+      ...p,
+      gateStates: runGateStates(events),
+      running: repairsInProgress(events) || events.some((e, i) =>
+        e.event === "attempt_started" && !events.slice(i + 1).some((x) => x.task_id === e.task_id && x.event === "attempt_finished")
+      ),
+    });
+  }
+}
+
+function renderFactoryStages(events) {
+  const root = document.getElementById("factoryStages");
+  if (!root) return;
+  const st = factoryStageStatus(events);
+  const phases = [
+    ["Spec", "Read request and compliance profile", st.spec],
+    ["Develop", "Workers build and wire the app", st.develop],
+    ["Review", "Automated checks and fixes", st.review],
+  ];
+  root.innerHTML = phases
+    .map(
+      ([name, sub, status]) =>
+        `<span class="stage-pill ${status}"><span><strong>${name}</strong><br><span class="st-label">${sub}</span></span><span>${status === "done" ? "Done" : status === "active" ? "In progress" : "Waiting"}</span></span>`
+    )
+    .join("");
+}
+
+function renderCompactTimeline(events) {
+  const root = document.getElementById("compactTimeline");
+  if (!root) return;
+  root.innerHTML = "";
+  const taskIds = [...new Set(events.map((e) => e.task_id))].filter((t) => C().tasks[t]?.check);
+  taskIds.slice(0, 8).forEach((taskId) => {
+    const evs = events.filter((e) => e.task_id === taskId);
+    const fail = evs.find((e) => e.event === "gate_result" && e.status === "fail");
+    const pass = fail
+      ? evs.find((e) => e.event === "gate_result" && e.gate === fail.gate && e.status === "pass" && Date.parse(e.ts) > Date.parse(fail.ts))
+      : evs.find((e) => e.event === "gate_result" && e.status === "pass");
+    const li = document.createElement("li");
+    const badges = [];
+    if (fail) badges.push(`<span class="attempt-badge fail">Attempt ${fail.attempt || 1} failed</span>`);
+    if (pass) badges.push(`<span class="attempt-badge pass">Attempt ${pass.attempt || 2} passed</span>`);
+    li.innerHTML = `<strong>${C().taskName(taskId)}</strong> ${badges.join(" ")}`;
+    if (fail) li.appendChild(explainButton({ taskId, gate: fail.gate, runId: activeRunId }));
+    root.appendChild(li);
+  });
+}
+
+function renderComparePanel() {
+  const panel = document.getElementById("comparePanel");
+  const toggle = document.getElementById("compareRunsToggle");
+  if (!panel || !toggle) return;
+  panel.hidden = !compareRunsOn;
+  panel.classList.toggle("on", compareRunsOn);
+  if (!compareRunsOn) {
+    panel.innerHTML = "";
+    return;
+  }
+  const runs = ["run_once_only_benefits", "run_certificate_request"];
+  panel.innerHTML = runs
+    .map((runId) => {
+      const slice = allEvents.filter((e) => e.run_id === runId);
+      const rows = GATE_ORDER.map((g) => {
+        const { overall, sawFail } = latestGateStatus(slice, g);
+        const label = overall === "pass" && sawFail ? "fixed" : overall;
+        return `<li>${C().gateName(g)}: <span class="pill ${label === "pass" || label === "fixed" ? "pass" : label}">${label}</span></li>`;
+      }).join("");
+      return `<article class="compare-card"><h4>${RUNS[runId].label}</h4><ul class="j-flows">${rows}</ul></article>`;
+    })
+    .join("");
 }
 
 function handlePaletteCommand(cmd) {
@@ -703,6 +935,10 @@ function handlePaletteCommand(cmd) {
   else if (cmd === "view-evidence") setView("evidence");
   else if (cmd === "view-tasks") setView("tasks");
   else if (cmd === "view-logs") setView("logs");
+  else if (cmd === "view-logs-repair") {
+    setView("logs");
+    setLogFilter("repair");
+  }
   else if (cmd === "run-once-only") setActiveRun("run_once_only_benefits");
   else if (cmd === "run-certificate") setActiveRun("run_certificate_request");
   else if (cmd === "run-accountability") setActiveRun("run_accountability_incidents");
@@ -789,8 +1025,11 @@ function render(events) {
   const meta = RUNS[activeRunId];
   document.getElementById("content").hidden = false;
   document.getElementById("meta").textContent = `${meta?.label || activeRunId} · ${meta?.blurb || ""}`;
-  document.getElementById("requestMeta").textContent = meta?.request || "";
-  renderPipelineActivity(slice);
+  renderPromotion(slice);
+  renderFactoryStages(slice);
+  renderCompactTimeline(slice);
+  renderComparePanel();
+  if (pipelineOpen) renderPipelineActivity(slice);
   renderGates(slice);
   renderTaskBoard(slice);
   renderCompliance(slice);
@@ -799,7 +1038,17 @@ function render(events) {
   renderManifest();
   renderEvidence(slice);
   renderLogStream();
-  if (window.MotionDashboard) MotionDashboard.updateFromLog(slice, {});
+  const appr = document.getElementById("approvalsPill");
+  if (appr) {
+    const waiting = slice.some(
+      (e) => e.task_id === "task_f5_agent" && e.event === "gate_result" && e.gate === "G8" && e.status === "fail"
+    );
+    appr.hidden = !waiting;
+    appr.textContent = waiting ? "Approvals: confirm before submit" : "";
+    appr.onclick = () => openExplain({ taskId: "task_f5_agent", gate: "G8", runId: activeRunId });
+  }
+  const attn = buildAttentionItems(slice);
+  window.MotionDashboard?._palette?.setAttention(attn);
   if (explainCtx && window.MotionDashboard?._explain?.isOpen?.()) renderExplainPanel();
 }
 
@@ -826,6 +1075,26 @@ async function boot() {
     });
   });
 
+  document.getElementById("railToggle")?.addEventListener("click", () => {
+    const rail = document.getElementById("appRail");
+    const btn = document.getElementById("railToggle");
+    const open = !rail?.classList.contains("open");
+    rail?.classList.toggle("open", open);
+    document.body.classList.toggle("rail-open", open);
+    btn?.setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  document.getElementById("togglePipeline")?.addEventListener("click", (e) => {
+    pipelineOpen = !pipelineOpen;
+    document.getElementById("pipelineWrap").hidden = !pipelineOpen;
+    e.currentTarget.textContent = pipelineOpen ? "Hide full timeline" : "Open full timeline";
+    e.currentTarget.setAttribute("aria-expanded", pipelineOpen ? "true" : "false");
+    if (pipelineOpen) renderPipelineActivity(runEvents());
+  });
+  document.getElementById("compareRunsToggle")?.addEventListener("change", (e) => {
+    compareRunsOn = e.target.checked;
+    renderComparePanel();
+  });
+
   if (window.MotionDashboard) {
     MotionDashboard.init({
       thinkingSphereId: "thinkingSphere",
@@ -835,6 +1104,10 @@ async function boot() {
       commandPaletteId: "commandPalette",
       explainDrawerId: "explainDrawer",
       onCommand: handlePaletteCommand,
+      onEvidenceFile: (name) => {
+        droppedEvidenceFile = name;
+        if (explainCtx && MotionDashboard._explain?.isOpen?.()) renderExplainPanel();
+      },
     });
   }
 

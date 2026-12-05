@@ -123,6 +123,47 @@
     return stripCodes(e.detail);
   }
 
+  const FACTORY_BRANCH = "gov-pack";
+
+  const actorNames = {
+    factory: "Factory orchestrator",
+    "worker:w_00": "Planner worker",
+    "worker:w_01": "Connector worker",
+    "worker:w_02": "Rules worker",
+    "worker:w_03": "Reuse worker",
+    "worker:w_04": "Forms worker",
+    "worker:w_05": "Assistant tools worker",
+    "worker:w_10": "Certificate build worker",
+    "repair:mask_pii": "Log redaction repair",
+    "repair:restore_rule": "Eligibility rules repair",
+    "repair:fix_provenance": "Reuse stamp repair",
+    "repair:scope_purpose": "Program scope repair",
+    "repair:human_confirm": "Human confirmation repair",
+    "vendor:acct_team": "Vendor incident team",
+    "monitor:release": "Release monitor",
+  };
+
+  function actorDisplay(actor) {
+    if (!actor) return "—";
+    if (actorNames[actor]) return actorNames[actor];
+    if (actor.startsWith("worker:")) return "Build worker";
+    if (actor.startsWith("repair:")) return "Factory repair agent";
+    if (actor.startsWith("vendor:")) return "Vendor staff";
+    if (actor.startsWith("monitor:")) return "Release monitor";
+    return stripCodes(actor.replace(/_/g, " "));
+  }
+
+  function formatLogTime(ts) {
+    if (!ts) return "—";
+    const d = new Date(ts);
+    const wall = d.toISOString().replace("T", " ").slice(0, 19);
+    return `${wall} UTC`;
+  }
+
+  function logSummary(e) {
+    return humanizeLogEvent(e);
+  }
+
   function stripCodes(text) {
     if (!text) return "";
     return text
@@ -149,9 +190,13 @@
     gates,
     tasks,
     seedKeys,
+    FACTORY_BRANCH,
     gateName,
     gateLine,
     taskName,
+    actorDisplay,
+    formatLogTime,
+    logSummary,
     humanizeLogEvent,
     stripCodes,
     meterLegend: () =>

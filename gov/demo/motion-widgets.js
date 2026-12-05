@@ -198,10 +198,12 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
   widgets.initStorageMeter = (root) => {
     if (!root) return;
     root.innerHTML = `
-      <p class="meter-head">Compliance check pass rate</p>
-      <p class="meter-total"><span id="meterPct">0</span><span class="meter-unit">% passed</span></p>
+      <p class="meter-head">This run · checks (demo)</p>
+      <p class="meter-total"><span id="meterPct">0</span><span class="meter-unit">/9 passed</span></p>
       <div class="meter-bar" id="meterBar" aria-hidden="true"></div>
-      <div class="meter-legend" id="meterLegend"></div>`;
+      <div class="meter-legend" id="meterLegend">
+        <span><i class="lg pass"></i>Passed</span><span><i class="lg fail"></i>Failed</span><span><i class="lg pending"></i>Not run</span>
+      </div>`;
     const gates = window.GovDemoCopy
       ? Object.keys(window.GovDemoCopy.gates)
       : ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"];
@@ -209,21 +211,18 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
       const el = document.createElement("i");
       el.className = "meter-seg";
       el.dataset.gate = g;
+      el.dataset.state = "pending";
       root.querySelector("#meterBar").appendChild(el);
-      return { gate: g, el, W: api.S(0, 260, 24), H: api.S(1, 520, 16) };
-    });
-    const legend = root.querySelector("#meterLegend");
-    gates.forEach((g) => {
-      const row = document.createElement("span");
-      const label = window.GovDemoCopy ? window.GovDemoCopy.gateName(g) : g;
-      row.innerHTML = `<i class="lg c-${g}"></i>${label}`;
-      legend.appendChild(row);
+      return { gate: g, el, W: api.S(1, 260, 24), H: api.S(1, 520, 16) };
     });
     widgets._meter = {
-      update(sizes, pct) {
-        document.getElementById("meterPct").textContent = String(pct);
+      updateRun(states, passed) {
+        document.getElementById("meterPct").textContent = String(passed);
         segEls.forEach((s, i) => {
-          s.W.t = sizes[i] || 0;
+          const st = states[i] || "pending";
+          s.el.dataset.state = st;
+          s.W.t = 1;
+          s.H.t = st === "fail" ? 0.55 : 1;
         });
       },
     };
@@ -237,11 +236,12 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
       render() {
         const bar = root.querySelector("#meterBar");
         const bw = bar.clientWidth || 1;
-        const total = segEls.reduce((a, s) => a + Math.max(0, s.W.x), 0) || 1;
+        const total = segEls.length || 1;
         let x = 0;
+        const segW = bw / total;
         segEls.forEach((s) => {
-          const w = (s.W.x / total) * bw;
-          s.el.style.width = Math.max(0, w - 2) + "px";
+          const w = segW * clamp(s.W.x, 0.2, 1);
+          s.el.style.width = Math.max(2, w - 2) + "px";
           s.el.style.transform = `translateX(${x}px) scaleY(${clamp(0.86 + 0.14 * s.H.x, 0.5, 1.1).toFixed(3)})`;
           x += w;
         });
@@ -254,15 +254,15 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
     if (!root) return;
     root.classList.add("cp-drop");
     root.innerHTML = `
-      <button type="button" class="cp-drop-zone" id="cpDropZone" aria-label="Drop a fixture bundle or press Enter">
+      <button type="button" class="cp-drop-zone" id="cpDropZone" aria-label="Attach demo evidence file or press Enter">
         <span class="cp-drop-core" id="cpDropCore">
           <svg class="cp-drop-ring" viewBox="0 0 72 72"><circle class="trk" cx="36" cy="36" r="33"/><circle class="arc" id="cpDropArc" cx="36" cy="36" r="33"/></svg>
           <span class="cp-drop-up" id="cpDropUp" aria-hidden="true">↑</span>
           <span class="cp-drop-pct" id="cpDropPct" hidden>0</span>
           <span class="cp-drop-ok" id="cpDropOk" hidden>✓</span>
         </span>
-        <span class="cp-drop-title" id="cpDropTitle">Drop fixture bundle</span>
-        <span class="cp-drop-sub" id="cpDropSub">YAML under gov/fixtures · demo only</span>
+        <span class="cp-drop-title" id="cpDropTitle">Attach demo evidence</span>
+        <span class="cp-drop-sub" id="cpDropSub">Drop a JSON or YAML sample · synthetic only</span>
       </button>
       <input type="file" id="cpDropPick" hidden accept=".yaml,.yml,.json,.jsonl" tabindex="-1">`;
     const CIRC = 2 * Math.PI * 33;
@@ -279,8 +279,8 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
       p = 0;
       G.t = 0;
       K.t = 0;
-      document.getElementById("cpDropTitle").textContent = "Drop fixture bundle";
-      document.getElementById("cpDropSub").textContent = "YAML under gov/fixtures · demo only";
+      document.getElementById("cpDropTitle").textContent = "Attach demo evidence";
+      document.getElementById("cpDropSub").textContent = "Drop a JSON or YAML sample · synthetic only";
       root.classList.remove("done");
     };
     const begin = (name) => {
@@ -297,8 +297,9 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
       G.t = 1;
       K.t = 1;
       root.classList.add("done");
-      document.getElementById("cpDropTitle").textContent = "Fixtures ready";
-      document.getElementById("cpDropSub").textContent = "Oracle cases available to G2";
+      document.getElementById("cpDropTitle").textContent = "Evidence attached";
+      document.getElementById("cpDropSub").textContent = "Shown in Explain artifacts";
+      if (widgets._evidenceName && widgets._onEvidenceFile) widgets._onEvidenceFile(widgets._evidenceName);
       setTimeout(reset, 2800);
     };
     const zone = document.getElementById("cpDropZone");
@@ -313,7 +314,9 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
     pick.addEventListener("change", () => {
       const f = pick.files && pick.files[0];
       if (!f) return;
-      begin(f.name.length > 24 ? f.name.slice(0, 22) + "…" : f.name);
+      const nm = f.name.length > 24 ? f.name.slice(0, 22) + "…" : f.name;
+      widgets._evidenceName = f.name;
+      begin(nm);
       pick.value = "";
     });
     zone.addEventListener("dragover", (e) => {
@@ -327,8 +330,10 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
       e.preventDefault();
       ZS.t = 1;
       const f = e.dataTransfer && e.dataTransfer.files[0];
-      if (f) begin(f.name);
-      else begin("dev_fixtures.zip");
+      if (f) {
+        widgets._evidenceName = f.name;
+        begin(f.name.length > 24 ? f.name.slice(0, 22) + "…" : f.name);
+      } else begin("demo-evidence.json");
     });
     api.register({
       frame(dt) {
@@ -395,7 +400,7 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
     ];
     const baseCmds = CMDS;
     let extraCmds = [];
-    const rows = baseCmds.map(([name, id, key]) => {
+    let rows = baseCmds.map(([name, id, key]) => {
       const li = document.createElement("li");
       li.dataset.cmd = id;
       li.innerHTML = `<span>${name}</span><kbd>${key}</kbd>`;
@@ -515,6 +520,49 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
         document.getElementById("cpPalHl").style.transform = `translateY(${HY.x.toFixed(1)}px)`;
       },
     });
+    let attentionCmds = [];
+    let attentionNodes = [];
+
+    function clearAttention() {
+      attentionNodes.forEach((n) => n.remove());
+      attentionNodes = [];
+    }
+
+    function setAttention(list) {
+      rows.filter((r) => r.attention).forEach((r) => r.li.remove());
+      rows = rows.filter((r) => !r.attention);
+      clearAttention();
+      attentionCmds = list && list.length ? list : [];
+      const head = document.createElement("li");
+      head.className = "cp-pal-head";
+      head.textContent = `Needs attention (${attentionCmds.length})`;
+      res.insertBefore(head, res.firstChild);
+      attentionNodes.push(head);
+      let insertAfter = head;
+      if (!attentionCmds.length) {
+        const li = document.createElement("li");
+        li.className = "cp-pal-attn cp-pal-muted";
+        li.innerHTML = `<span>All clear on this run (demo)</span>`;
+        head.insertAdjacentElement("afterend", li);
+        attentionNodes.push(li);
+        layout();
+        return;
+      }
+      attentionCmds.forEach(([name, id]) => {
+        const li = document.createElement("li");
+        li.dataset.cmd = id;
+        li.className = "cp-pal-attn";
+        li.innerHTML = `<span>${name}</span>`;
+        insertAfter.insertAdjacentElement("afterend", li);
+        insertAfter = li;
+        attentionNodes.push(li);
+        const row = { li, name, id, y: api.S(0, 300, 26), o: api.S(1, 300, 28), shown: true, attention: true };
+        rows.unshift(row);
+        li.addEventListener("click", () => run(id));
+      });
+      layout();
+    }
+
     widgets._palette = {
       open: () => setOpen(true),
       close: () => setOpen(false),
@@ -523,6 +571,7 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
         mergeExtras();
         layout();
       },
+      setAttention,
     };
   };
 
@@ -530,7 +579,16 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
     if (!root) return;
     const slide = api.S(420, 380, 26);
     const shade = api.S(0, 300, 28);
+    const panel = root.querySelector(".explain-panel");
     let open = false;
+    let returnFocus = null;
+    const focusables = () =>
+      panel
+        ? [...panel.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')].filter(
+            (el) => !el.hidden && el.offsetParent !== null
+          )
+        : [];
+
     const setOpen = (on) => {
       open = on;
       slide.t = on ? 0 : 420;
@@ -538,16 +596,42 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
       root.setAttribute("aria-hidden", on ? "false" : "true");
       document.body.classList.toggle("explain-open", on);
       if (on && hooks?.onOpen) hooks.onOpen();
-      if (!on && hooks?.onClose) hooks.onClose();
+      if (!on) {
+        hooks?.onClose?.();
+        if (returnFocus && typeof returnFocus.focus === "function") returnFocus.focus();
+        returnFocus = null;
+      }
     };
-    root.querySelector(".explain-backdrop")?.addEventListener("click", () => setOpen(false));
-    root.querySelector("#explainClose")?.addEventListener("click", () => setOpen(false));
+    const closeDrawer = () => setOpen(false);
+    root.querySelector(".explain-backdrop")?.addEventListener("click", closeDrawer);
+    root.querySelector("#explainClose")?.addEventListener("click", closeDrawer);
+    document.addEventListener("keydown", (e) => {
+      if (!open) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeDrawer();
+        return;
+      }
+      if (e.key !== "Tab" || !panel) return;
+      const items = focusables();
+      if (!items.length) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    });
     widgets._explain = {
-      open: () => {
+      open: (fromEl) => {
+        returnFocus = fromEl || document.activeElement;
         setOpen(true);
-        if (widgets._island) widgets._island.set("run", "Explain panel open", "Reviewing what went wrong");
+        setTimeout(() => focusables()[0]?.focus(), 60);
       },
-      close: () => setOpen(false),
+      close: closeDrawer,
       isOpen: () => open,
     };
     api.register({
@@ -563,6 +647,21 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
     });
     slide.x = slide.t = 420;
     shade.x = shade.t = 0;
+  };
+
+  widgets.setFactoryState = (state) => {
+    if (widgets._sphere) widgets._sphere.setRunning(!!state.running);
+    if (widgets._meter && state.gateStates) widgets._meter.updateRun(state.gateStates, state.passed);
+    if (widgets._island) {
+      if (state.ready) {
+        widgets._island.set("pass", "Ready to promote", `${state.passed}/${state.total} checks (demo)`);
+      } else if (state.blocked) {
+        const short = (state.reason || "Blocked").split(";")[0];
+        widgets._island.set("fail", "Promotion blocked", short);
+      } else {
+        widgets._island.set("run", "Checks in progress", `${state.passed}/${state.total} passed`);
+      }
+    }
   };
 
   widgets.updateFromLog = (events, hooks) => {
@@ -582,7 +681,15 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
       if (!latest) return 0.15;
       return latest.status === "pass" ? 1 : latest.status === "fail" ? 0.45 : 0.2;
     });
-    if (widgets._meter) widgets._meter.update(sizes, pct);
+    if (widgets._meter && widgets._meter.updateRun) {
+      const states = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"].map((g) => {
+        const latest = [...gateResults].reverse().find((e) => e.gate === g);
+        if (!latest) return "pending";
+        return latest.status === "pass" ? "pass" : "fail";
+      });
+      const passed = states.filter((s) => s === "pass").length;
+      widgets._meter.updateRun(states, passed);
+    }
 
     let anyFail = false;
     for (const g of ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"]) {
@@ -613,6 +720,7 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
     widgets.initMorphIsland(document.getElementById(opts.morphIslandId));
     widgets.initStorageMeter(document.getElementById(opts.storageMeterId));
     widgets.initFileDrop(document.getElementById(opts.fileDropId));
+    widgets._onEvidenceFile = opts.onEvidenceFile;
     widgets.initCommandPalette(document.getElementById(opts.commandPaletteId), {
       onCommand: opts.onCommand,
     });

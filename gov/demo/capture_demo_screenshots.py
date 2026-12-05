@@ -20,6 +20,17 @@ def main() -> int:
         page.locator("#runList .run-card").filter(has_text="Once-only").click()
         page.wait_for_timeout(400)
 
+        promo = OUT / "promotion-strip.png"
+        page.locator("#promoStrip").screenshot(path=str(promo))
+        paths.append(promo)
+
+        mobile = OUT / "mobile-390.png"
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.wait_for_timeout(300)
+        page.screenshot(path=str(mobile), full_page=True)
+        paths.append(mobile)
+        page.set_viewport_size({"width": 1280, "height": 900})
+
         name = "dashboard-overview.png"
         page.screenshot(path=str(OUT / name), full_page=True)
         paths.append(OUT / name)
