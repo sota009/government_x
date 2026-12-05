@@ -106,6 +106,9 @@ def pr_body(issue, spec, output, plan, checks_run, meta):
         digest = hashlib.sha256(data).hexdigest()
         files.append({"path": path, "bytes": len(data), "sha256": digest})
         lines.append(f"- `{path}` — {len(data)} bytes, sha256 `{digest[:12]}`")
+    service = meta.get("service")
+    if service:  # validated by the host (runner/service_contract.py), not model text
+        lines += ["", "## 行政手続き API の宣言", "`app/service.json`: " + " ".join(f"`{p}`" for p in service["procedures"])]
     lines += [
         "",
         "## ローカル固定テスト",
@@ -132,5 +135,7 @@ def pr_body(issue, spec, output, plan, checks_run, meta):
         "files": files,
         "checks": list(checks_run),
     }
+    if service:
+        marker["service"] = service
     lines.append("<!-- factory-runner " + json.dumps(marker, ensure_ascii=True, sort_keys=True) + " -->")
     return "\n".join(lines) + "\n"

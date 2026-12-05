@@ -171,6 +171,18 @@ class SiteCheckTest(TempRepo):
     def test_good_site_passes(self) -> None:
         self.assertEqual(self.site(self.good()), [])
 
+    def test_api_declaration_is_checked_against_the_one_shape(self) -> None:
+        good = dict(self.good(), **{"service.json": '{"version": 1, "procedures": ["move-in", "childbirth"]}'})
+        self.assertEqual(self.site(good), [])
+        self.assertIn("app/service.json declares the government API: move-in, childbirth", site_check.run(self.root)[1])
+        for bad in ('{"version": 1, "procedures": []}', '{"version": 1, "procedures": ["move-in"], "url": "x"}',
+                    '{"version": 2, "procedures": ["move-in"]}', '{"version": 1, "version": 1, "procedures": ["move-in"]}',
+                    "[]", "{"):
+            with self.subTest(bad=bad):
+                got = self.site(dict(self.good(), **{"service.json": bad}))
+                self.assertIn(("service-contract", "app/service.json"), {(f.rule, f.path) for f in got})
+                self.assertEqual(checks.main(["site", "--root", str(self.root)]), 1)
+
     def test_broken_and_escaping_links(self) -> None:
         page = GOOD_PAGE.replace("about.html", "missing.html").replace("style.css", "../README.md")
         self.assertEqual(rules(self.site({**self.good(), "index.html": page})), {"broken-link", "link-escapes-site"})
