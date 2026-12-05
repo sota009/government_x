@@ -20,7 +20,7 @@ class RepairGh(GhClient):
     def get_pr(self, number):
         data = json.loads(self._run([
             "pr", "view", str(number), "--repo", self.repo, "--json",
-            "number,title,url,state,isCrossRepository,headRefName,headRefOid,baseRefName,author,files,mergeCommit",
+            "number,title,url,state,isCrossRepository,headRefName,headRefOid,baseRefName,author,files,changedFiles,mergeCommit",
         ]))
         return {
             "number": data["number"],
@@ -33,6 +33,7 @@ class RepairGh(GhClient):
             "base": data.get("baseRefName") or "",
             "author": (data.get("author") or {}).get("login") or "",
             "files": [f.get("path") or "" for f in data.get("files") or []],
+            "changed_files": data.get("changedFiles"),
             "merge_sha": (data.get("mergeCommit") or {}).get("oid") or "",
         }
 

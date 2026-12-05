@@ -86,7 +86,9 @@ class FakeGitHub:
 
     def get_pr(self, number):
         assert number == 15
-        return dict(self.pr, head_sha=remote_sha(self.bare, self.pr["head_ref"]) or "")
+        pr = dict(self.pr, head_sha=remote_sha(self.bare, self.pr["head_ref"]) or "")
+        pr.setdefault("changed_files", len(pr["files"]))
+        return pr
 
     def check_runs(self, sha):
         return self.ci(sha)

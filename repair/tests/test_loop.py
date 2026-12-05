@@ -148,7 +148,8 @@ class GuardTest(RepairCase):
 
     def test_refuses_what_it_must_not_touch(self):
         for change in ({"cross_repo": True}, {"state": "MERGED"}, {"state": "CLOSED"}, {"author": "someone-else"},
-                       {"base": "release"}, {"files": ["app/index.html", ".github/workflows/x.yml"]}):
+                       {"base": "release"}, {"changed_files": 101},
+                       {"files": ["app/index.html", ".github/workflows/x.yml"]}):
             saved = dict(self.gh.pr)
             self.gh.pr.update(change)
             self.refused()

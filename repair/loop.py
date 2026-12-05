@@ -190,6 +190,8 @@ class Repairer:
         authors = set(cfg.trusted_authors) or {me}
         if pr["author"] not in authors:
             raise PreconditionError(f"{where} の作成者 {pr['author']} は対象外です（他人の PR は扱いません）")
+        if pr["changed_files"] != len(pr["files"]):  # the file list is capped; never judge a partial list
+            raise PreconditionError(f"{where} の変更ファイル一覧を全件取得できません（{pr['changed_files']} 件）。扱いません")
         outside = [p for p in pr["files"] if not p.startswith(APP_DIR + "/")]
         if outside or not pr["files"]:
             raise PreconditionError(f"{where} は app/ 以外を変更しています: " + ", ".join(outside[:5]))
