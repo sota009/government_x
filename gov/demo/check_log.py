@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Check sample-log.jsonl against the demo schema in README.md.
+
+    python3 check_log.py          check the log and the copy embedded in dashboard.html
+    python3 check_log.py --embed  check the log, then write it into dashboard.html
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from datetime import datetime
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+LOG = HERE / "sample-log.jsonl"
+DASHBOARD = HERE / "dashboard.html"
+EMBED_MARK = "const EMBEDDED_LOG = String.raw`"
+
+KEYS = {"ts", "run_id", "task_id", "event", "actor", "status", "detail", "attempt", "gate"}
+STATUSES = {
+    "task_created": {"ok", "fail"},
+    "attempt_started": {"ok", "fail"},
+    "attempt_finished": {"ok", "fail"},
+    "gate_result": {"pass", "fail"},
+    "deploy": {"ok", "fail"},
+}
+GATES = {"G1", "G2", "G3", "G4", "G5"}
+ACTOR = re.compile(r"^(factory|worker:[a-z0-9_]+|repair:[a-z0-9_]+)$")
+PII = [
+    (re.compile(r"\b\d{3}-?\d{2}-?\d{4}\b"), "an SSN-like number"),
+    (re.compile(r"\$\s?\d"), "a dollar amount"),
+    (re.compile(r"income\s*[=:]\s*\d", re.I), "a raw income value"),
+]
+
+
+def check_event(e: dict) -> str | None:
+    if set(e) != KEYS:
+        return "keys must be exactly: " + ", ".join(sorted(KEYS))
+    for key in ("ts", "run_id", "task_id", "event", "actor", "status", "detail"):
+        if not isinstance(e[key], str) or not e[key]:
+            return f"{key} must be a non-empty string"
+    try:
+        datetime.fromisoformat(e["ts"].replace("Z", "+00:00"))
+    except ValueError:
+        return "ts must be ISO-8601"
+    if not e["run_id"].startswith("run_") or not e["task_id"].startswith("task_"):
+        return "run_id starts with run_ and task_id starts with task_"
+    if e["event"] not in STATUSES:
+        return f"unknown event {e['event']}"
+    if e["status"] not in STATUSES[e["event"]]:
+        return f"status {e['status']} is not allowed on {e['event']}"
+    if not ACTOR.match(e["actor"]):
+        return f"actor {e['actor']} is not factory, worker:<id>, or repair:<name>"
+    if e["event"] == "gate_result":
+        if e["gate"] not in GATES:
+            return "gate_result needs gate G1 to G5"
+    elif e["gate"] is not None:
+        return "gate must be null unless event is gate_result"
+    if e["event"] in ("task_created", "deploy"):
+        if e["attempt"] is not None:
+            return f"attempt must be null on {e['event']}"
+    elif type(e["attempt"]) is not int or e["attempt"] < 1:
+        return f"{e['event']} needs an integer attempt of 1 or more"
+    for pattern, what in PII:
+        if pattern.search(e["detail"]):
+            return f"detail contains {what}; write [REDACTED]"
+    return None
+
+
+def check_log(text: str) -> list[dict]:
+    events, errors = [], []
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            e = json.loads(line)
+        except json.JSONDecodeError:
+            errors.append(f"line {n}: not valid JSON")
+            continue
+        problem = check_event(e) if isinstance(e, dict) else "not a JSON object"
+        if problem:
+            errors.append(f"line {n}: {problem}")
+        else:
+            events.append((n, e))
+
+    started: dict[str, int] = {}
+    created: set[str] = set()
+    last_ts = None
+    for n, e in events:
+        ts = datetime.fromisoformat(e["ts"].replace("Z", "+00:00"))
+        if last_ts and ts < last_ts:
+            errors.append(f"line {n}: ts goes back in time")
+        last_ts = ts
+        if e["run_id"] != events[0][1]["run_id"]:
+            errors.append(f"line {n}: one run per file, expected {events[0][1]['run_id']}")
+        task = e["task_id"]
+        if e["event"] == "task_created":
+            created.add(task)
+        elif task not in created:
+            errors.append(f"line {n}: {task} has an event before task_created")
+        if e["event"] == "attempt_started":
+            started[task] = e["attempt"]
+        elif e["attempt"] is not None and e["attempt"] > started.get(task, 0):
+            errors.append(f"line {n}: attempt {e['attempt']} of {task} never started")
+
+    if errors:
+        print("\n".join(f"FAIL {LOG.name} {err}" for err in errors), file=sys.stderr)
+        sys.exit(1)
+    return [e for _, e in events]
+
+
+def extract_embedded(html: str) -> str:
+    start = html.index(EMBED_MARK) + len(EMBED_MARK)
+    end = html.index("`;", start)
+    return html[start:end]
+
+
+def write_embedded(html: str, log_text: str) -> str:
+    start = html.index(EMBED_MARK) + len(EMBED_MARK)
+    end = html.index("`;", start)
+    body = log_text.rstrip("\n") + "\n"
+    return html[:start] + body + html[end:]
+
+
+def main() -> None:
+    text = LOG.read_text(encoding="utf-8")
+    events = check_log(text)
+    html = DASHBOARD.read_text(encoding="utf-8")
+    embedded = extract_embedded(html)
+    if "--embed" in sys.argv[1:]:
+        DASHBOARD.write_text(write_embedded(html, text), encoding="utf-8")
+    elif embedded.strip() != text.strip():
+        print(f"FAIL {DASHBOARD.name} embedded log differs; run: python3 check_log.py --embed", file=sys.stderr)
+        sys.exit(1)
+
+    gates = [e for e in events if e["event"] == "gate_result"]
+    fails = sum(e["status"] == "fail" for e in gates)
+    deploys = sum(e["event"] == "deploy" and e["status"] == "ok" for e in events)
+    tasks = len({e["task_id"] for e in events})
+    print(
+        f"ok {len(events)} events, {tasks} tasks, {len(gates)} gate results "
+        f"({fails} fail), {deploys} deploys; dashboard copy matches"
+    )
+
+
+if __name__ == "__main__":
+    main()

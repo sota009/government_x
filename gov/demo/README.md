@@ -48,6 +48,13 @@ Open `http://127.0.0.1:8765/dashboard.html`.
 
 `dashboard.html` fetches `./sample-log.jsonl`. If fetch fails, it falls back to an embedded copy of the same events.
 
+Validate the log and keep the fallback in sync:
+
+```bash
+python3 check_log.py
+python3 check_log.py --embed   # rewrite EMBEDDED_LOG in dashboard.html
+```
+
 ## UI rules for workers
 
 See [`../design/UI.md`](../design/UI.md) for Motion component picks and the unslop pass.
