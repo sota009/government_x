@@ -1,0 +1,20 @@
+# Copy into .github/workflows/ — required status check before merging dev → main.
+name: Gov gate on promotion
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [dev]
+
+jobs:
+  gate:
+    uses: ./gov/adapter/ci/github-actions/gov-promotion-gate.yml
+    with:
+      dev_branch: dev
+      production_branch: main
+      app_dir: apps/generated
+      gov_profile: gov/profile/gov_baseline.yaml
+      adapter_config: apps/generated/adapter.yaml
+      app_id: once-only-demo
+      upload_sarif: false

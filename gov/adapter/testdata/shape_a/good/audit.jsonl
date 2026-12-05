@@ -1,0 +1,4 @@
+{"ts":"2026-12-05T04:00:01Z","actor":"svc:income-connector","event":"income_fetch","case_id":"c_001","result":"ok"}
+{"ts":"2026-12-05T04:00:02Z","actor":"svc:determiner","event":"determination","case_id":"c_001","result":"eligible"}
+{"ts":"2026-12-05T04:00:03Z","actor":"svc:income-connector","event":"income_fetch","case_id":"c_002","result":"ok"}
+{"ts":"2026-12-05T04:00:04Z","actor":"svc:determiner","event":"eligible_check","case_id":"c_002","result":"ineligible"}

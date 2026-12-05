@@ -1,0 +1,99 @@
+{
+  "id": "ACC-2026-SYNTH-0042",
+  "title": "SYNTHETIC: SNAP FY2027 gross income limits not applied — incorrect eligibility",
+  "trigger": {
+    "type": "policy_change",
+    "source": "USDA FNS SNAP policy bulletin (SYNTHETIC hackathon fixture — not official limits)",
+    "effective_date": "2027-10-01",
+    "legal_ref": {
+      "name": "7 CFR Part 273 SNAP eligibility (illustrative)",
+      "url": "https://www.ecfr.gov/current/title-7/subtitle-B/chapter-II/subchapter-C/part-273"
+    }
+  },
+  "detected": {
+    "at": "2026-12-04T14:22:00Z",
+    "by": "gate_id",
+    "signal": "g2_oracle: fixture hidden/02_limit_plus_one expected eligible=false got true"
+  },
+  "status": "resolved",
+  "impact": {
+    "programs": ["snap_fy2026"],
+    "procedures": ["snap_eligibility_determination"],
+    "offices": ["County A HHS synthetic", "County B HHS synthetic"],
+    "affected_cases_count": 7,
+    "affected_cases_estimate_method": "audit.jsonl eligibility_determination events between effective_date and detected.at with rule_version < fy2027_syn",
+    "citizen_harm": "wrong_decision",
+    "wrong_decisions_count": 3
+  },
+  "timeline": [
+    {
+      "at": "2026-12-04T14:22:00Z",
+      "actor": { "type": "agent", "id": "factory-gate-runner" },
+      "action": "G2 oracle failed on SYNTHETIC FY2027 hidden fixtures after nightly rules sync",
+      "evidence_ref": "evidence/g2-run-20261204T142200Z.jsonl"
+    },
+    {
+      "at": "2026-12-04T14:25:00Z",
+      "actor": { "type": "agent", "id": "factory-planner" },
+      "action": "Opened accountability record ACC-2026-SYNTH-0042; status investigating",
+      "evidence_ref": "accountability/ACC-2026-SYNTH-0042.json"
+    },
+    {
+      "at": "2026-12-04T14:40:00Z",
+      "actor": { "type": "agent", "id": "factory-worker" },
+      "action": "Updated gov/rules/snap_fy2027_SYNTHETIC.yaml monthly_gross_limits; bumped rule_version",
+      "evidence_ref": "git:rules-diff-20261204"
+    },
+    {
+      "at": "2026-12-04T15:05:00Z",
+      "actor": { "type": "vendor_staff", "id": "synthetic-eng-lead@vendor.example" },
+      "action": "Reviewed agent diff; approved auto-merge to generated app branch",
+      "evidence_ref": "evidence/vendor-review-20261204.pdf"
+    },
+    {
+      "at": "2026-12-04T15:30:00Z",
+      "actor": { "type": "agent", "id": "factory-verifier" },
+      "action": "Re-ran run_all gates and full hidden+dev regression suite",
+      "evidence_ref": "evidence/run_all-20261204T153000Z.jsonl"
+    },
+    {
+      "at": "2026-12-04T16:00:00Z",
+      "actor": { "type": "agency_staff", "id": "synthetic-snap-director@state.example" },
+      "action": "Acknowledged impact summary; requested case reprocessing list via secure channel",
+      "evidence_ref": "evidence/agency-ack-20261204.eml"
+    }
+  ],
+  "root_cause": "Rules file snap_fy2026.yaml still referenced FY2026 SYNTHETIC limits after FY2027_SYNTHETIC bulletin; determine.py cached limit table at process start.",
+  "fix": {
+    "commit": "a1b2c3d4e5f6SYNTH",
+    "rules_changed": [
+      "gov/rules/snap_fy2027_SYNTHETIC.yaml",
+      "generated-app/config/rule_version.json"
+    ],
+    "tests_added": [
+      "fixtures/hidden/fy2027_syn_limit_boundary.json",
+      "tests/test_rule_version_reload.py"
+    ]
+  },
+  "verification": {
+    "gates": [
+      { "gate": "G2", "status": "pass" },
+      { "gate": "G1", "status": "pass" },
+      { "gate": "G4", "status": "pass" },
+      { "gate": "G9", "status": "pass" }
+    ],
+    "regression_cases_rerun": 48,
+    "rerun_mismatches": 0
+  },
+  "remediation": {
+    "cases_to_reprocess": 3,
+    "notices_required": true,
+    "appeal_rights_notice": true
+  },
+  "improvement": "Factory now pins rule_version in manifest and reloads limits on policy_change webhooks before eligibility traffic.",
+  "classification": "vendor_internal",
+  "approvals": [
+    { "role": "vendor_accountable_official", "at": "2026-12-04T15:10:00Z" },
+    { "role": "agency_contracting_officer_representative", "at": "2026-12-04T16:15:00Z" }
+  ]
+}

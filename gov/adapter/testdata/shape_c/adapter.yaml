@@ -1,0 +1,10 @@
+manifest:
+  path: config/manifest.yaml
+logs:
+  sources:
+    - glob: "var/log/*.jsonl"
+      format: jsonl
+    - glob: "var/log/*.log"
+      format: plain
+      regex: "^(?P<ts>\\S+)\\s+(?P<level>\\w+)\\s+(?P<event>\\w+)(?:\\s+(?P<detail>.*))?$"
+  field_map: {}

@@ -1,0 +1,46 @@
+# SNAP FY2026 monthly GROSS income limits (130% of Federal Poverty Level)
+# Region: 48 contiguous states + District of Columbia
+# (USDA Table 2 also lists the same 48-state column for Guam and U.S. Virgin Islands;
+#  this file scopes to 48 contiguous states + DC per ClearPath v0.)
+#
+# Effective: October 1, 2025 through September 30, 2026
+#
+# Source (official USDA FNS PDF, retrieved 2026-12-05):
+#   https://www.fns.usda.gov/sites/default/files/resource-files/snap-fy26-incomeEligibilityStandards.pdf
+# Mirror (Azure CDN copy of the same document):
+#   https://fns-prod.azureedge.us/sites/default/files/resource-files/snap-fy26-incomeEligibilityStandards.pdf
+# Related COLA memo:
+#   https://www.usda.gov/sites/default/files/guidance-documents/fns.snap-cola-fy26memo.pdf
+#
+# Verification status: VERIFIED against the official FNS FY2026 Income Eligibility
+# Standards PDF (Table 2: Gross Monthly Income Limit, 130% of Poverty Level),
+# column "48 States, District of Columbia, Guam, Virgin Islands".
+# Numbers below are USD monthly gross limits, integers as published (commas removed).
+
+program: SNAP
+fiscal_year: FY2026
+effective:
+  start: "2025-10-01"
+  end: "2026-09-30"
+region: contiguous_48_and_dc
+test: gross_income_130_fpl
+rule_citation: "7 CFR 273.9(a)"
+source:
+  title: "SNAP Fiscal Year (FY) 2026 Income Eligibility Standards"
+  url: "https://www.fns.usda.gov/sites/default/files/resource-files/snap-fy26-incomeEligibilityStandards.pdf"
+  retrieved_at: "2026-12-05"
+  table: "Table 2: Gross Monthly Income Limit (130% of Federal Poverty Level)"
+
+# household_size -> monthly_gross_income_limit_usd
+monthly_gross_limits:
+  1: 1696
+  2: 2292
+  3: 2888
+  4: 3483
+  5: 4079
+  6: 4675
+  7: 5271
+  8: 5867
+
+# For household_size > 8: limit[8] + (size - 8) * each_additional_member
+each_additional_member: 596

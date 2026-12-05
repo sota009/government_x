@@ -1,0 +1,28 @@
+{
+  "app_name": "once-only-demo-good",
+  "programs": ["snap_eligibility", "certificate_reissue"],
+  "data_fields": [
+    {
+      "name": "household_size",
+      "pii_class": "none",
+      "source": "citizen",
+      "provenance_required": true,
+      "retention_days": 90,
+      "reuse_allowed_for": ["snap_eligibility", "certificate_reissue"]
+    }
+  ],
+  "consents": [
+    {
+      "id": "consent_stub",
+      "purpose": "snap_eligibility",
+      "fields": ["household_size"],
+      "scope": "procedure:snap_eligibility",
+      "expires_days": 90,
+      "revocable": true
+    }
+  ],
+  "audit": {"events": ["field_reused"], "sink": "logs/", "excludes_pii": true},
+  "agent_interface": {"protocol": "mcp", "tools": []},
+  "accessibility": {"wcag": "2.1-AA"},
+  "notices": {"plain_language": true, "appeal_info": true}
+}

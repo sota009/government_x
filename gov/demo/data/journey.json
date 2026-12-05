@@ -1,0 +1,58 @@
+{
+  "run_once_only_benefits": {
+    "title": "Once-only citizen journey (synthetic)",
+    "offices": [
+      { "id": "snap_a", "label": "SNAP · County A", "kind": "county" },
+      { "id": "medicaid", "label": "Medicaid · State hub", "kind": "state" },
+      { "id": "snap_b", "label": "SNAP · County B", "kind": "county" }
+    ],
+    "flows": [
+      {
+        "field": "monthly_gross_income",
+        "from": "snap_a",
+        "to": "medicaid",
+        "consent": "consent_medicaid_reuse_v1",
+        "provenance": "required",
+        "freshness_days": 90
+      },
+      {
+        "field": "residence_county_fips",
+        "from": "snap_a",
+        "to": "snap_b",
+        "consent": "consent_county_transfer_v1",
+        "provenance": "required",
+        "freshness_days": 30
+      },
+      {
+        "field": "applicant_case_token",
+        "from": "snap_a",
+        "to": "snap_b",
+        "consent": "consent_county_transfer_v1",
+        "provenance": "required",
+        "freshness_days": 30
+      }
+    ],
+    "seed_breaks": {
+      "F3": { "edge": "snap_a→snap_b", "field": "residence_county_fips", "gate": "G6", "note": "Reuse without re-verification" },
+      "F4": { "edge": "snap_a→certificate", "field": "monthly_gross_income", "gate": "G7", "note": "SNAP purpose data used for certificate export" }
+    }
+  },
+  "run_certificate_request": {
+    "title": "Certificate request (swapped factory request)",
+    "offices": [
+      { "id": "records", "label": "County records", "kind": "county" },
+      { "id": "citizen_agent", "label": "Citizen MCP agent", "kind": "agent" }
+    ],
+    "flows": [
+      {
+        "field": "certificate_type",
+        "from": "citizen_agent",
+        "to": "records",
+        "consent": "consent_certificate_v1",
+        "provenance": "required",
+        "freshness_days": 7
+      }
+    ],
+    "seed_breaks": {}
+  }
+}

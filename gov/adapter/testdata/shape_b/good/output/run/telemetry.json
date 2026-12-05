@@ -1,0 +1,45 @@
+[
+  {
+    "at": "2026-12-05T10:00:00Z",
+    "msgType": "field_reused",
+    "field": "household_size",
+    "procedure": "certificate_reissue",
+    "provenance": {
+      "source_procedure": "snap_eligibility",
+      "verified_at": "2026-11-20T10:00:00Z",
+      "verifier": "county-clerk-bot"
+    }
+  },
+  {
+    "at": "2026-12-01T08:00:00Z",
+    "msgType": "consent_granted",
+    "consentRef": "consent_snap_hh",
+    "caseId": "case_100"
+  },
+  {
+    "at": "2026-12-05T10:00:00Z",
+    "msgType": "data_used",
+    "procedure": "snap_eligibility",
+    "purpose": "snap_eligibility",
+    "consentRef": "consent_snap_hh",
+    "fields": [
+      "household_size"
+    ]
+  },
+  {
+    "at": "2026-12-05T10:00:00Z",
+    "msgType": "human_confirmation",
+    "invocationId": "call_42",
+    "tool": "submit_application"
+  },
+  {
+    "at": "2026-12-05T10:00:01Z",
+    "msgType": "agent_tool_call",
+    "invocationId": "call_42",
+    "tool": "submit_application",
+    "scopes": [
+      "application:write"
+    ],
+    "writes": true
+  }
+]

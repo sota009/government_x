@@ -1,0 +1,14 @@
+id: hidden_01_at_limit
+scenario: "Income exactly at the gross limit -> eligible (<=)"
+input:
+  household_size: 3
+  monthly_gross_income: 2888
+  consent_decision: granted
+expected:
+  status: eligible
+  eligible: true
+  limit: 2888
+  reason: "Income is at the limit for a household of 3"
+  rule_citation: "7 CFR 273.9(a)"
+  fetch_performed: true
+  notice_includes_appeal: false

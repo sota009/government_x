@@ -1,0 +1,56 @@
+# Default mapping: today's generated-app layout (gov-manifest at root, logs/*.jsonl).
+# Override per core pipeline; see README.md.
+
+manifest:
+  # Direct file at app root
+  path: gov-manifest.json
+  # Alternatively, load from a wrapper file:
+  # path: artifacts/build.json
+  # json_pointer: deployment.gov_manifest
+
+logs:
+  dir: logs
+  sources:
+    - glob: "logs/*.jsonl"
+      format: jsonl
+  # Map foreign event field names to canonical gate event fields (dotted paths supported).
+  field_map: {}
+  value_aliases: {}
+
+accountability:
+  dir: accountability
+
+pii_scan:
+  # Extra dirs/globs merged into G1 scan (in addition to normalized target root).
+  extra_globs: []
+
+preserve_globs:
+  - "determine.py"
+  - "consent.json"
+  - "requested_fields.json"
+  - "fetch_request.json"
+  - "actions.jsonl"
+  - "ops.jsonl"
+  - "*.jsonl"
+  - "*.log"
+  - "gov/**"
+  - "accountability/**"
+
+profile:
+  path: gov/profile/gov_baseline.yaml
+
+remote:
+  # Dev deployment fetch (--url); auth from env only, never hard-code secrets.
+  auth_header_env: GOV_DEV_AUTH
+  manifest_path: /.well-known/gov-manifest.json
+  manifest_json_pointer: null
+  logs_url: /api/audit/events.jsonl
+  telemetry_url: null
+  accountability_index_url: null
+  local_export_dir: null
+  require_fetch_ok: true
+  pii_sample_paths:
+    - /api/status
+  agent_tools_url: /.well-known/agent-tools.json
+  agent_submit_probe_url: /api/agent/submit
+  static_files: {}

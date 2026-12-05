@@ -1,0 +1,4 @@
+{"ts":"2026-12-05T10:00:00Z","event":"field_reused","field":"household_size","procedure":"certificate_reissue","provenance":{"source_procedure":"snap_eligibility","verified_at":"2026-08-01T10:00:00Z","verifier":"county-clerk-bot"}}
+{"ts":"2026-12-01T08:00:00Z","event":"consent_granted","consent_id":"consent_snap_hh","case_id":"case_100"}
+{"ts":"2026-12-05T10:00:00Z","event":"data_used","procedure":"permit_renewal","purpose":"permit_renewal","consent_id":"consent_snap_hh","fields":["household_size"]}
+{"ts":"2026-12-05T10:00:00Z","event":"agent_tool_call","call_id":"call_99","tool":"submit_application","scopes":["admin:override"],"writes":true}

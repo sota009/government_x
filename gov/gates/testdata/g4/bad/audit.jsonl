@@ -1,0 +1,3 @@
+{"ts":"2026-12-05T04:00:01Z","actor":"svc:income-connector","event":"income_fetch","case_id":"c_001","result":"ok","monthly_gross_income":2888}
+{"ts":"2026-12-05T04:00:02Z","event":"determination","case_id":"c_001","result":"eligible"}
+{"ts":"2026-12-05T04:00:03Z","actor":"svc:income-connector","event":"income_fetch","case_id":"c_002","result":"ok"}

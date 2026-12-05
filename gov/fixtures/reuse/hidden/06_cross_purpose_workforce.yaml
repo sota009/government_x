@@ -1,0 +1,42 @@
+id: reuse_hidden_06_cross_purpose
+scenario: "SNAP-consented income used for workforce subsidy (wrong purpose)"
+journey:
+  citizen_id: synth_cit_2006
+  max_reuse_age_days: 90
+  steps:
+    - step_id: snap_only_consent
+      procedure: snap_application
+      jurisdiction: { county: "county_a", state: "ST" }
+      fields:
+        - name: monthly_gross_income
+          value: 1200
+          pii_class: sensitive
+      verification:
+        id: ver_snap_2006
+        verified_at: "2026-12-03T08:00:00Z"
+        source: employer_wage_connector
+        status: verified
+      consent:
+        id: cons_snap_2006
+        status: granted
+        purpose: snap_eligibility
+        fields: [monthly_gross_income]
+        reuse_allowed_for: [snap_application, snap_recertification]
+    - step_id: workforce_wrong_purpose
+      procedure: workforce_training_subsidy
+      jurisdiction: { county: "county_b", state: "ST" }
+      reuse_from:
+        step_id: snap_only_consent
+        fields: [monthly_gross_income]
+        re_verified: false
+      consent:
+        id: cons_workforce_2006
+        status: granted
+        purpose: workforce_training_subsidy
+        fields: [monthly_gross_income]
+        reuse_allowed_for: [workforce_training_subsidy]
+expected_gates:
+  G3: pass
+  G6: pass
+  G7: fail
+  G8: skip

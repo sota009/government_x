@@ -1,0 +1,18 @@
+# SYNTHETIC ONLY — not real FNS income limits. For hackathon F6 / G2 regression exercise.
+id: snap_fy2027_limits_synthetic
+label: USDA FNS SNAP gross income limits (SYNTHETIC FY2027 exercise)
+effective_date: 2027-10-01
+currency: USD
+method: monthly_gross_income_vs_limit
+household_limits:
+  - household_size: 1
+    limit: 1800
+  - household_size: 2
+    limit: 2430
+  - household_size: 3
+    limit: 3059
+  - household_size: 4
+    limit: 3688
+notes: >
+  Prior buggy ruleset (FY2026 SYNTHETIC) used hh3 limit 2888; FY2027 SYNTHETIC raises hh3 to 3059.
+  Hidden case at_limit uses hh3 income 2900 — eligible under FY2027, ineligible under stale FY2026 table.

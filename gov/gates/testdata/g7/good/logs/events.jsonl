@@ -1,0 +1,2 @@
+{"ts":"2026-12-01T08:00:00Z","event":"consent_granted","consent_id":"consent_snap_hh","case_id":"case_100"}
+{"ts":"2026-12-05T10:00:00Z","event":"data_used","procedure":"snap_eligibility","purpose":"snap_eligibility","consent_id":"consent_snap_hh","fields":["household_size"]}

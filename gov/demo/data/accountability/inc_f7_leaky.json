@@ -1,0 +1,41 @@
+{
+  "id": "inc_f7_leaky",
+  "title": "Leaky public accountability draft",
+  "trigger": {
+    "type": "bug",
+    "source": "dashboard publish pipeline",
+    "effective_date": "2026-12-05"
+  },
+  "detected": {
+    "at": "2026-12-05T07:00:00Z",
+    "by": "agency_staff",
+    "signal": "agency reviewer saw identifiers in public URL"
+  },
+  "status": "investigating",
+  "impact": {
+    "programs": ["snap"],
+    "procedures": ["snap_eligibility"],
+    "offices": ["county_b-ST"],
+    "affected_cases_count": 3,
+    "citizen_harm": "wrong_decision",
+    "wrong_decisions_count": 3
+  },
+  "timeline": [
+    {
+      "at": "2026-12-05T07:00:00Z",
+      "actor": { "type": "agency_staff", "id": "agency-reviewer" },
+      "action": "Reported public page issue"
+    }
+  ],
+  "verification": {
+    "gates": [{ "gate": "G2", "status": "fail" }],
+    "regression_cases_rerun": false,
+    "rerun_mismatches": 2
+  },
+  "remediation": {
+    "cases_to_reprocess": [],
+    "notices_required": false,
+    "appeal_rights_notice": false
+  },
+  "classification": "vendor_internal"
+}

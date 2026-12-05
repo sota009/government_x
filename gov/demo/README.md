@@ -1,0 +1,61 @@
+# Gov pack demo kit
+
+Synthetic **factory monitor** for the government pack: injected requirements, an app settings file, nine automated compliance checks, and built-in demo failures. Generated apps (once-only benefits, certificate request) are examples only. No real personal data.
+
+## Files
+
+| File | Role |
+| --- | --- |
+| `demo-copy.js` | Plain-English names for checks and demo failures (UI source of truth) |
+| `script.md` | ~2 min English demo script + shot list |
+| `pitch.md` | Who pays + judge Q&A |
+| `sample-log.jsonl` | Synthetic factory events for the dashboard |
+| `dashboard.html` | Factory monitor (runs, pipeline, compliance matrix, journey, consent, settings file, evidence) |
+| `dashboard-app.js` | Dashboard logic · loads `data/*` + `sample-log.jsonl` |
+| `screenshots/` | Headless UI captures |
+
+## Factory JSONL schema
+
+Each line is one JSON object:
+
+```json
+{
+  "ts": "ISO-8601",
+  "run_id": "run_…",
+  "task_id": "task_…",
+  "event": "task_created|attempt_started|attempt_finished|gate_result|deploy",
+  "actor": "factory|worker:w_01|repair:mask_pii",
+  "status": "ok|pass|fail",
+  "detail": "short human string",
+  "attempt": 1,
+  "gate": null
+}
+```
+
+Rules:
+
+- The `gate` field stores an internal trace id only when `event` is `gate_result`. The dashboard never shows that id as the primary label.
+- One JSONL file may contain **multiple** `run_id` values. The dashboard filters by active run.
+- Logs must not contain SSN-like strings, full names, or raw income. Use `[REDACTED]` when referring to a caught leak.
+
+## Run the dashboard
+
+No build step.
+
+```bash
+cd gov/demo
+python3 -m http.server 8765
+```
+
+Open `http://127.0.0.1:8765/dashboard.html`.
+
+Validate the log and keep the fallback in sync:
+
+```bash
+python3 check_log.py
+python3 check_log.py --embed
+```
+
+## UI rules for workers
+
+See [`../design/UI.md`](../design/UI.md) for Motion component picks. User-visible copy avoids bare check codes; see `demo-copy.js`.

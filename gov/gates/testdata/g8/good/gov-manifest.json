@@ -1,0 +1,21 @@
+{
+  "app_name": "citizen-agent-mcp-good",
+  "programs": ["snap_eligibility"],
+  "data_fields": [],
+  "consents": [],
+  "audit": {"events": ["agent_tool_call"], "sink": "logs/", "excludes_pii": true},
+  "agent_interface": {
+    "protocol": "mcp",
+    "tools": [
+      {
+        "name": "submit_application",
+        "scopes": ["application:read", "application:write"],
+        "writes": true,
+        "requires_human_confirmation": true,
+        "delegation": "user-consented"
+      }
+    ]
+  },
+  "accessibility": {"wcag": "2.1-AA"},
+  "notices": {"plain_language": true, "appeal_info": true}
+}

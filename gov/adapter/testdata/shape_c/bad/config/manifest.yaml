@@ -1,0 +1,42 @@
+app_name: adapter-shape-full-bad
+programs:
+- snap_eligibility
+- certificate_reissue
+data_fields:
+- name: household_size
+  pii_class: none
+  source: citizen
+  provenance_required: true
+  retention_days: 30
+  reuse_allowed_for:
+  - snap_eligibility
+  - certificate_reissue
+consents:
+- id: consent_snap_hh
+  purpose: snap_eligibility
+  fields:
+  - household_size
+  scope: procedure:snap_eligibility
+  expires_days: 90
+  revocable: true
+audit:
+  events:
+  - field_reused
+  - agent_tool_call
+  sink: logs/
+  excludes_pii: true
+agent_interface:
+  protocol: mcp
+  tools:
+  - name: submit_application
+    scopes:
+    - application:read
+    - application:write
+    writes: true
+    requires_human_confirmation: false
+    delegation: user-consented
+accessibility:
+  wcag: 2.1-AA
+notices:
+  plain_language: true
+  appeal_info: true

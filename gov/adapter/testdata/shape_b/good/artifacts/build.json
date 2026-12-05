@@ -1,0 +1,72 @@
+{
+  "buildId": "b-good",
+  "deployment": {
+    "gov_manifest": {
+      "app_name": "adapter-shape-full-good",
+      "programs": [
+        "snap_eligibility",
+        "certificate_reissue"
+      ],
+      "data_fields": [
+        {
+          "name": "household_size",
+          "pii_class": "none",
+          "source": "citizen",
+          "provenance_required": true,
+          "retention_days": 90,
+          "reuse_allowed_for": [
+            "snap_eligibility",
+            "certificate_reissue"
+          ]
+        }
+      ],
+      "consents": [
+        {
+          "id": "consent_snap_hh",
+          "purpose": "snap_eligibility",
+          "fields": [
+            "household_size",
+            "monthly_gross_income",
+            "employer_name"
+          ],
+          "scope": "procedure:snap_eligibility",
+          "expires_days": 90,
+          "revocable": true
+        }
+      ],
+      "audit": {
+        "events": [
+          "field_reused",
+          "data_used",
+          "agent_tool_call",
+          "income_fetch",
+          "determination"
+        ],
+        "sink": "logs/",
+        "excludes_pii": true
+      },
+      "agent_interface": {
+        "protocol": "mcp",
+        "tools": [
+          {
+            "name": "submit_application",
+            "scopes": [
+              "application:read",
+              "application:write"
+            ],
+            "writes": true,
+            "requires_human_confirmation": true,
+            "delegation": "user-consented"
+          }
+        ]
+      },
+      "accessibility": {
+        "wcag": "2.1-AA"
+      },
+      "notices": {
+        "plain_language": true,
+        "appeal_info": true
+      }
+    }
+  }
+}

@@ -1,0 +1,3 @@
+{"household_key":"opaque_hh_syn_001","household_size":3,"monthly_gross_income":2900,"county":"county_a","state":"ST","eligible_under_fy2026_rules":false,"eligible_under_fy2027_synthetic_rules":true,"label":"SYNTHETIC at-limit case for F6"}
+{"household_key":"opaque_hh_syn_002","household_size":2,"monthly_gross_income":2400,"county":"county_a","state":"ST","eligible_under_fy2026_rules":true,"eligible_under_fy2027_synthetic_rules":true,"label":"SYNTHETIC control"}
+{"household_key":"opaque_hh_syn_003","household_size":4,"monthly_gross_income":3700,"county":"county_b","state":"ST","eligible_under_fy2026_rules":false,"eligible_under_fy2027_synthetic_rules":false,"label":"SYNTHETIC above both limits"}

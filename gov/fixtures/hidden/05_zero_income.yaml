@@ -1,0 +1,14 @@
+id: hidden_05_zero_income
+scenario: "Zero income -> eligible"
+input:
+  household_size: 1
+  monthly_gross_income: 0
+  consent_decision: granted
+expected:
+  status: eligible
+  eligible: true
+  limit: 1696
+  reason: "Income is below the limit for a household of 1"
+  rule_citation: "7 CFR 273.9(a)"
+  fetch_performed: true
+  notice_includes_appeal: false

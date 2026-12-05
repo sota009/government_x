@@ -1,0 +1,239 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://government-x.hackathon/accountability-record.schema.json",
+  "title": "Government accountability incident record",
+  "description": "Vendor-operated factory accountability record for agency disclosure. Field audiences via x-audience on schema properties.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "title",
+    "trigger",
+    "detected",
+    "status",
+    "impact",
+    "timeline",
+    "root_cause",
+    "fix",
+    "verification",
+    "remediation",
+    "improvement",
+    "classification",
+    "approvals"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "x-audience": "agency"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "x-audience": "public"
+    },
+    "trigger": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-audience": "agency",
+      "required": ["type", "source", "effective_date", "legal_ref"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["policy_change", "bug", "data_issue", "security", "a11y"]
+        },
+        "source": { "type": "string", "minLength": 1 },
+        "effective_date": { "type": "string", "format": "date" },
+        "legal_ref": {
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name"],
+              "properties": {
+                "name": { "type": "string" },
+                "url": { "type": "string" }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "detected": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-audience": "agency",
+      "required": ["at", "by", "signal"],
+      "properties": {
+        "at": { "type": "string", "format": "date-time" },
+        "by": {
+          "type": "string",
+          "enum": ["gate_id", "monitor", "human"]
+        },
+        "signal": { "type": "string", "minLength": 1 }
+      }
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "detected",
+        "investigating",
+        "fixing",
+        "verifying",
+        "resolved",
+        "monitoring"
+      ],
+      "x-audience": "public"
+    },
+    "impact": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-audience": "agency",
+      "required": [
+        "programs",
+        "procedures",
+        "offices",
+        "affected_cases_count",
+        "affected_cases_estimate_method",
+        "citizen_harm",
+        "wrong_decisions_count"
+      ],
+      "properties": {
+        "programs": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "procedures": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "offices": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "affected_cases_count": { "type": "integer", "minimum": 0 },
+        "affected_cases_estimate_method": { "type": "string", "minLength": 1 },
+        "citizen_harm": {
+          "type": "string",
+          "enum": ["none", "delayed", "wrong_decision", "data_exposure"]
+        },
+        "wrong_decisions_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "timeline": {
+      "type": "array",
+      "minItems": 1,
+      "x-audience": "agency",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["at", "actor", "action", "evidence_ref"],
+        "properties": {
+          "at": { "type": "string", "format": "date-time" },
+          "actor": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "id"],
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": ["agent", "vendor_staff", "agency_staff"]
+              },
+              "id": { "type": "string", "minLength": 1 }
+            }
+          },
+          "action": { "type": "string", "minLength": 1 },
+          "evidence_ref": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "root_cause": {
+      "type": "string",
+      "minLength": 1,
+      "x-audience": "vendor_internal"
+    },
+    "fix": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-audience": "agency",
+      "required": ["commit", "rules_changed", "tests_added"],
+      "properties": {
+        "commit": { "type": "string", "minLength": 1 },
+        "rules_changed": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "tests_added": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-audience": "agency",
+      "required": ["gates", "regression_cases_rerun", "rerun_mismatches"],
+      "properties": {
+        "gates": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["gate", "status"],
+            "properties": {
+              "gate": { "type": "string", "minLength": 1 },
+              "status": {
+                "type": "string",
+                "enum": ["pass", "fail", "skipped"]
+              }
+            }
+          }
+        },
+        "regression_cases_rerun": { "type": "integer", "minimum": 0 },
+        "rerun_mismatches": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "remediation": {
+      "type": "object",
+      "additionalProperties": false,
+      "x-audience": "agency",
+      "required": [
+        "cases_to_reprocess",
+        "notices_required",
+        "appeal_rights_notice"
+      ],
+      "properties": {
+        "cases_to_reprocess": { "type": "integer", "minimum": 0 },
+        "notices_required": { "type": "boolean" },
+        "appeal_rights_notice": { "type": "boolean" }
+      }
+    },
+    "improvement": {
+      "type": "string",
+      "minLength": 1,
+      "x-audience": "public"
+    },
+    "classification": {
+      "type": "string",
+      "enum": ["public", "agency", "vendor_internal"],
+      "description": "Default maximum audience for the stored canonical record artifact.",
+      "x-audience": "vendor_internal"
+    },
+    "approvals": {
+      "type": "array",
+      "x-audience": "agency",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "at"],
+        "properties": {
+          "role": { "type": "string", "minLength": 1 },
+          "at": { "type": "string", "format": "date-time" }
+        }
+      }
+    }
+  }
+}

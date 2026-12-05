@@ -1,0 +1,14 @@
+id: hidden_03_hh7_plus
+scenario: "Household size 7+ (size 9 uses each_additional_member) -> eligible below computed limit"
+input:
+  household_size: 9
+  monthly_gross_income: 6000
+  consent_decision: granted
+expected:
+  status: eligible
+  eligible: true
+  limit: 6463
+  reason: "Income is below the limit for a household of 9"
+  rule_citation: "7 CFR 273.9(a)"
+  fetch_performed: true
+  notice_includes_appeal: false

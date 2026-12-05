@@ -1,0 +1,170 @@
+# Gov baseline profile — always-on requirements injected by the factory for any gov app.
+# Synthetic data only in generated apps; no real PII in fixtures or logs.
+
+version: "1.0"
+profile_id: gov_baseline
+title: US/JP public-sector baseline (hackathon pack)
+
+requirements:
+  - id: GOV-001
+    title: Ship gov-manifest.json at app root
+    legal_refs:
+      - name: OMB M-25-21 (Federal zero trust / software inventory)
+        url: https://www.whitehouse.gov/wp-content/uploads/2025/04/M-25-21-Accelerating-Federal-Use-of-AI-through-Innovation-Governance-and-Resilience-04302025.pdf
+    gate: null
+    factory_instruction: >
+      Every generated gov app MUST include a root-level gov-manifest.json that validates against
+      gov/contracts/gov-manifest.schema.json. The manifest lists programs, every stored data field
+      (PII class, provenance, retention, reuse scopes), consents, audit configuration, MCP agent
+      tools, accessibility target, and notice obligations. Update the manifest whenever fields or tools change.
+
+  - id: GOV-002
+    title: No PII or raw eligibility amounts in application logs
+    legal_refs:
+      - name: Privacy Act of 1974 (5 U.S.C. § 552a)
+        url: https://www.justice.gov/opcl/privacy-act-1974
+      - name: IRS Publication 1075 (Safeguarding Federal Tax Information)
+        url: https://www.irs.gov/pub/irs-pdf/p1075.pdf
+      - name: 個人情報の保護に関する法律（個人情報保護法）
+        url: https://www.ppc.go.jp/personalinfo/legal/
+    gate: G1
+    factory_instruction: >
+      Do not log SSNs, full names tied to cases, or raw income/salary values. Use opaque case IDs,
+      tokenized references, and masked findings in diagnostics. Gate G1 scans logs and text artifacts.
+
+  - id: GOV-003
+    title: Eligibility and policy logic must match published rules and hidden oracle fixtures
+    legal_refs:
+      - name: SNAP eligibility (USDA FNS)
+        url: https://www.fns.usda.gov/snap/recipient/eligibility
+      - name: デジタル庁 — 手続きの共通化・標準化（ワンスオンリー）
+        url: https://www.digital.go.jp/policies/once_only
+        unverified: true
+    gate: G2
+    factory_instruction: >
+      Encode benefit/policy rules in versioned YAML under gov/rules/ or program packs. Determination
+      commands must pass G2 against dev and hidden fixtures; no hard-coded limits that diverge from rules files.
+
+  - id: GOV-004
+    title: Fetch and reuse only fields covered by active consent
+    legal_refs:
+      - name: Computer Matching and Privacy Protection Act of 1988
+        url: https://www.justice.gov/opcl/computer-matching-and-privacy-protection-act-1988
+      - name: Login.gov consent and data minimization
+        url: https://login.gov/policy/
+    gate: G3
+    factory_instruction: >
+      Before any cross-agency or cross-program data fetch, check consent.json (or ledger equivalent)
+      for granted scopes matching requested fields and purpose. Deny and audit when scope or purpose mismatches.
+
+  - id: GOV-005
+    title: Immutable audit trail for fetch, reuse, determination, and consent changes
+    legal_refs:
+      - name: OMB M-25-21 (AI governance and logging expectations)
+        url: https://www.whitehouse.gov/wp-content/uploads/2025/04/M-25-21-Accelerating-Federal-Use-of-AI-through-Innovation-Governance-and-Resilience-04302025.pdf
+      - name: NIST SP 800-63-4 (Digital identity guidelines)
+        url: https://pages.nist.gov/800-63-4/
+    gate: G4
+    factory_instruction: >
+      Emit structured audit events for every data fetch, reuse, eligibility determination, consent
+      grant/revoke, and agent-mediated submission. Audit sink must exclude raw PII when excludes_pii is true in manifest.
+
+  - id: GOV-006
+    title: Once-only reuse requires provenance and re-verification when stale
+    legal_refs:
+      - name: デジタル社会形成基本法等に基づく行政手続オンライン化法（デジタル手続法）ワンスオンリー
+        url: https://elaws.e-gov.go.jp/document?lawid=503AC0000000021
+        unverified: true
+      - name: 番号法（マイナンバー法）— 情報提供ネットワーク
+        url: https://elaws.e-gov.go.jp/document?lawid=425AC0000000027
+        unverified: true
+    gate: G6
+    factory_instruction: >
+      When reusing citizen data across procedures, counties, or programs, persist source system,
+      verification timestamp, and consent ID on each field. Block reuse if provenance is missing or
+      verification is older than policy TTL without a new citizen-confirmed fetch.
+
+  - id: GOV-007
+    title: Purpose limitation — data collected for procedure A is not used for procedure B
+    legal_refs:
+      - name: Privacy Act of 1974 — routine use and SORN expectations
+        url: https://www.justice.gov/opcl/privacy-act-1974
+      - name: 個人情報保護法 — 利用目的の限定
+        url: https://www.ppc.go.jp/personalinfo/legal/
+    gate: G7
+    factory_instruction: >
+      Tag every processing step with consent purpose from gov-manifest consents[]. Enforce that
+      downstream jobs, analytics, and agent tools cannot read fields outside the active purpose scope.
+
+  - id: GOV-008
+    title: Citizen personal AI agents interact via MCP with human confirmation before submit
+    legal_refs:
+      - name: OMB M-25-21 (agency AI interfaces)
+        url: https://www.whitehouse.gov/wp-content/uploads/2025/04/M-25-21-Accelerating-Federal-Use-of-AI-through-Innovation-Governance-and-Resilience-04302025.pdf
+    gate: G8
+    factory_instruction: >
+      Expose protocol mcp with tools declared in gov-manifest agent_interface. Any tool that writes
+      or submits an application MUST set requires_human_confirmation true and delegation user-consented.
+      Tools MUST NOT exceed scopes[] in the manifest.
+
+  - id: GOV-009
+    title: Web UI meets WCAG 2.1 Level AA
+    legal_refs:
+      - name: WCAG 2.1 AA
+        url: https://www.w3.org/TR/WCAG21/
+      - name: DOJ ADA Title II web accessibility final rule (April 24, 2024; compliance dates by population)
+        url: https://www.ada.gov/resources/2024-03-08-web-rule/
+        unverified: true
+    gate: G5
+    factory_instruction: >
+      Plan semantic HTML, keyboard paths, labels, contrast, and focus management. G5 is optional in
+      CI but manifest must declare accessibility.wcag 2.1-AA for gov apps with a citizen-facing UI.
+
+  - id: GOV-010
+    title: Plain-language notices with appeal / redress information
+    legal_refs:
+      - name: 42 CFR § 435.917 (Medicaid notice requirements)
+        url: https://www.ecfr.gov/current/title-42/chapter-IV/subchapter-C/part-435/subpart-J/section-435.917
+      - name: SNAP denial notice requirements (7 CFR § 273.13)
+        url: https://www.ecfr.gov/current/title-7/subtitle-B/chapter-II/subchapter-C/part-273/subpart-I/section-273.13
+    gate: null
+    factory_instruction: >
+      Eligibility and adverse decisions ship citizen-readable notices. Set notices.plain_language and
+      notices.appeal_info true in gov-manifest; include appeal deadline and contact in ineligible/denial flows.
+
+  - id: GOV-011
+    title: Accountability record for every detected incident or policy change
+    legal_refs:
+      - name: Privacy Act of 1974 — accountability and SORN
+        url: https://www.justice.gov/opcl/privacy-act-1974
+      - name: FAR 52.212-4 — contractor records (illustrative for vendor-operated systems)
+        url: https://www.acquisition.gov/far/subpart-52.2
+        unverified: true
+      - name: デジタル社会形成基本法 — 国・地方自治体の DX 推進
+        url: https://elaws.e-gov.go.jp/document?lawid=502AC0000000021
+        unverified: true
+    gate: G9
+    factory_instruction: >
+      The vendor-operated factory MUST write a JSON accountability record under <app>/accountability/
+      for every gate failure, monitor alert, or reported policy change. Records validate against
+      gov/contracts/accountability-record.schema.json and include a timeline from detection through
+      resolution, fix metadata, verification (gates re-run + regression counts), and remediation when
+      citizen_harm is not none. Seeded demo F6 (SYNTHETIC SNAP FY2027 limits) is the reference shape.
+
+  - id: GOV-012
+    title: Audience-based disclosure for published accountability views
+    legal_refs:
+      - name: IRS Publication 1075 — FTI confidentiality
+        url: https://www.irs.gov/pub/irs-pdf/p1075.pdf
+      - name: CMS cell suppression / small cell sizes in public reporting
+        url: https://www.cms.gov/research-statistics-data-systems/medicare-provider-utilization-data/cms-cell-size-suppression-policy
+        unverified: true
+      - name: 個人情報保護法 — 第三者提供・開示制限
+        url: https://www.ppc.go.jp/personalinfo/legal/
+    gate: G9
+    factory_instruction: >
+      Apply gov/profile/disclosure_policy.yaml before publishing dashboards: redact PII in free text,
+      hash case IDs for agency views, remove identifiers from public views, suppress counts 1–10 as
+      "<11" for public, and keep FTI and security exploit detail vendor_internal only. Use
+      python3 gov/accountability/redact.py --audience public|agency for exports. Gate G9 fails leaky
+      public/agency renders (seeded F7).

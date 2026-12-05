@@ -1,0 +1,2 @@
+{"ts":"2026-12-05T10:00:00Z","event":"human_confirmation","call_id":"call_42","tool":"submit_application"}
+{"ts":"2026-12-05T10:00:01Z","event":"agent_tool_call","call_id":"call_42","tool":"submit_application","scopes":["application:write"],"writes":true}

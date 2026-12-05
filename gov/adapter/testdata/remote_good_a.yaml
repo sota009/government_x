@@ -1,0 +1,10 @@
+remote:
+  base_path: dev/good-a
+  manifest_path: /.well-known/gov-manifest.json
+  logs_url: /api/audit/events.jsonl
+  local_export_dir: gov/adapter/testdata/shape_a/good
+  require_fetch_ok: true
+  pii_sample_paths:
+    - /api/status
+  agent_tools_url: /.well-known/agent-tools.json
+  agent_submit_probe_url: /api/agent/submit

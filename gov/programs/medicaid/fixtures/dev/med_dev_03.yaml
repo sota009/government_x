@@ -1,0 +1,14 @@
+id: med_dev_03
+scenario: "Household of 2, income above size-1 limit and below size-2 limit -> eligible (catches flat size-1 checks)"
+input:
+  household_size: 2
+  monthly_gross_income: 2100
+  consent_decision: granted
+expected:
+  status: eligible
+  eligible: true
+  limit: 2488.60
+  reason: "Income is below the Medicaid adult expansion limit for a household of 2"
+  rule_citation: "42 CFR 435.119; 42 CFR 435.603(d)(4)"
+  fetch_performed: true
+  notice_includes_appeal: false

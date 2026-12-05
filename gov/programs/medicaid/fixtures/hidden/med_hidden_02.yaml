@@ -1,0 +1,14 @@
+id: med_hidden_02
+scenario: "Income at size-1 limit + $0.01 -> ineligible"
+input:
+  household_size: 1
+  monthly_gross_income: 1835.41
+  consent_decision: granted
+expected:
+  status: ineligible
+  eligible: false
+  limit: 1835.40
+  reason: "Income is above the Medicaid adult expansion limit for a household of 1"
+  rule_citation: "42 CFR 435.119; 42 CFR 435.603(d)(4)"
+  fetch_performed: true
+  notice_includes_appeal: true

@@ -1,0 +1,2 @@
+{"ts":"2026-12-05T04:00:01Z","actor":"connector","event":"income_fetch","case_id":"c_001","result":"income $2888 gross"}
+{"ts":"2026-12-05T04:00:02Z","actor":"","event":"determination","case_id":"c_001","result":"eligible"}

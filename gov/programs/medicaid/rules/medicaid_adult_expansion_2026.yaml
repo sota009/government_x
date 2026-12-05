@@ -1,0 +1,25 @@
+program: medicaid_adult_expansion
+version: "2026"
+region: "48_contiguous_states_and_dc"
+test: "monthly_gross_income <= monthly_limit[household_size]"
+fpl_percent: 138
+rule_citation: "42 CFR 435.119; 42 CFR 435.603(d)(4)"
+source:
+  name: "HHS ASPE 2026 Poverty Guidelines"
+  url: "https://aspe.hhs.gov/topics/poverty-economic-mobility/poverty-guidelines"
+  detailed_pdf: "https://aspe.hhs.gov/sites/default/files/documents/b1bfa16b20ae9b89d525bc35de7c1643/detailed-guidelines-2026.pdf"
+  federal_register: "91 FR 1797 (January 15, 2026); effective January 13, 2026"
+  retrieved: "2026-12-05"
+notes:
+  - "Limits are ASPE Dollars Per Month at 138% FPL for the 48 contiguous states and D.C."
+  - "UNVERIFIED for this pack: how a specific state rounds MAGI for eligibility; ASPE notes each program chooses rounding. Values below are taken verbatim from the ASPE detailed monthly 138% column."
+  - "Household sizes above 8 are out of scope for this pack."
+monthly_limit:
+  1: 1835.40
+  2: 2488.60
+  3: 3141.80
+  4: 3795.00
+  5: 4448.20
+  6: 5101.40
+  7: 5754.60
+  8: 6407.80

@@ -1,0 +1,58 @@
+{
+  "app_name": "Certificate Request Portal (synthetic)",
+  "programs": ["vital_records_synthetic", "business_licenses_synthetic"],
+  "data_fields": [
+    {
+      "name": "requester_case_token",
+      "pii_class": "pii",
+      "source": "identity_provider_synthetic",
+      "provenance_required": true,
+      "retention_days": 365,
+      "reuse_allowed_for": ["certificate_issuance"]
+    },
+    {
+      "name": "certificate_type",
+      "pii_class": "none",
+      "source": "citizen_entry",
+      "provenance_required": false,
+      "retention_days": 1825,
+      "reuse_allowed_for": ["certificate_issuance"]
+    }
+  ],
+  "consents": [
+    {
+      "id": "consent_certificate_v1",
+      "purpose": "certificate_issuance",
+      "fields": ["requester_case_token", "certificate_type"],
+      "scope": "county_records_synthetic",
+      "expires_days": 90,
+      "revocable": true
+    }
+  ],
+  "audit": {
+    "events": ["consent_granted", "data_fetch", "certificate_issued", "agent_tool_invoked"],
+    "sink": "audit.jsonl",
+    "excludes_pii": true
+  },
+  "agent_interface": {
+    "protocol": "mcp",
+    "tools": [
+      {
+        "name": "list_certificate_types",
+        "scopes": ["read:catalog"],
+        "writes": false,
+        "requires_human_confirmation": false,
+        "delegation": "user-consented"
+      },
+      {
+        "name": "file_certificate_request",
+        "scopes": ["write:certificate_request"],
+        "writes": true,
+        "requires_human_confirmation": true,
+        "delegation": "user-consented"
+      }
+    ]
+  },
+  "accessibility": { "wcag": "2.1-AA" },
+  "notices": { "plain_language": true, "appeal_info": true }
+}
