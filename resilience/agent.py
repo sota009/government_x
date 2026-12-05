@@ -7,7 +7,9 @@ cannot repeat an action:
   retry      bounded by the run's own `run_attempt`; the wait before the next
              retry is counted from the run's `updated_at`.
   repair     one open incident issue per failure key, found by its marker.
-  resolve    a newer successful run of the same workflow and event.
+  resolve    a newer run of the same workflow that really got as far as
+             the failed one. A green release run whose deploy jobs were
+             skipped ("waiting", "skipped") proves nothing and resolves nothing.
 
 Only the newest run of a workflow is ever re-run, and the agent never starts
 a release. Production therefore stays on the last version that passed every
@@ -30,12 +32,16 @@ from runner.checks import _SECRETS
 from runner.errors import PreconditionError
 from runner.github import GitHubError
 
-from . import render
-from .classify import APP, EXTERNAL, FAILED, TRANSIENT, UNKNOWN, diagnose, workflow_name
+from . import acceptance, render
+from .classify import APP, EXTERNAL, FAILED, TRANSIENT, UNKNOWN, diagnose, idle_mode, reach, workflow_name
 from .lessons import lesson_ids, release_module
 
-TRUSTED_WORKFLOWS = (".github/workflows/release.yml", ".github/workflows/pr-checks.yml")
-TRUSTED_EVENTS = ("push", "workflow_dispatch")
+RELEASE, CI = ".github/workflows/release.yml", ".github/workflows/pr-checks.yml"
+# The events each workflow may be started by on the base branch. A release run started by
+# workflow_run or schedule executes main's own workflow file for main's own commit; what
+# triggered it is checked by the release itself. CI counts only as the push build of main.
+TRUSTED_EVENTS = {RELEASE: ("workflow_run", "schedule", "workflow_dispatch", "push"), CI: ("push",)}
+DEV_ONLY_EVENTS = ("push",)  # before the automatic release, a merge only reached dev
 FINAL = ("resolved", "superseded")
 MAX_FAILED_JOBS = 3
 MAX_FINDINGS = 12
@@ -61,6 +67,7 @@ class Policy:
     max_runs: int = 50
     max_diagnoses: int = 8  # failed runs read in detail per cycle
     max_repairs: int = 5  # repair issues read in detail per cycle
+    max_reach: int = 15  # green release runs whose jobs are read per cycle
 
 
 def redact(text):
@@ -102,10 +109,13 @@ class State:
         self.dir.mkdir(parents=True, exist_ok=True)
         self.path = self.dir / "state.json"
         self.incidents = {}
+        self.runs = {}  # green release runs: {run id: {"attempt", "reach", "idle"}}
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(data, dict) and isinstance(data.get("incidents"), dict):
                 self.incidents = {k: v for k, v in data["incidents"].items() if isinstance(v, dict)}
+            if isinstance(data, dict) and isinstance(data.get("runs"), dict):
+                self.runs = {k: v for k, v in data["runs"].items() if isinstance(v, dict)}
         except (OSError, ValueError):
             pass
 
@@ -119,7 +129,7 @@ class State:
                 if v.get("status") not in FINAL or now - v.get("updated", now) < KEEP_SECONDS}
         newest = sorted(keep, key=lambda k: keep[k].get("updated", 0), reverse=True)[:MAX_INCIDENTS]
         self.incidents = {k: keep[k] for k in newest}
-        self._write("state.json", {"incidents": self.incidents})
+        self._write("state.json", {"incidents": self.incidents, "runs": self.runs})
 
     def write_status(self, status):
         self._write("status.json", status)
@@ -155,22 +165,23 @@ class Agent:
         self.now = self.clock()
         self.actions, self.errors = [], []
         self.new_issues, self.budget, self._own = 0, p.max_diagnoses, None
+        self.reach_budget, self.last_release = p.max_reach, None
         self.me = self.gh.viewer_login()
 
-        streams, last_release = {}, None
+        streams, seen = {}, set()
         for run in self.gh.workflow_runs(p.base, p.max_runs):
             if self._trusted(run):
-                streams.setdefault((run["path"], run["event"]), []).append(run)
+                # Every release run that can reach production is one stream, whatever started it.
+                dev_only = run["path"] == RELEASE and run["event"] in DEV_ONLY_EVENTS
+                streams.setdefault((run["path"], dev_only), []).append(run)
+                seen.add(str(run["id"]))
         for key in sorted(streams):
-            stream = sorted(streams[key], key=lambda r: r["id"], reverse=True)
-            if key == (TRUSTED_WORKFLOWS[0], "workflow_dispatch"):
-                good = next((r for r in stream if r["conclusion"] == "success"), None)
-                last_release = good and {"sha": good["head_sha"], "url": good.get("url", "")}
-            self._stream(stream)
+            self._stream(sorted(streams[key], key=lambda r: r["id"], reverse=True), *key)
+        self.state.runs = {k: v for k, v in self.state.runs.items() if k in seen}
         self._guarded("repair", self._repairs)
         self._guarded("health", self._health)
 
-        status = self.status(last_release)
+        status = self.status(self.last_release)
         if not self.dry_run:
             self.lessons.save()
             self.state.save(self.now)
@@ -194,7 +205,7 @@ class Agent:
     def _trusted(self, run):
         """Runs of the factory's own workflows, for this repository's base branch."""
         return (
-            run.get("path") in TRUSTED_WORKFLOWS and run.get("event") in TRUSTED_EVENTS
+            run.get("event") in TRUSTED_EVENTS.get(run.get("path"), ())
             and run.get("head_branch") == self.policy.base and run.get("repo") == self.gh.repo
             and isinstance(run.get("id"), int)
             and (run.get("status") != "completed" or run.get("conclusion") in ("success", *FAILED))
@@ -217,22 +228,74 @@ class Agent:
 
     # ------------------------------------------------------------ workflow runs
 
-    def _stream(self, stream):
-        healed = None  # a newer successful run of the same workflow and event
+    def _stream(self, stream, path, dev_only):
+        """Newest first. `greens`: newer successful runs with how far each really got."""
+        release = path == RELEASE
+        greens, blocked, waiting = [], False, None
         for index, run in enumerate(stream):
             incident = self.state.incidents.get(f"run:{run['id']}")
             if run["status"] != "completed":
                 if incident and incident.get("status") not in FINAL:
                     self._set(incident, "retrying")
+                blocked = True
                 continue
             if run["conclusion"] == "success":
+                got = 2
+                if release:
+                    got, idle = self._green(run)
+                    if got is None:
+                        break  # not read yet: decide nothing about older runs in this cycle
+                    if waiting is None and not blocked:
+                        waiting = (run, idle) if got == 0 else False
+                    if got == 2 and not dev_only and self.last_release is None:
+                        self.last_release = {"sha": run["head_sha"], "url": run.get("url", "")}
                 if incident and incident.get("status") not in FINAL:
-                    self._resolve(incident, run)
-                healed = healed or run
+                    self._resolve(incident, run)  # its own re-run went through
+                greens.append((got, run))
+                blocked = blocked or got > 0
                 continue
-            self._guarded(f"run:{run['id']}", self._failed_run, run, incident, index == 0, healed)
+            waiting = waiting or False
+            self._guarded(f"run:{run['id']}", self._failed_run, run, incident, index == 0, blocked, greens)
+            blocked = True
+        if release and not dev_only:
+            self._waiting(waiting)
 
-    def _failed_run(self, run, incident, newest, healed):
+    def _green(self, run):
+        """(reach, idle mode) of a successful release run; (None, '') when over this cycle's budget."""
+        known = self.state.runs.get(str(run["id"]))
+        if not known or known.get("attempt") != run["run_attempt"]:
+            if self.reach_budget <= 0:
+                return None, ""
+            self.reach_budget -= 1
+            try:
+                jobs = self.gh.run_jobs(run["id"])
+                got = reach(jobs)
+                first = next((j for j in jobs if j.get("name") == "candidate"), None)
+                idle = idle_mode(self.gh.job_log(first["id"])) if got == 0 and first else ""
+            except GitHubError as exc:
+                self.errors.append({"at": f"run:{run['id']}", "error": str(exc)[:200]})
+                return None, ""
+            known = self.state.runs[str(run["id"])] = {"attempt": run["run_attempt"], "reach": got, "idle": idle}
+        return known["reach"], known.get("idle", "")
+
+    def _waiting(self, waiting):
+        """The newest release run ended green in "waiting": the environments are not set up
+        yet (#9). Automatic runs do not fail for that, so it is reported from the green run.
+        Nothing is re-run: the scheduled release picks the settings up by itself."""
+        incident = self.state.incidents.get("release:waiting")
+        if waiting and waiting[1] == "waiting":
+            run = waiting[0]
+            if not incident or incident.get("status") in FINAL:
+                incident = self.state.incidents["release:waiting"] = {
+                    "id": "release:waiting", "source": "release", "kind": EXTERNAL, "reason": "not-configured",
+                    "workflow": "release"}
+                self._note("detected", incident, kind=EXTERNAL, reason="not-configured")
+            incident.update(run_id=run["id"], sha=run["head_sha"], url=run.get("url", ""))
+            self._set(incident, "waiting-external")
+        elif waiting is not None and incident and incident.get("status") not in FINAL:
+            self._set(incident, "resolved")
+
+    def _failed_run(self, run, incident, newest, blocked, greens):
         if incident and incident.get("attempt") == run["run_attempt"]:
             if incident.get("status") in FINAL:
                 return
@@ -241,12 +304,15 @@ class Agent:
                 return  # read it in a later cycle
             self.budget -= 1
             incident = self._diagnose(run, incident)
+        healed = next((green for got, green in greens if got >= incident.get("needs", 0)), None)
         if healed:
             self._resolve(incident, healed)
-        elif not newest:
-            self._set(incident, "superseded")  # a newer run decides; an old one is never re-run
-        else:
+        elif newest or (incident["kind"] == APP and not blocked):
+            # Green no-op runs in between change nothing for an app fault; a re-run is
+            # only ever asked for the newest run, so an old commit is never deployed late.
             self._act(incident, run)
+        else:
+            self._set(incident, "superseded")  # a newer run decides
 
     def _diagnose(self, run, previous):
         jobs = self.gh.run_jobs(run["id"])
@@ -254,11 +320,17 @@ class Agent:
         logs = {j["id"]: self.gh.job_log(j["id"]) for j in failed}
         found = diagnose(run, jobs, logs)
         findings = [dict(f, message=redact(f["message"])) for f in found.findings[:MAX_FINDINGS]]
+        checks = self._checks(found.prs)
+        # What a newer green run must have reached to prove this failure is gone.
+        needs = 2 if "production" in found.jobs else 1 if "dev" in found.jobs or found.kind == EXTERNAL else 0
+        if run["path"] != RELEASE:
+            needs = 0
         incident = {
             "id": f"run:{run['id']}", "source": "run", "workflow": workflow_name(run["path"]),
             "event": run["event"], "run_id": run["id"], "sha": run["head_sha"], "url": run.get("url", ""),
             "attempt": run["run_attempt"], "kind": found.kind, "reason": found.reason, "key": found.key,
             "jobs": found.jobs[:MAX_FAILED_JOBS], "findings": findings, "prs": found.prs,
+            "checks": {str(pr): value for pr, value in checks.items()}, "needs": needs,
             "status": "detected", "detail": "", "updated": self.now,
             "issue": (previous or {}).get("issue"), "repeated": run["run_attempt"] > 1,
         }
@@ -270,10 +342,26 @@ class Agent:
     def _learn(self, incident, evidence):
         ids = lesson_ids(incident["findings"], incident.get("prs", ()))
         for lesson_id in ids:
+            checks = incident.get("checks", {}).get(lesson_id.partition(":")[2])
             for item in evidence:
-                if self.lessons.observe(lesson_id, item, _iso(self.now)):
+                if self.lessons.observe(lesson_id, item, _iso(self.now), checks):
                     self._note("lesson", incident, lesson=lesson_id)
         return ids
+
+    def _checks(self, prs):
+        """{pr: checks} the failed verification ran: the declaration file of this checkout,
+        else the acceptance lines of the issue the pull request closes (as the release does)."""
+        out = dict(self.release_checks(prs)) if prs else {}
+        for pr in prs:
+            if pr not in out:
+                try:
+                    found = acceptance.resolve(self.gh, pr)
+                except GitHubError as exc:  # asked again while the incident is open
+                    self.errors.append({"at": f"pull:{pr}", "error": str(exc)[:200]})
+                    continue
+                if found:
+                    out[pr] = found
+        return out
 
     def _act(self, incident, run):
         p = self.policy
@@ -325,7 +413,10 @@ class Agent:
             return self._set(incident, "parked", "issue-closed")  # closed without a new commit
         if len(same) >= p.max_issues_per_key:
             return self._set(incident, "parked", "repair-limit")
-        checks = self.release_checks(incident["prs"]) if incident["prs"] else {}
+        checks = {int(pr): value for pr, value in incident.get("checks", {}).items()}
+        if incident["reason"] == "dev-verification" and not checks:
+            checks = self._checks(incident["prs"])
+            incident["checks"] = {str(pr): value for pr, value in checks.items()}
         if incident["reason"] == "dev-verification" and not checks:
             return self._set(incident, "parked", "no-evidence")
         if self.new_issues >= p.max_new_issues:

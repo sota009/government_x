@@ -34,3 +34,16 @@ class ResilienceGh(RepairGh):
     def rerun_failed(self, run_id):
         """Queue the failed jobs of one run again: same commit, same workflow, same gates."""
         self._run(["api", "-X", "POST", f"repos/{self.repo}/actions/runs/{int(run_id)}/rerun-failed-jobs"])
+
+    def get_pull(self, number):
+        """One pull request, with what is needed to find the issues it closes."""
+        return json.loads(self._run([
+            "api", f"repos/{self.repo}/pulls/{int(number)}", "--jq",
+            "{number, title, body, created_at, merged, base: .base.ref, repo: .base.repo.full_name}",
+        ]))
+
+    def get_issue_record(self, number):
+        return json.loads(self._run([
+            "api", f"repos/{self.repo}/issues/{int(number)}", "--jq",
+            "{number, body, created_at, author_association, is_pull: (.pull_request != null)}",
+        ]))

@@ -229,8 +229,12 @@ class AppFaultTest(AgentCase, unittest.TestCase):
 
     def test_no_declared_checks_means_no_vague_issue(self):
         self.gh.add_run(1, log=VERIFY_LOG, steps=VERIFY_STEP)
-        self.cycle(release_checks=lambda prs: {})
+        status = self.cycle(release_checks=lambda prs: {})  # no file, and the pull request cannot be read
         self.assertEqual((self.gh.writes, self.incident(1)["detail"]), ([], "no-evidence"))
+        self.assertEqual([e["at"] for e in status["errors"]], ["pull:15", "pull:15"])
+        self.gh.add_pull(15, closes=12, text="受付時間は9時から17時です")  # readable later: asked again
+        self.cycle(release_checks=lambda prs: {})
+        self.assertEqual((self.gh.writes, self.incident(1)["status"]), ([("issue", 100)], "repair-requested"))
 
     def test_new_issues_per_cycle_are_capped(self):
         logs = [EMAIL_LOG.replace("pii-email", rule) for rule in ("pii-email", "pii-ssn", "local-path")]

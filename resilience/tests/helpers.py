@@ -28,6 +28,8 @@ def check_result_log(*findings):
 
 EMAIL_LOG = check_result_log(("pii-email", "app/index.html", "address at 'city-office.jp'; use example.com"))
 VERIFY_LOG = ("##[error]production is not started: not every pull request was verified: #15 failed\n")
+WAITING_LOG = "waiting, nothing is deployed:\n- repository variables not set: DEV_URL, PROD_URL\n"
+SKIPPED_LOG = "skipped, nothing is deployed:\n- the candidate has no app change since the production version\n"
 VARS_LOG = "##[error]a release was requested but is not possible yet: repository variables not set: DEV_URL\n"
 NET_LOG = "npm error code ETIMEDOUT\nnpm error network request to registry failed\n"
 
@@ -38,20 +40,40 @@ class FakeGh:
     def __init__(self):
         self.runs, self.jobs, self.logs = [], {}, {}
         self.issues, self.comments, self.checks = [], {}, {}
+        self.pulls, self.records = {}, {}  # pull requests and the issues they close
+        self.calls = []
         self.writes = []
         self.broken = set()  # run ids whose re-run fails
 
     def add_run(self, run_id, path=RELEASE, event="workflow_dispatch", conclusion="failure", log="",
-                job="dev", steps=("step",), attempt=1, sha=SHA, updated=STAMP, **over):
+                job="dev", steps=("step",), attempt=1, sha=SHA, updated=STAMP, reached=("dev", "production"),
+                **over):
+        """`reached`: for a green release run, the deploy jobs that really ran (() = no-op)."""
         run = {"id": run_id, "path": path, "event": event, "status": "completed", "conclusion": conclusion,
                "head_branch": "main", "head_sha": sha, "run_attempt": attempt, "run_number": run_id,
                "updated_at": updated, "url": f"https://example.invalid/runs/{run_id}", "repo": REPO}
         run.update(over)
         self.runs.append(run)
-        self.jobs[run_id] = [{"id": run_id * 10, "name": job, "steps": list(steps),
-                              "conclusion": "failure" if conclusion != "success" else "success"}]
+        if conclusion == "success" and path == RELEASE:
+            self.jobs[run_id] = [{"id": run_id * 10, "name": "candidate", "steps": [], "conclusion": "success"}] + [
+                {"id": run_id * 10 + n, "name": name, "steps": [],
+                 "conclusion": "success" if name in reached else "skipped"}
+                for n, name in enumerate(("dev", "production"), 1)]
+        else:
+            self.jobs[run_id] = [{"id": run_id * 10, "name": job, "steps": list(steps),
+                                  "conclusion": "failure" if conclusion != "success" else "success"}]
         self.logs[run_id * 10] = log
         return run
+
+    def add_pull(self, number, closes, text, association="MEMBER", issue_created="2027-01-01T00:00:00Z", **over):
+        """A merged factory PR and the intake issue it closes, with one acceptance line."""
+        self.pulls[number] = dict({"number": number, "title": f"[factory] Issue #{closes}", "merged": True,
+                                   "body": f"Closes #{closes}\n", "created_at": "2027-01-02T00:00:00Z",
+                                   "base": "main", "repo": REPO}, **over)
+        self.records[closes] = {
+            "number": closes, "created_at": issue_created, "author_association": association, "is_pull": False,
+            "body": "## 達成したいこと\n\n- 案内\n\n## 完了条件\n\n1. 表示される\n"
+                    f"2. トップページのHTMLに「{text}」がそのまま書かれ、画面に表示される\n"}
 
     # reads
     def viewer_login(self):
@@ -61,7 +83,16 @@ class FakeGh:
         return copy.deepcopy(self.runs)
 
     def run_jobs(self, run_id):
+        self.calls.append(("jobs", run_id))
         return copy.deepcopy(self.jobs[run_id])
+
+    def get_pull(self, number):
+        if number not in self.pulls:
+            raise GitHubError("gh api failed: 404")
+        return copy.deepcopy(self.pulls[number])
+
+    def get_issue_record(self, number):
+        return copy.deepcopy(self.records[number])
 
     def job_log(self, job_id):
         return self.logs.get(job_id, "")

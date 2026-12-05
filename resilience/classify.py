@@ -47,8 +47,11 @@ _TRANSIENT = re.compile(
     r"|Failed to download action|The operation was canceled"
     r"|dev changed during the verification"
 )
-_VERIFY_STEP = "Verify every selected pull request"
+# "selected": pull requests typed in by a person; "collected": found by the automatic release.
+_VERIFY_STEPS = ("Verify every selected pull request", "Verify every collected pull request")
 _STAGE_STEP = "Stage app/"
+_NO_CHECK = re.compile(r"no behaviour check")
+_IDLE = re.compile(r"(?im)^(waiting|skipped), nothing is deployed:")
 _NOT_VERIFIED = re.compile(r"not every pull request was verified: ([#\d a-z,-]{1,400})")
 _PR_STATUS = re.compile(r"#(\d{1,6}) failed\b")
 
@@ -90,7 +93,7 @@ def diagnose(run, jobs, logs):
     findings = [f for f in parse_check_results(text) if f["path"] == "app" or f["path"].startswith("app/")]
     if findings:
         return Diagnosis(APP, "ci-findings", findings=findings, jobs=names)
-    if any(s.startswith(_VERIFY_STEP) for s in steps):
+    if any(s.startswith(_VERIFY_STEPS) for s in steps):
         m = _NOT_VERIFIED.search(text)
         prs = sorted({int(n) for n in _PR_STATUS.findall(m.group(1))})[:MAX_PRS] if m else []
         if prs:
@@ -104,4 +107,18 @@ def diagnose(run, jobs, logs):
     # A failed setup action (checkout, artifacts, node) with no other evidence is infrastructure.
     if steps and all(s.startswith("Run actions/") for s in steps):
         return Diagnosis(TRANSIENT, "setup-action", jobs=names)
-    return Diagnosis(UNKNOWN, "unclassified", jobs=names)
+    # A pull request without a declared or issue-derived check: no app change can supply one.
+    return Diagnosis(UNKNOWN, "no-behaviour-check" if _NO_CHECK.search(text) else "unclassified", jobs=names)
+
+
+def idle_mode(log):
+    """'waiting' / 'skipped' when a green release run said it deployed nothing, else ''."""
+    m = _IDLE.search(_ESCAPES.sub("", (log or "")[-MAX_LOG_CHARS:]))
+    return m.group(1).lower() if m else ""
+
+
+def reach(jobs):
+    """How far a successful release run really got: 2 = production deployed,
+    1 = verified on dev, 0 = nothing (a green run whose deploy jobs were skipped)."""
+    done = {str(j.get("name")) for j in jobs if j.get("conclusion") == "success"}
+    return 2 if "production" in done else 1 if "dev" in done else 0

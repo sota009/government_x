@@ -14,9 +14,13 @@ Two kinds:
                            Applied by running ci.site_check on the generated
                            tree before the PR exists, reporting only <rule>.
   release-check:<pr>       the released behaviour of PR <pr> kept breaking on
-                           dev. Applied by evaluating that PR's declared
-                           checks (deploy/release-checks/<pr>.json, read with
-                           the release script's own loader) against app/.
+                           dev. Applied by evaluating that PR's checks
+                           against app/: the declaration in the tree being
+                           built (deploy/release-checks/<pr>.json, read with
+                           the release script's own loader) or, when the
+                           release derived them from the issue the PR closes,
+                           the acceptance texts stored with the lesson
+                           (see acceptance.py for what may be stored).
 """
 from __future__ import annotations
 
@@ -25,6 +29,8 @@ import json
 import os
 import re
 from pathlib import Path
+
+from .acceptance import clean_checks
 
 VERSION = 1
 THRESHOLD = 2  # occurrences before a lesson is applied
@@ -86,8 +92,12 @@ def _valid(entry):
         return None
     evidence = [e for e in evidence if isinstance(e, str) and _EVIDENCE.match(e)][:MAX_EVIDENCE]
     since = entry.get("since")
-    return {"id": entry["id"], "evidence": evidence,
-            "since": since if isinstance(since, str) and re.match(r"^[0-9T:+.Z-]{10,40}$", since) else ""}
+    clean = {"id": entry["id"], "evidence": evidence,
+             "since": since if isinstance(since, str) and re.match(r"^[0-9T:+.Z-]{10,40}$", since) else ""}
+    checks = clean_checks(entry.get("checks")) if entry["id"].startswith("release-check:") else []
+    if checks:
+        clean["checks"] = checks
+    return clean
 
 
 class Lessons:
@@ -112,8 +122,9 @@ class Lessons:
             if entry:
                 self.entries[entry["id"]] = entry
 
-    def observe(self, lesson_id, evidence, now=""):
-        """Count one more occurrence. Returns True when the lesson just became active."""
+    def observe(self, lesson_id, evidence, now="", checks=None):
+        """Count one more occurrence. Returns True when the lesson just became active.
+        `checks`: issue-derived checks of a release-check lesson (kept only if storable)."""
         if not _ID.match(lesson_id) or not _EVIDENCE.match(evidence):
             return False
         entry = self.entries.get(lesson_id)
@@ -121,6 +132,10 @@ class Lessons:
             if len(self.entries) >= MAX_LESSONS:
                 return False
             entry = self.entries[lesson_id] = {"id": lesson_id, "evidence": [], "since": ""}
+        stored = clean_checks(checks) if lesson_id.startswith("release-check:") else []
+        if stored and stored != entry.get("checks"):
+            entry["checks"] = stored
+            self.changed = True
         if evidence in entry["evidence"] or len(entry["evidence"]) >= MAX_EVIDENCE:
             return False
         entry["evidence"].append(evidence)
@@ -162,6 +177,10 @@ class Lessons:
                 prs.append(int(value))
         return rules, prs
 
+    def _checks(self, root, pr):
+        """A declaration in the tree wins, as in the release; else what the lesson stored."""
+        return _release_checks(root, pr) or self.entries[f"release-check:{pr}"].get("checks", [])
+
     def instructions(self, root=None):
         """Trusted prevention rules for the generation prompt ('' when none)."""
         rules, prs = self._split()
@@ -170,7 +189,7 @@ class Lessons:
             advice = RULE_ADVICE.get(rule, "この検査に通る内容にする。")
             lines.append(f"- 過去に繰り返し失敗した検査 `{CI_CHECK}/{rule}`: {advice}")
         for pr in prs:
-            for check in _release_checks(root, pr):
+            for check in self._checks(root, pr):
                 texts = "、".join(f"「{_plain(t)}」" for t in check["contains"][:5])
                 lines.append(f"- 公開済みの動作（PR {pr}）を壊さない: ページ `{check['path']}` に {texts} を残す。")
         if not lines:
@@ -188,7 +207,7 @@ class Lessons:
                     where = f.path + (f":{f.line}" if f.line else "")
                     out.append(f"[lesson ci-rule:{CI_CHECK}/{f.rule}] {where}: {f.message}"[:300])
         for pr in prs:
-            for check in _release_checks(root, pr):
+            for check in self._checks(root, pr):
                 problem = _static_check(Path(root) / "app", check)
                 if problem:
                     out.append(f"[lesson release-check:{pr}] app{check['path']}: {problem}"[:300])
