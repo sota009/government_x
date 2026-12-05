@@ -38,8 +38,8 @@ elif "issues?state=open" in text:
     print("\n".join(json.dumps(i) for i in data["items"]))
 elif "pulls?state=open" in text:
     print("\n".join(json.dumps(p) for p in data["prs"]))
-elif args[:2] == ["pr", "list"]:
-    print(json.dumps(data.get("pr_list", [])))
+elif "pulls?head=" in text:
+    print("\n".join(json.dumps(p) for p in data.get("pr_list", [])))
 elif "/comments" in text:
     pass
 else:
@@ -116,15 +116,18 @@ class GhCallsTest(CommandCase):
 
 
     def test_a_fork_or_another_author_cannot_occupy_a_factory_branch(self):
-        foreign = [{"number": 50, "url": "u", "state": "OPEN", "isCrossRepository": True, "author": {"login": ME}},
-                   {"number": 51, "url": "u", "state": "MERGED", "isCrossRepository": False, "author": {"login": "x"}}]
-        self.data["pr_list"] = foreign
+        fork = {"number": 50, "url": "u", "state": "open", "merged": False, "user": ME, "repo": "fork/app"}
+        other = {"number": 51, "url": "u", "state": "closed", "merged": True, "user": "x", "repo": REPO}
+        self.data["pr_list"] = [fork, other]
         self.save()
-        self.assertIsNone(FlowGh(REPO, ME).find_pr("factory/issue-7"))
-        self.data["pr_list"] = foreign + [{"number": 52, "url": "u", "state": "CLOSED", "isCrossRepository": False,
-                                           "author": {"login": ME}}]
+        gh = FlowGh(REPO, ME)
+        self.assertIsNone(gh.find_pr("factory/issue-7"))
+        self.data["pr_list"] += [{"number": 52, "url": "u", "state": "closed", "merged": True, "user": ME, "repo": REPO}]
         self.save()
-        self.assertEqual(FlowGh(REPO, ME).find_pr("factory/issue-7")["number"], 52)
+        self.assertEqual(gh.find_pr("factory/issue-7"), {"number": 52, "url": "u", "state": "MERGED"})
+        query = self.calls()[-1]["args"]
+        self.assertIn(f"repos/{REPO}/pulls?head=demo:factory/issue-7&state=all&per_page=100", query)  # owner-scoped
+        self.assertIn("--paginate", query)
 
 
 class CliTest(CommandCase):
@@ -140,7 +143,7 @@ class CliTest(CommandCase):
         self.assertNotIn("#28", text)
         for call in self.calls():
             args = call["args"]  # reads only: token lookup, plain GET api calls, pr list
-            self.assertTrue(args[:2] in (["auth", "token"], ["pr", "list"]) or
+            self.assertTrue(args[:2] == ["auth", "token"] or
                             (args[0] == "api" and "--method" not in args and "-f" not in args), args)
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "heartbeat.json")))
 

@@ -1,7 +1,6 @@
 """GitHub reads and the two writes (merge, close) the coordinator adds to the
 runner's and the repair loop's client."""
 
-import json
 import os
 
 from repair.github import RepairGh
@@ -28,17 +27,20 @@ class FlowGh(RepairGh):
         self.login = login
 
     def find_pr(self, branch):
-        """As the runner's, but only pull requests of this repository opened by the trusted account.
-        `--head` matches by branch name alone, so a fork could otherwise occupy `factory/issue-N`
-        and keep the issue from ever being implemented."""
-        prs = json.loads(self._run([
-            "pr", "list", "--repo", self.repo, "--head", branch, "--state", "all", "--limit", "50",
-            "--json", "number,url,state,isCrossRepository,author",
-        ]))
-        ours = [p for p in prs if not p.get("isCrossRepository") and (p.get("author") or {}).get("login") == self.login]
+        """As the runner's, but only pull requests whose head is this repository's own branch,
+        opened by the trusted account. GitHub filters by head owner and every page is read, so
+        pull requests from forks can neither occupy `factory/issue-N` nor crowd ours out of the result."""
+        owner = self.repo.split("/")[0]
+        prs = self._lines(
+            f"pulls?head={owner}:{branch}&state=all&per_page=100",
+            ".[] | {number, url: .html_url, state, merged: (.merged_at != null), user: .user.login, "
+            "repo: .head.repo.full_name}",
+        )
+        ours = [p for p in prs if p.get("user") == self.login and str(p.get("repo")).lower() == self.repo.lower()]
         for state in ("OPEN", "MERGED", "CLOSED"):
             for pr in ours:
-                if (pr.get("state") or "").upper() == state:
+                now = "MERGED" if pr.get("merged") else str(pr.get("state")).upper()
+                if now == state:
                     return {"number": pr["number"], "url": pr["url"], "state": state}
         return None
 
