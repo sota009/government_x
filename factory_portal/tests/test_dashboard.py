@@ -344,6 +344,39 @@ class DashboardTest(unittest.TestCase):
                                                           "html_url": f"{WEB}/pull/45#pullrequestreview-1"}]}
         self.assertEqual(states(view_of(review))["review"], "done")
 
+    def test_child_jobs_show_actions_at_work_before_the_gate_job_exists(self):
+        """#68 / PR #77: ci-static, ci-unit, ci-e2e and ci-site were running, `factory-ci` had not appeared yet."""
+        app = signals.ACTIONS_APP
+        early = Site().pull().verdict().checks((1, "ci-static", "completed", "success", app), (2, "ci-unit", "in_progress", None, app),
+                                                (3, "ci-e2e", "queued", None, app))
+        view = view_of(early)
+        found = stage(view, "review")
+        self.assertEqual(found["state"], "running")
+        self.assertIn("GitHub Actions が検査中（ci-e2e、ci-static、ci-unit。判定はこのあとの factory-ci）", found["detail"])
+        self.assertIn("独立レビュー: 承認", found["detail"])  # the accepted verdict is reported on its own
+        self.assertEqual(found["evidence"][0], {"label": "GitHub Actions の検査", "url": f"{WEB}/actions/runs/1/job/3"})
+        self.assertEqual(found["evidence"][1]["label"], "レビューの判定")
+        # Every child green and the review approved is still not a pass: only factory-ci decides.
+        green = Site().pull().verdict().checks(*[(i, name, "completed", "success", app) for i, name in enumerate(
+            ["ci-static", "ci-unit", "ci-e2e", "ci-site"], 1)])
+        self.assertStates(view_of(green), "done done done running waiting waiting waiting")
+        red = Site().pull().verdict().checks((1, "ci-unit", "completed", "failure", app))
+        self.assertEqual(states(view_of(red))["review"], "running")
+        # Once the gate exists it alone is read.
+        gated = Site().pull().verdict().checks((1, "ci-unit", "in_progress", None, app), (5, signals.CI_CHECK, "completed", "failure", app))
+        self.assertEqual(states(view_of(gated))["review"], "failed")
+        # Not progress: the same job name from another app, another job, or runs on a commit that is not the head.
+        for forged in (Site().pull().verdict().checks((1, "ci-unit", "in_progress", None, "some-app")),
+                       Site().pull().verdict().checks((1, "deploy", "in_progress", None, app)),
+                       Site().pull().verdict().checks((1, "ci-unit", "in_progress", None, app), head=OTHER)):
+            view = view_of(forged)
+            self.assertEqual(states(view)["review"], "waiting")
+            self.assertIn("まだ始まっていません", stage(view, "review")["detail"])
+        out = run([])
+        workflow = (ROOT / ".github/workflows/pr-checks.yml").read_text(encoding="utf-8")
+        jobs = re.findall(r"^  ([a-z0-9-]+):\n    name: \1\n", workflow, re.M)
+        self.assertEqual(sorted(jobs), sorted([*out["ciChildren"], out["ciCheck"]]))
+
     # ------------------------------------------------------------ release: no false "verified"
 
     def test_finished_request_is_proven_by_the_batch_release_that_contains_its_merge(self):

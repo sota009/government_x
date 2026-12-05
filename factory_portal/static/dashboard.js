@@ -24,6 +24,7 @@
   const SPEC_HEADINGS = ["達成したいこと", "仕様・制約", "完了条件"];
   const CI_CHECK = "factory-ci";
   const ACTIONS_APP = "github-actions";
+  const CI_CHILDREN = ["ci-static", "ci-unit", "ci-e2e", "ci-site"]; // jobs of pr-checks.yml that factory-ci waits for
   const BASE_BRANCH = "main";
   // Names in .github/workflows/release.yml (factory_portal/tests check that they still match).
   const RELEASE = {
@@ -551,7 +552,15 @@
     for (const run of checks) {
       if (run.app === ACTIONS_APP && run.name === CI_CHECK && (!gate || run.id > gate.id)) gate = run;
     }
-    if (!gate) return { state: "none", url: "" };
+    if (!gate) {
+      // The gate job appears only after its child jobs. A child of pr-checks on this commit shows that GitHub
+      // Actions is at work; whatever the children conclude, only `factory-ci` decides the result.
+      const children = checks.filter((run) => run.app === ACTIONS_APP && CI_CHILDREN.includes(run.name))
+        .sort((a, b) => b.id - a.id);
+      const active = children.find((run) => run.status !== "completed") || children[0];
+      return active ? { state: "children", url: active.url, names: [...new Set(children.map((run) => run.name))].sort() }
+        : { state: "none", url: "" };
+    }
     if (gate.status !== "completed") return { state: "running", url: gate.url };
     if (gate.conclusion === "success") return { state: "pass", url: gate.url };
     if (gate.conclusion === "failure" || gate.conclusion === "timed_out") return { state: "fail", url: gate.url };
@@ -728,14 +737,15 @@
       const reviewRead = have(snap.prComments) && have(snap.reviews);
       const review = verdict ? verdict.kind : reviewRead ? "none" : "unavailable";
       const ciText = { pass: "成功", fail: "失敗", running: "実行中", none: "まだ始まっていません", unavailable: "取得できません",
+        children: `GitHub Actions が検査中（${(ci.names || []).join("、")}。判定はこのあとの ${CI_CHECK}）`,
         inconclusive: `結果なし（${ci.conclusion || "不明"}）` }[ci.state];
       const reviewText = { approved: "承認", changes: "修正を要求", none: "まだありません", unavailable: "取得できません" }[review];
       const state = ci.state === "fail" || review === "changes" ? "failed"
         : ci.state === "pass" && review === "approved" ? "done"
           : ci.state === "unavailable" || review === "unavailable" ? "unavailable"
-            : ci.state === "running" ? "running" : ci.state === "inconclusive" ? "unknown" : "waiting";
+            : ci.state === "running" || ci.state === "children" ? "running" : ci.state === "inconclusive" ? "unknown" : "waiting";
       stage("review", state, `PR #${pr.number} の最新コミット ${short(pr.head)} に対して、CI（${CI_CHECK}）: ${ciText}、独立レビュー: ${reviewText}。`,
-        [link(`CI（${CI_CHECK}）`, ci.url), verdict ? link("レビューの判定", verdict.url) : null],
+        [link(ci.state === "children" ? "GitHub Actions の検査" : `CI（${CI_CHECK}）`, ci.url), verdict ? link("レビューの判定", verdict.url) : null],
         [pulls, checks, snap.prComments, snap.reviews]);
     }
 
@@ -1082,7 +1092,7 @@
   }
 
   const api = {
-    STAGES, STATE_LABEL, RELEASE, ARTIFACTS, CI_CHECK, createTracker, derive, nextDelay, specText, parseIssueParam,
+    STAGES, STATE_LABEL, RELEASE, ARTIFACTS, CI_CHECK, CI_CHILDREN, createTracker, derive, nextDelay, specText, parseIssueParam,
     readSnapshot, readSnapshotIndex, start,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
