@@ -325,9 +325,9 @@ function setView(view) {
   }
   const title = document.getElementById("pageTitle");
   const meta = document.getElementById("meta");
-  if (title && view === "develop") title.textContent = "CivicWorks work board";
+  if (title && view === "develop") title.textContent = "Factory work board";
   else if (title && view === "operations") title.textContent = "Operations";
-  else if (title) title.textContent = "CivicWorks compliance monitor";
+  else if (title) title.textContent = "Software factory run";
   if (meta && focus) meta.textContent = RUNS[activeRunId]?.label || meta.textContent;
 }
 
@@ -433,7 +433,7 @@ function buildCapabilityNarrative(ctx) {
     findings: [check?.summary, cap?.summary].filter(Boolean),
     verification: { gates: [], regression_cases_rerun: 0, rerun_mismatches: 0 },
     remediation: { cases_to_reprocess: 0, notices_required: false, appeal_rights_notice: false },
-    improvement: "This drawer explains a per-capability automatic check on a synthetic CivicWorks run.",
+    improvement: "This drawer explains a per-capability automatic check on a synthetic factory run.",
     classification: "vendor_internal",
   };
 }
@@ -468,7 +468,7 @@ function buildLogNarrative(ctx) {
     id: `log_${taskId || ctx.gate || "ctx"}`,
     title,
     status,
-    trigger: { type: seed ? "bug" : "policy_change", source: "CivicWorks monitor", effective_date: (fail || evs[0])?.ts?.slice(0, 10) || "", legal_ref: ctx.requirementId || "" },
+    trigger: { type: seed ? "bug" : "policy_change", source: "factory monitor", effective_date: (fail || evs[0])?.ts?.slice(0, 10) || "", legal_ref: ctx.requirementId || "" },
     impact: { programs: ["synthetic"], citizen_harm: fail ? "wrong_decision" : "none", affected_cases_count: 0 },
     timeline: timeline.length ? timeline : [{ at: evs[0]?.ts || new Date().toISOString(), actor: { type: "agent", id: "factory" }, action: "No structured incident record for this slice.", evidence_ref: "log" }],
     root_cause: fail ? C().stripCodes(fail.detail) : "See linked log lines.",

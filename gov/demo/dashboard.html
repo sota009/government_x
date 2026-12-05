@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CivicWorks — compliance monitor</title>
+<title>Gov factory — compliance monitor</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -476,13 +476,13 @@ body.view-factory-focus .main { max-width: min(1440px, 100%); width: 100%; margi
 <body>
 <div class="layout">
   <aside class="rail" id="appRail" aria-label="Navigation">
-    <h1>CivicWorks</h1>
+    <h1>Gov factory</h1>
     <p class="sub" id="railSub">compliance monitor · synthetic</p>
     <h2>Runs</h2>
     <div class="run-list" id="runList"></div>
-    <h2>Product</h2>
+    <h2>Factory</h2>
     <nav class="nav-views" id="viewNav">
-      <button type="button" class="on" data-view="factory-hub">What CivicWorks does</button>
+      <button type="button" class="on" data-view="factory-hub">What the factory does</button>
       <button type="button" data-view="develop">Development in progress</button>
       <button type="button" data-view="operations">Deployed apps (sample)</button>
       <button type="button" data-view="overview">Check details overview</button>
@@ -494,7 +494,7 @@ body.view-factory-focus .main { max-width: min(1440px, 100%); width: 100%; margi
       <button type="button" data-view="tasks">Task board</button>
       <button type="button" data-view="logs">Agent logs</button>
     </nav>
-    <h2>Activity</h2>
+    <h2>Factory signal</h2>
     <div class="sphere-wrap" data-motion-component="thinking-sphere">
       <p>Agent activity</p>
       <canvas class="sphere-canvas" id="thinkingSphere" width="240" height="200" aria-label="Thinking sphere"></canvas>
@@ -522,10 +522,10 @@ body.view-factory-focus .main { max-width: min(1440px, 100%); width: 100%; margi
           <div id="commandPalette" data-motion-component="command-palette"></div>
           <button type="button" class="approvals-pill" id="approvalsPill" hidden>Approvals waiting</button>
         </div>
-        <h2 id="pageTitle">CivicWorks compliance monitor</h2>
+        <h2 id="pageTitle">Software factory run</h2>
         <p class="meta" id="meta">Loading…</p>
         <p class="hint" id="demoDataNote" style="margin:4px 0 0">All metrics on this page are synthetic demo data.</p>
-        <div class="factory-stages" id="factoryStages" aria-label="Build stages"></div>
+        <div class="factory-stages" id="factoryStages" aria-label="Factory stages"></div>
       </div>
       <article class="panel meter-card" id="storageMeter" data-motion-component="storage-meter" style="width:min(280px,100%);margin:0;flex:0 1 auto"></article>
     </header>
@@ -534,12 +534,12 @@ body.view-factory-focus .main { max-width: min(1440px, 100%); width: 100%; margi
     <div id="content" hidden>
 
       <section class="panel" data-view-panel="factory-hub">
-        <h3>What CivicWorks does</h3>
+        <h3>What this factory does</h3>
         <p class="hint">Synthetic demo data only. Three entry points for agency and vendor staff.</p>
         <div class="factory-pillars">
           <article class="pillar-card">
             <h3>1. Create an app</h3>
-            <p>Describe what residents need and pick government capabilities. CivicWorks turns that into a tracked development request.</p>
+            <p>Describe what residents need and pick government capabilities. The factory turns that into a tracked development request.</p>
             <a class="pillar-go" id="intakeEntryLink" href="https://github.com/sota009/government_x/issues/new?template=app-request.yml" rel="noopener noreferrer">Open request form</a>
             <p class="hint" id="intakeEntryHint">Run <span class="mono">python3 -m intake</span> from the repo root (port 8765). Stop the demo static server if the port is busy.</p>
           </article>
@@ -550,7 +550,7 @@ body.view-factory-focus .main { max-width: min(1440px, 100%); width: 100%; margi
           </article>
           <article class="pillar-card">
             <h3>3. Check operations</h3>
-            <p>Monitor health, releases, and production checks for sample apps already deployed by CivicWorks.</p>
+            <p>Monitor health, releases, and production checks for sample apps already deployed by the factory.</p>
             <button type="button" class="pillar-go" data-goto-view="operations">Open operations view</button>
           </article>
         </div>
@@ -591,7 +591,7 @@ body.view-factory-focus .main { max-width: min(1440px, 100%); width: 100%; margi
             </div>
             <div class="kanban-card-lane" data-card-lane aria-hidden="true"></div>
           </div>
-          <div class="replay-dock" role="region" aria-label="Replay build timeline">
+          <div class="replay-dock" role="region" aria-label="Replay factory timeline">
             <div class="replay-controls">
               <button type="button" data-replay-play>Play</button>
               <button type="button" data-replay-step-back>Step back</button>
@@ -642,7 +642,7 @@ body.view-factory-focus .main { max-width: min(1440px, 100%); width: 100%; margi
         <ul class="compact-timeline" id="compactTimeline"></ul>
         <button type="button" id="togglePipeline" aria-expanded="false" style="margin-bottom:12px;padding:6px 12px;border-radius:8px;border:1px solid var(--hairline);background:var(--card)">Open full timeline</button>
         <div class="pipeline-wrap" id="pipelineWrap" hidden>
-          <h3>Full CivicWorks pipeline · plan → build → test → check → fix → release</h3>
+          <h3>Full factory pipeline · plan → build → test → check → fix → release</h3>
           <div id="activityFeed"></div>
         </div>
         <section class="panel" id="capabilitiesPanel" style="margin-top:16px">

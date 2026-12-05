@@ -158,7 +158,7 @@ python3 deploy/release.py plan --event schedule --app app  # 未設定なら wai
 
 ## Factory dashboard（gov/demo）の Pages 配備
 
-`app/` とは別の Cloudflare Pages プロジェクトに、静的な **CivicWorks ダッシュボード**（`gov/demo/`）だけを配備する。workflow は `.github/workflows/release-factory.yml`。`main` で `pr-checks` が成功したあと、同じコミットがそのまま配備される（`app/` の dev→本番パイプラインとは無関係）。
+`app/` とは別の Cloudflare Pages プロジェクトに、静的な **Gov factory ダッシュボード**（`gov/demo/`）だけを配備する。workflow は `.github/workflows/release-factory.yml`。`main` で `pr-checks` が成功したあと、同じコミットがそのまま配備される（`app/` の dev→本番パイプラインとは無関係）。
 
 | きっかけ | 動き |
 |---|---|
