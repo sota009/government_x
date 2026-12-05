@@ -1,14 +1,16 @@
-# 開発要求の正式な入口（#37）。この形で作られた Issue を factory/ が見つけて仕様化し、実装へ進める。
-# 欄の id・見出し・ラベルは intake/issue_form.py と対になっている。変えるときは両方を変える。
-name: 開発要求
-description: 作ってほしいものを書いて送信します。
-title: "[開発要求]"
+# The official entry for app requests (#37, English since #85). factory/ finds issues created in this
+# shape, turns them into a specification and implements them.
+# The field id, the field label and the labels are paired with intake/issue_form.py: change both together.
+# intake/issue_form.py also keeps reading the earlier Japanese field label (何を作ってほしいか).
+name: App request
+description: Describe what you want built and submit it.
+title: "[App request]"
 labels: ["target:app", "intake:request"]
 body:
   - type: textarea
     id: request
     attributes:
-      label: 何を作ってほしいか
-      description: 公開されます。資格情報や個人情報は書かないでください。
+      label: What should be built
+      description: This will be public. Do not include credentials or personal information.
     validations:
       required: true

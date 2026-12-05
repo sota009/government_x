@@ -13,6 +13,9 @@ GOAL = "達成したいこと"
 CONSTRAINTS = "仕様・制約"
 CRITERIA = "完了条件"
 REQUIRED_SECTIONS = (GOAL, CONSTRAINTS, CRITERIA)
+# The headings intake/formatter.py writes for an English request (#85). A body is read with one set:
+# the Japanese one whenever any of its headings is present, so every existing issue parses as before.
+SECTIONS_EN = ("Goal", "Specification and constraints", "Acceptance criteria")
 
 MAX_BODY_CHARS = 20_000
 MAX_CRITERIA = 30
@@ -40,6 +43,7 @@ class IssueSpec:
     goal: str
     constraints: str
     criteria: list
+    lang: str = "ja"  # "en" when the issue uses the English headings; decides the language of generated text
 
     def to_dict(self):
         return {
@@ -136,13 +140,16 @@ def parse_issue_body(body):
     if "\x00" in body:
         raise IssueFormatError("Issue 本文に NUL 文字があります")
     sections, duplicates = _split_sections(body.replace("\r\n", "\n"))
-    for name in REQUIRED_SECTIONS:
+    english = not any(name in sections for name in REQUIRED_SECTIONS) and any(name in sections for name in SECTIONS_EN)
+    goal, constraints, criteria = SECTIONS_EN if english else REQUIRED_SECTIONS
+    for name in (goal, constraints, criteria):
         if name in duplicates:
             raise IssueFormatError(f"「## {name}」が複数あります")
         if not sections.get(name):
             raise IssueFormatError(f"「## {name}」がないか空です")
     return IssueSpec(
-        goal=sections[GOAL],
-        constraints=sections[CONSTRAINTS],
-        criteria=parse_criteria(sections[CRITERIA]),
+        goal=sections[goal],
+        constraints=sections[constraints],
+        criteria=parse_criteria(sections[criteria]),
+        lang="en" if english else "ja",
     )

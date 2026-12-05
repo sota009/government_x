@@ -1,6 +1,7 @@
 import http.client
 import io
 import json
+import re
 import tempfile
 import threading
 import unittest
@@ -52,16 +53,19 @@ class ServerTest(unittest.TestCase):
     def test_binds_to_loopback_only(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
 
-    def test_page_is_japanese_and_self_contained(self):
+    def test_page_is_english_and_self_contained(self):
         status, html, headers = self.request("GET", "/")
         self.assertEqual(status, 200)
-        self.assertIn('<html lang="ja">', html)
-        self.assertIn("公開してよい内容です", html)
-        self.assertIn('<h1><label for="text">アプリへの要求</label></h1>', html)
-        self.assertEqual(html.count("要求"), 2)  # 題名と入力欄の見出しだけ。重ねた見出しや説明文は置かない
-        # Capability picker copy is English for demo judges; main form stays Japanese.
+        self.assertIn('<html lang="en">', html)
+        self.assertIn("This may be public", html)
+        self.assertIn('<h1><label for="text">App request</label></h1>', html)
+        self.assertEqual(html.count("App request"), 2)  # 題名と入力欄の見出しだけ。重ねた見出しや説明文は置かない
+        # 画面の文言はすべて英語（#85）。配る JS にも日本語の文言を残さない。
         self.assertIn('id="capPicker"', html)
-        self.assertIn('lang="en"', html)
+        japanese = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
+        self.assertIsNone(japanese.search(html))
+        for path in ("/static/app.js", "/static/motion-intake.js"):
+            self.assertIsNone(japanese.search(self.request("GET", path)[1]), path)
         for needed in ('<label for="text">', 'id="public_ok"', 'role="alert"', 'aria-live="polite"', 'id="create"',
                        'id="submit"', 'id="format"', 'id="morphIsland"', 'id="commandPalette"', 'id="fileDrop"'):
             self.assertIn(needed, html)

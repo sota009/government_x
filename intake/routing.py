@@ -46,6 +46,12 @@ PROMPT_RULES = """  - agent_api: 要求が「住民の個人AI・AIエージェ�
     - procedures: decision が "build" のとき、そのAIが申請する手続き。転入は "move-in"、出産・出生は "childbirth"、それ以外の手続きが1つでも含まれれば "other" も入れる。要求が対象から外した手続きは入れない。"build" 以外では空の配列。
 """
 
+PROMPT_RULES_EN = """  - agent_api: whether the request asks to build "a way for an external AI, such as a resident's personal AI or an AI agent, to file or submit administrative procedures through an API or MCP".
+    - decision: "build" if it clearly asks for that to be built. "none" if it does not. "unclear" if you cannot decide.
+      A page that only explains, introduces or guides people about APIs, MCP or personal AI, a question about them, a negation such as "no API needed" or "do not use", a form that people fill in on screen, and a screen that only fetches data from an external API and displays it are all "none".
+    - procedures: when decision is "build", the procedures that AI files. Moving in is "move-in", childbirth or birth registration is "childbirth", and add "other" if any other procedure is included. Leave out procedures the request excludes. An empty array unless decision is "build".
+"""
+
 MSG_UNCLEAR = (
     "個人のAIが API で手続きを申請する仕組みを求めているのかどうかを確定できませんでした。"
     "画面だけの要求として進めることはしません。作る場合は「個人のAIが API を使って転入（または出産）を申請できるようにする」のように"
@@ -230,10 +236,14 @@ def resolve(evidence: Evidence, decision: AgentApiDecision | None, explicit: Seq
     return (API_CAPABILITY,), build.procedures
 
 
-def render_procedures(procedures: Sequence[str]) -> list[str]:
+def render_procedures(procedures: Sequence[str], lang: str = "ja") -> list[str]:
     """Government capabilities の節に足す、サーバが組み立てる行（モデルの文は入らない）。"""
     ids = [p for p in PROCEDURES if p in procedures]
     if not ids:
         return []
+    if lang == "en":
+        listed = ", ".join(f"{p} (`{p}`)" for p in ids)
+        return [f"<!-- {PROCEDURES_MARKER_PREFIX}{','.join(ids)} -->",
+                f"- Procedures a personal AI files through the API: {listed}", ""]
     listed = "、".join(f"{PROCEDURE_LABELS[p]}（`{p}`）" for p in ids)
     return [f"<!-- {PROCEDURES_MARKER_PREFIX}{','.join(ids)} -->", f"- 個人のAIが API で申請する手続き: {listed}", ""]

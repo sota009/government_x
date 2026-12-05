@@ -162,7 +162,7 @@ class CliTest(CommandCase):
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "heartbeat.json")))
 
     def test_dry_run_shows_a_form_request_without_formatting_or_writing(self):
-        form = {"number": 9, "title": "[開発要求]", "body": form_body(), "state": "open", "url": "u", "is_pr": False,
+        form = {"number": 9, "title": "[App request]", "body": form_body(), "state": "open", "url": "u", "is_pr": False,
                 "labels": ["target:app", "intake:request"]}
         self.data["items"] = [dict(form, user="sota009"), dict(form, number=10, user="mallory")]
         self.save()

@@ -28,7 +28,8 @@ from functools import partial
 
 from ci import gate
 from intake.errors import IntakeError
-from intake.issue_form import parse_form_body
+from intake.issue_form import form_language, parse_form_body
+from intake.lang import localized
 from repair import render as repair_render
 from repair.loop import CiNotReady, HandoffNeeded, Repairer
 from repair.loop import Config as RepairConfig
@@ -255,6 +256,7 @@ class Coordinator:
                 return "parked", entry["parked"]
         if cfg.dry_run or self.form_intake is None:
             return ("would-normalize" if cfg.dry_run else "skipped"), ""
+        lang = form_language(body)  # an English request is answered in English (#85)
         try:
             request = parse_form_body(body)
             view = self.form_intake(n).prepare(request.text, True, list(request.capabilities))
@@ -265,8 +267,9 @@ class Coordinator:
                 if entry["fails"] < cfg.max_form_attempts:
                     self._later(entry)
                     return "retry", f"{entry['fails']}/{cfg.max_form_attempts} 回目の失敗: {exc.code}"
-                reason, exc = "formatter", IntakeError(exc.code, "整形を繰り返し試みましたが完了しませんでした。")
-            self.gh.comment(n, rules.form_park_comment(n, key, reason.replace("_", "-"), exc.message))
+                reason = "formatter"
+                exc = localized(IntakeError(exc.code, "整形を繰り返し試みましたが完了しませんでした。"), lang, "formatter")
+            self.gh.comment(n, rules.form_park_comment(n, key, reason.replace("_", "-"), exc.message, lang))
             entry["parked"] = "form-refused"
             return "parked", f"受け付けられない要求です: {exc.code}"
         # The formatter took a while. Look again before writing: the text may have been edited, the issue closed,
@@ -278,7 +281,7 @@ class Coordinator:
         spec = rules.spec_digest(view["body"])
         marker = rules.accept_marker(n, view["request_id"], spec)
         if not rules.has_marker(self.gh.issue_comments(n) if comments is None else comments, cfg.login, marker):
-            self.gh.comment(n, rules.accept_comment(n, view["request_id"], spec, request.text))
+            self.gh.comment(n, rules.accept_comment(n, view["request_id"], spec, request.text, view.get("lang", "ja")))
         self.gh.edit_issue(n, view["title"], view["body"])  # title and body only: labels and creator are not sent
         return "normalized", view["request_id"]
 

@@ -1,6 +1,6 @@
 # factory/ — 要求の受付からマージまでを、人の操作なしで進める常駐サービス
 
-GitHub の Issue フォーム「開発要求」（[New issue → 開発要求](https://github.com/sota009/government_x/issues/new?template=app-request.yml)、
+GitHub の Issue フォーム「App request」（[New issue → App request](https://github.com/sota009/government_x/issues/new?template=app-request.yml)、
 正式な入口）に要求を 1 回送信すると、仕様化、Claude Code による実装の PR、GitHub Actions の検査、
 Codex の独立レビュー、同じ PR の修復、マージ、Issue のクローズまでが自動で進みます。
 ローカルの受付フォーム（`intake/`）から作った Issue も、従来どおり同じ流れに乗ります。
@@ -88,13 +88,14 @@ GitHub のいまの状態だけから、対象ごとに 1 歩進めます。
 
 ### Issue フォームの開発要求（#37）
 
-フォーム（`.github/ISSUE_TEMPLATE/app-request.yml`）の欄は必須の「何を作ってほしいか」1 つで、
+フォーム（`.github/ISSUE_TEMPLATE/app-request.yml`）の欄は必須の「What should be built」1 つで、
 ラベル `target:app` と `intake:request` はテンプレートが付けます。開発要求として扱うのは、次をすべて満たすものだけです。
 
 - GitHub が記録した Issue の作成者が `o-shina` または `sota009`（`factory/rules.py` の `REQUESTERS`）。
   本文・コメント・題名に書かれたアカウント名や目印は判定に使わない
 - OPEN、Pull Request ではない、ラベル `target:app` と `intake:request` の両方があり、`target:factory` が無い
-- 本文が、フォームの作る形そのもの（1 行目が `### 何を作ってほしいか`、空行、その下に要求文）
+- 本文が、フォームの作る形そのもの（1 行目が `### What should be built`、空行、その下に要求文）。
+  #85 より前のフォームの 1 行目 `### 何を作ってほしいか` も同じに扱う
 
 GitHub の公開 REST API は、Issue がどのテンプレートから作られたかを返しません。そのため「フォームから来た」ことは
 上のラベルと本文の形で判定しています。許可された 2 人のどちらかが同じラベル・同じ形の Issue を手で作った場合は
@@ -153,6 +154,32 @@ GitHub の公開 REST API は、Issue がどのテンプレートから作られ
 
 止まった対象があっても、ほかの Issue と PR はそのまま進みます。止めた印は GitHub に残すので、
 `resilience/` はそれを手がかりに引き継げます（本文の修正、新しい修復依頼の Issue、ブランチへの push のどれでも再開します）。
+
+## フォームの英語化（#85）を常駐サービスへ反映する
+
+フォームの見出しは `main` に入った時点で英語（`### What should be built`）に変わります。常駐サービスは登録した
+クローンのコードで動き、`main` を自分では取り込まないので、次の順で反映します。
+
+1. #85 の PR を `main` にマージする。この時点から、新しい要求は英語の見出しで作られる。
+2. 更新前のサービスは、英語の見出しの Issue を「フォームの要求」とも「仕様」とも見なさず、何も書かない
+   （コメントも、止めた記録も残さない）。要求は OPEN のまま残る。日本語の見出しで出し済みの要求と、
+   すでに仕様になった Issue・開いている PR は、更新前のコードがそのまま処理を続ける。
+3. サービスが動いているクローン（または worktree）を更新して起動し直す。運用者が実行する。自動では行わない。
+
+   ```bash
+   cd <サービスが動いているクローン>
+   git fetch origin && git merge --ff-only origin/main      # detached の worktree なら git checkout --detach origin/main
+   python3 -m ci.bootstrap
+   .venv/bin/python -m factory once --dry-run --repo sota009/government_x   # 待っていた要求が would-normalize と出ること
+   # 起動し直す: LaunchAgent なら `.venv/bin/python -m factory install --repo sota009/government_x`（前の登録を置き換える）。
+   # `watch` を直接起動しているなら、いまの巡回が終わってから止めて、同じ引数で起動し直す。
+   ```
+
+4. 更新後の最初の巡回が、2 のあいだに出された要求を拾って仕様にする（対象は GitHub のいまの状態から決まるので、取りこぼさない）。
+
+更新後のコードは両方の見出し・両方の仕様の形を読むので、3 を先に済ませてから 1 をマージしても同じ結果になります
+（その順なら 2 の待ち時間がありません）。戻すときは、テンプレートの見出しを戻すだけで足ります（更新後のコードは日本語の見出しも読みます）。
+進捗ページ（`factory_portal/static/dashboard.js`）は別の変更で、英語の見出しを読むようになるまで英語の要求を一覧に出しません。
 
 ## 再起動・二重起動
 

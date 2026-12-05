@@ -5,7 +5,7 @@
 
 | パス | 内容 |
 | --- | --- |
-| `/` | 要求フォーム（必須の「アプリへの要求」1欄と送信ボタン。任意の「使う機能」は折りたたみ） |
+| `/` | 要求フォーム（必須の「App request」1欄と送信ボタン。任意の「Capabilities」は折りたたみ。文言は英語） |
 | `/dashboard/` | ファクトリーのモニター（`gov/demo/dashboard.html` の画面そのもの）に、実際のアプリ要求（`target:app` の Issue）を表示する。`/dashboard/?issue=57` はその要求を選んだ状態（共有できる URL） |
 | `/dashboard/detail/?issue=57` | 同じ要求の根拠を文章で並べたページ（モニターの「evidence」から開く） |
 | `/demo/` | デモ。`gov/demo/dashboard.html`（記録したサンプルの再生）を「デモ」と表示した枠の中に出す |
@@ -32,7 +32,7 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory /tmp/factory-portal
 
 ## フォームの動作
 
-「GitHubで送信」は、GitHub 公式の Issue フォームを、要求を入力済みの状態で開きます。
+「Submit on GitHub」は、GitHub 公式の Issue フォームを、要求を入力済みの状態で開きます。
 
 ```
 https://github.com/sota009/government_x/issues/new?template=app-request.yml&request=<要求>
@@ -42,7 +42,7 @@ https://github.com/sota009/government_x/issues/new?template=app-request.yml&requ
 - 要求の本文は加工しません。capabilities を選んだときだけ、カタログ（`/capabilities/catalog.json`）にある id を
   最終行に `Capabilities: id1,id2` として足します。選ばなければ行は付きません。
 - 入力は端末の `localStorage` に下書きとして残ります（送信後も消しません）。
-- 下書きに「使う機能」の選択があるときは、カタログを読み込むまで送信ボタンを止めます。4秒で読めなければ、
+- 下書きに「Capabilities」の選択があるときは、カタログを読み込むまで送信ボタンを止めます。4秒で読めなければ、
   選択なしで送信されることを表示し、再試行できます（下書きの選択は残します）。
 - URL が長すぎるときは、切り詰めずに「要求をコピー」と「GitHubのフォームを開く」を出します。
   上限は 6500 文字で、未ログイン時に経由する `github.com/login?return_to=…`（URL がもう一度エンコードされる）の長さで判定します。

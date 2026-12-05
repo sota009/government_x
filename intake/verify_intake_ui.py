@@ -111,19 +111,19 @@ def main() -> int:
         want = client.issues[0] if len(client.issues) == 1 else {"number": 0, "url": ""}
         link = page.locator("#result_link")
         shown = (page.locator("#result_text").inner_text().strip(), link.inner_text().strip(), link.get_attribute("href"))
-        if shown != ("作成しました", f"Issue #{want['number']}", want["url"]):
+        if shown != ("Created", f"Issue #{want['number']}", want["url"]):
             errors.append(f"result does not match the stand-in client's issue: {shown}")
         if page.locator("#preview").is_visible():
             errors.append("draft is still shown after the issue was created")
-        if page.locator("h1").inner_text().strip() != "アプリへの要求":
-            errors.append("heading is not アプリへの要求")
+        if page.locator("h1").inner_text().strip() != "App request":
+            errors.append("heading is not App request")
         page.locator("#submit").click()  # the same request again: no second issue, and it says so
-        page.locator("#result_text").filter(has_text="作成済み").wait_for(timeout=8000)  # the page's CSP forbids eval
+        page.locator("#result_text").filter(has_text="Already created").wait_for(timeout=8000)  # the page's CSP forbids eval
         if len(client.issues) != 1:
             errors.append(f"expected exactly one created issue, got {len(client.issues)}")
         page.keyboard.press("Control+k")
         page.locator("#cpPalRes li[data-cmd='tpl-form']").click()
-        if page.locator("#text").input_value() != "粗大ごみの収集を申し込めるフォームがほしい":
+        if page.locator("#text").input_value() != "A form to request bulky waste collection":
             errors.append("command palette template did not fill the request")
         browser.close()
 

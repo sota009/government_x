@@ -89,7 +89,31 @@ def pr_title(issue_number, title):
     return f"[factory] Issue #{issue_number}: {clean_title(title)}"
 
 
+_PR_TEXT = {
+    "ja": {
+        "intro": "このPRは factory runner がローカルで作成しました。「モデルの申告」は未検証の出力です。完了条件はレビューで確認してください。",
+        "issue": "## 実装Issue", "criteria": "## 完了条件（Issue #{n} の「完了条件」より）", "criterion": "完了条件",
+        "refs": "参照", "claim": "モデルの申告", "no_claim": "申告なし", "summary": "## 変更の要約（モデルの申告）",
+        "files": "## 変更ファイル（app/ のみ）", "service": "## 行政手続き API の宣言", "service_file": "`app/service.json`（version %d）: ",
+        "none": "なし", "tests": "## ローカル固定テスト", "result": "結果: 合格（{count} 項目、生成コードは実行していません）",
+        "not_run": "未実行（合格ではありません。同じ SHA の `factory-ci` が検査します）: ", "sep": "、", "run": "## 実行情報",
+    },
+    "en": {
+        "intro": "This pull request was created locally by the factory runner. \"Model's claim\" is unverified output. "
+                 "Check the acceptance criteria in review.",
+        "issue": "## Implementation issue", "criteria": "## Acceptance criteria (from \"Acceptance criteria\" of issue #{n})",
+        "criterion": "Acceptance criterion", "refs": "References", "claim": "Model's claim", "no_claim": "no claim",
+        "summary": "## Summary of changes (model's claim)", "files": "## Changed files (app/ only)",
+        "service": "## Administrative procedure API declaration", "service_file": "`app/service.json` (version %d): ",
+        "none": "none", "tests": "## Local fixed tests", "result": "Result: passed ({count} checks; generated code was not executed)",
+        "not_run": "Not run (not a pass; `factory-ci` checks them on the same SHA): ", "sep": ", ", "run": "## Run information",
+    },
+}
+
+
 def pr_body(issue, spec, output, plan, checks_run, meta):
+    """Text follows the language of the issue's headings (`spec.lang`); the markers and ids never change."""
+    t = _PR_TEXT["en" if getattr(spec, "lang", "ja") == "en" else "ja"]
     n = issue["number"]
     url = issue["url"]
     how = {}
@@ -98,21 +122,20 @@ def pr_body(issue, spec, output, plan, checks_run, meta):
     lines = [
         f"Closes #{n}",
         "",
-        "このPRは factory runner がローカルで作成しました。"
-        "「モデルの申告」は未検証の出力です。完了条件はレビューで確認してください。",
+        t["intro"],
         "",
-        "## 実装Issue",
+        t["issue"],
         f"- #{n} — {url}",
         "",
-        f"## 完了条件（Issue #{n} の「完了条件」より）",
+        t["criteria"].format(n=n),
     ]
     for c in spec.criteria:
-        lines.append(f"- [ ] **完了条件 {c.number}** ([#{n}]({url})): {inline(c.text)}")
+        lines.append(f"- [ ] **{t['criterion']} {c.number}** ([#{n}]({url})): {inline(c.text)}")
         if c.links:
-            lines.append("  - 参照: " + " ".join(inline(l, 120) for l in c.links[:5]))
-        lines.append(f"  - モデルの申告: {inline(how.get(c.number, '申告なし'))}")
-    lines += ["", "## 変更の要約（モデルの申告）", fenced(output.get("summary", "")), ""]
-    lines.append("## 変更ファイル（app/ のみ）")
+            lines.append(f"  - {t['refs']}: " + " ".join(inline(l, 120) for l in c.links[:5]))
+        lines.append(f"  - {t['claim']}: {inline(how.get(c.number, t['no_claim']))}")
+    lines += ["", t["summary"], fenced(output.get("summary", "")), ""]
+    lines.append(t["files"])
     files = []
     for path, data in plan:
         digest = hashlib.sha256(data).hexdigest()
@@ -120,21 +143,21 @@ def pr_body(issue, spec, output, plan, checks_run, meta):
         lines.append(f"- `{path}` — {len(data)} bytes, sha256 `{digest[:12]}`")
     service = meta.get("service")
     if service:  # validated by the host (runner/service_contract.py), not model text
-        lines += ["", "## 行政手続き API の宣言", "`app/service.json`（version %d）: " % service["version"]
+        lines += ["", t["service"], t["service_file"] % service["version"]
                   + " ".join(f"`{p}`" for p in service["procedures"])]
         for procedure, flow in (service.get("workflows") or {}).items():  # ids and enumerated names only; the title
             lines.append(f"- `{procedure}`: reuse " + " ".join(f"`{x}`" for x in flow["reuse"])  # is in the marker below
-                         + " / persist " + (" ".join(f"`{x}`" for x in flow["persist"]) or "なし"))
+                         + " / persist " + (" ".join(f"`{x}`" for x in flow["persist"]) or t["none"]))
     lines += [
         "",
-        "## ローカル固定テスト",
-        f"結果: 合格（{len(checks_run)} 項目、生成コードは実行していません）",
+        t["tests"],
+        t["result"].format(count=len(checks_run)),
         "",
         " ".join(f"`{c}`" for c in checks_run),
         "",
-        *([("未実行（合格ではありません。同じ SHA の `factory-ci` が検査します）: "
-            + "、".join(inline(item, 200) for item in meta["not_run"])), ""] if meta.get("not_run") else []),
-        "## 実行情報",
+        *([(t["not_run"] + t["sep"].join(inline(item, 200) for item in meta["not_run"])), ""]
+          if meta.get("not_run") else []),
+        t["run"],
         f"- run: `{meta['run_id']}`",
         f"- base: `{meta['base_sha']}`",
         f"- branch: `{meta['branch']}`",

@@ -114,7 +114,7 @@ class PortalFormTest(unittest.TestCase):
         got = node({"catalog": CATALOG, "catalogs": ["pending"], "storage": saved})
         self.assertTrue(got["whileLoading"]["submitDisabled"])
         self.assertEqual(got["whileLoading"]["opened"], [])
-        self.assertEqual(got["whileLoading"]["summary"], "使う機能（1）")
+        self.assertEqual(got["whileLoading"]["summary"], "Capabilities (1)")
         self.assertFalse(got["settled"]["submitDisabled"])
         self.assertEqual(request_field(got["opened"][0]), "下書き\n\nCapabilities: resident-prefill")
 
@@ -147,8 +147,8 @@ class PortalFormTest(unittest.TestCase):
     def test_picker_is_folded_and_counts_the_selection(self):
         got = node({"catalog": CATALOG, "text": "x", "check": ["identity-link", "resident-prefill"]})
         self.assertFalse(got["pickerOpen"])
-        self.assertEqual(got["settled"]["summary"], "使う機能")
-        self.assertEqual(got["final"]["summary"], "使う機能（2）")
+        self.assertEqual(got["settled"]["summary"], "Capabilities")
+        self.assertEqual(got["final"]["summary"], "Capabilities (2)")
 
     def test_draft_is_restored_and_kept_after_sending(self):
         saved = json.dumps({"text": "下書き", "capabilities": ["resident-prefill"]})

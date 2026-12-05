@@ -24,6 +24,7 @@ from .capabilities import (
 from .errors import IntakeError
 from .formatter import Formatted, marker_for, render_issue_body
 from .github_client import IssueRef
+from .lang import EN, JA, localized, request_language
 from .routing import API_CAPABILITY, read_evidence, refuse_early, resolve
 from .safety import (
     MAX_REQUEST_CHARS,
@@ -58,6 +59,14 @@ class IntakeService:
 
     # --- 1. 整形 -----------------------------------------------------------
     def prepare(self, text: object, public_ok: object, capabilities: object = None) -> dict:
+        """英語の要求（intake.lang）には、断りの文面も仕様も英語で返す。日本語の要求は従来どおり。"""
+        lang = request_language(text) if isinstance(text, str) else JA
+        try:
+            return self._prepare(text, public_ok, capabilities, lang)
+        except IntakeError as exc:
+            raise localized(exc, lang) from exc
+
+    def _prepare(self, text: object, public_ok: object, capabilities: object, lang: str) -> dict:
         if public_ok is not True:
             raise IntakeError("not_public", "公開してよい内容であることを確認し、チェックを入れてください。")
         if not isinstance(text, str):
@@ -99,6 +108,8 @@ class IntakeService:
                 }
                 if procedures:
                     record["procedures"] = list(procedures)
+                if lang == EN:  # 無い記録は日本語（この項目ができる前の記録を含む）
+                    record["lang"] = EN
                 self._store.put(request_id, record)
         return self._view(request_id, record, reused, catalog)
 
@@ -156,7 +167,9 @@ class IntakeService:
     def _issue_body(self, formatted: Formatted, request_id: str, record: dict, catalog: dict) -> str:
         cap_ids = tuple(record.get("capabilities") or ())
         procedures = tuple(record.get("procedures") or ())
-        return append_capabilities_to_body(render_issue_body(formatted, request_id), cap_ids, catalog, procedures)
+        lang = EN if record.get("lang") == EN else JA
+        return append_capabilities_to_body(render_issue_body(formatted, request_id, lang), cap_ids, catalog,
+                                           procedures, lang)
 
     def _view(self, request_id: str, record: dict, reused: bool, catalog: dict | None = None) -> dict:
         formatted = Formatted.from_dict(record["formatted"])
@@ -169,6 +182,7 @@ class IntakeService:
             "title": formatted.title,
             "sections": {"goal": list(formatted.goal), "spec": list(formatted.spec), "done": list(formatted.done)},
             "capabilities": cap_ids,
+            "lang": EN if record.get("lang") == EN else JA,
             "body": self._issue_body(formatted, request_id, record, catalog),
             "issue": None,
         }

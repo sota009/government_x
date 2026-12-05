@@ -18,12 +18,12 @@ from ci.common import SECRET_PATTERNS
 from factory_portal import build
 
 ROOT = build.default_root()
-FORM = """name: 開発要求
+FORM = """name: App request
 body:
   - type: textarea
     id: request
     attributes:
-      label: 何を作ってほしいか
+      label: What should be built
 """
 
 
@@ -112,7 +112,7 @@ class BuildTest(unittest.TestCase):
         self.assertLess(demo.index("<strong>デモ</strong>"), demo.index("<iframe"))
         self.assertNotIn("<script", demo)
         # The form leads to the live page by name; nothing links straight into the replay.
-        self.assertRegex(form, r'<a class="nav-link" href="/dashboard/">要求の進捗[^<]*</a>')
+        self.assertRegex(form, r'<a class="nav-link" href="/dashboard/">View request progress</a>')
         for page in (live, form):
             self.assertNotIn(build.DEMO, page)
 
@@ -192,9 +192,14 @@ class BuildTest(unittest.TestCase):
                                                 '<details class="panel" id="capPicker" hidden>')]
         self.assertEqual(order, sorted(order))
         self.assertNotRegex(html, r"<details[^>]*\sopen")
-        self.assertIn('<summary id="capSummary">使う機能</summary>', html)
+        self.assertIn('<summary id="capSummary">Capabilities</summary>', html)
         self.assertIn('role="group" aria-labelledby="capSummary"', html)
         self.assertNotIn("<p class=\"hint", html)
+        # Everything the visitor can see on the form is English (#85).
+        japanese = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff]")
+        self.assertIn('<html lang="en">', html)
+        for name in ("index.html", "404.html", "static/portal.js"):
+            self.assertIsNone(japanese.search((ROOT / "factory_portal/static" / name.split("/")[-1]).read_text(encoding="utf-8")), name)
         self.assertFalse(re.findall(r"/api/|localhost|127\.0\.0\.1|token", html, re.I))
         config = json.loads(config_js.split("=", 1)[1].rstrip(";\n"))
         self.assertEqual(config, build.portal_config())
@@ -268,7 +273,7 @@ class StaticServingTest(unittest.TestCase):
                     return res.read()
 
             try:
-                self.assertIn("アプリへの要求", get("/").decode("utf-8"))
+                self.assertIn("App request", get("/").decode("utf-8"))
                 self.assertEqual(get("/dashboard/"), (out / "dashboard/index.html").read_bytes())
                 self.assertEqual(get("/dashboard/index.html"), (out / "dashboard/index.html").read_bytes())
                 self.assertEqual(get("/dashboard/?issue=57"), (out / "dashboard/index.html").read_bytes())

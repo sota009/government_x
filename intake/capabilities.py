@@ -188,7 +188,8 @@ def _status_label(status: str) -> str:
     return "ready"
 
 
-def render_capabilities_section(ids: Sequence[str], catalog: Mapping, procedures: Sequence[str] = ()) -> str:
+def render_capabilities_section(ids: Sequence[str], catalog: Mapping, procedures: Sequence[str] = (),
+                                lang: str = "ja") -> str:
     if not ids:
         return ""
     index = capability_index(catalog)
@@ -211,12 +212,13 @@ def render_capabilities_section(ids: Sequence[str], catalog: Mapping, procedures
             csum = check.get("summary") or ""
             lines.append(f"  - Automatic check: {cname} — {csum}")
         lines.append("")
-    lines += render_procedures(procedures)
+    lines += render_procedures(procedures, lang)
     return "\n".join(lines).rstrip() + "\n"
 
 
-def append_capabilities_to_body(body: str, ids: Sequence[str], catalog: Mapping, procedures: Sequence[str] = ()) -> str:
-    section = render_capabilities_section(ids, catalog, procedures)
+def append_capabilities_to_body(body: str, ids: Sequence[str], catalog: Mapping, procedures: Sequence[str] = (),
+                                lang: str = "ja") -> str:
+    section = render_capabilities_section(ids, catalog, procedures, lang)
     if not section:
         return body
     marker_line = next((line for line in body.splitlines() if "intake-request-id:" in line), None)

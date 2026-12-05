@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="ja">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>アプリへの要求</title>
+<title>App request</title>
 <link rel="stylesheet" href="/static/app.css">
 <link rel="stylesheet" href="/static/portal.css">
 </head>
@@ -13,36 +13,36 @@
 <main class="main">
   <header class="topbar">
     <div class="topbar-intro">
-      <h1><label for="text">アプリへの要求</label></h1>
+      <h1><label for="text">App request</label></h1>
     </div>
-    <a class="nav-link" href="/dashboard/">要求の進捗を見る</a>
+    <a class="nav-link" href="/dashboard/">View request progress</a>
   </header>
 
   <form class="panel" id="requestForm">
     <textarea id="text" name="text" rows="10" maxlength="{{MAX_REQUEST_CHARS}}" required autofocus></textarea>
     <div class="bar actions">
-      <span class="origin">送信先: <a href="{{ISSUE_FORM_URL}}" target="_blank" rel="noopener noreferrer">github.com/{{REPO}}</a>（公開Issue）</span>
-      <button type="submit" id="submit" class="primary">GitHubで送信</button>
+      <span class="origin">Sends to: <a href="{{ISSUE_FORM_URL}}" target="_blank" rel="noopener noreferrer">github.com/{{REPO}}</a> (public issue)</span>
+      <button type="submit" id="submit" class="primary">Submit on GitHub</button>
     </div>
     <p id="capNotice" class="state" role="status" aria-live="polite" hidden>
-      <span>使う機能を読み込めません。選択なしで送信されます。</span>
-      <button type="button" id="capRetry" class="quiet">再試行</button>
+      <span>Capabilities could not be loaded. The request will be sent without them.</span>
+      <button type="button" id="capRetry" class="quiet">Retry</button>
     </p>
   </form>
 
   <section class="panel" id="tooLong" role="alert" hidden>
-    <p class="too-long-text">長いためGitHubのフォームへ自動入力できません。コピーして貼り付けてください。</p>
+    <p class="too-long-text">Too long to fill in the GitHub form automatically. Copy it and paste it there.</p>
     <div class="bar">
-      <button type="button" id="copy">要求をコピー</button>
-      <a id="openForm" href="{{ISSUE_FORM_URL}}" target="_blank" rel="noopener noreferrer">GitHubのフォームを開く</a>
+      <button type="button" id="copy">Copy request</button>
+      <a id="openForm" href="{{ISSUE_FORM_URL}}" target="_blank" rel="noopener noreferrer">Open the GitHub form</a>
     </div>
     <p id="copyState" class="state" role="status" aria-live="polite"></p>
-    <textarea id="copySource" rows="6" readonly hidden aria-label="コピーする内容"></textarea>
+    <textarea id="copySource" rows="6" readonly hidden aria-label="Text to copy"></textarea>
   </section>
 
   <details class="panel" id="capPicker" hidden>
-    <summary id="capSummary">使う機能</summary>
-    <div id="capList" class="cap-grid" role="group" aria-labelledby="capSummary" lang="en"></div>
+    <summary id="capSummary">Capabilities</summary>
+    <div id="capList" class="cap-grid" role="group" aria-labelledby="capSummary"></div>
   </details>
 </main>
 </div>
