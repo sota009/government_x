@@ -29,7 +29,6 @@ CONFIG = {
     "CF_PAGES_PROJECT": "example-demo",
     "DEMO_URL": DEMO,
     "CF_ACCESS_TEAM_DOMAIN": TEAM,
-    "DEMO_REQUIRED_CHECK": "factory-ci",
 }
 HOST = "example-demo.pages.dev"
 LOGIN = f"https://{TEAM}/cdn-cgi/access/login/example-demo.pages.dev?kid=x"
@@ -90,6 +89,12 @@ class GateTest(TempDirTest):
         for name, value in bad.items():
             with self.assertRaises(dd.GuardError, msg=name):
                 dd.gate({**CONFIG, name: value}, app)
+
+    def test_required_check_defaults_to_factory_ci(self):
+        self.assertEqual(dd.required_check({}), "factory-ci")
+        self.assertEqual(dd.required_check({"DEMO_REQUIRED_CHECK": ""}), "factory-ci")
+        self.assertEqual(dd.required_check({"DEMO_REQUIRED_CHECK": "renamed-ci"}), "renamed-ci")
+        self.assertNotIn("DEMO_REQUIRED_CHECK", dd.REQUIRED_VARS)
 
     def test_demo_url_must_be_plain_https_root(self):
         for url in (
@@ -180,6 +185,20 @@ class MergeTest(unittest.TestCase):
         with self.assertRaises(dd.GuardError):
             dd.verify_checks([self.run_()], "factory-ci", total=101)
 
+    def test_cli_uses_default_check_and_honours_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            (tmp / "pulls.json").write_text(json.dumps([self.pull()]))
+            (tmp / "checks.json").write_text(json.dumps({"check_runs": [self.run_("lint")]}))
+            argv = ["verify-merge", "--sha", SHA, "--pulls", str(tmp / "pulls.json"),
+                    "--checks", str(tmp / "checks.json")]
+            quiet = (contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()))
+            with mock.patch.dict(os.environ, {}, clear=True), quiet[0], quiet[1]:
+                self.assertEqual(dd.main(argv), 1)
+            with mock.patch.dict(os.environ, {"DEMO_REQUIRED_CHECK": "lint"}, clear=True), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(dd.main(argv), 0)
+
     def test_issue_references(self):
         self.assertEqual(dd.referenced_issues("Closes #5\nRefs #3, #4 and #5"), [5, 3, 4])
         self.assertEqual(dd.referenced_issues("fixes: #7"), [7])
@@ -192,8 +211,7 @@ class MergeTest(unittest.TestCase):
             (tmp / "pulls.json").write_text(json.dumps([self.pull(title="SECRET TITLE")]))
             checks = {"total_count": 1, "check_runs": [self.run_()]}
             (tmp / "checks.json").write_text(json.dumps(checks))
-            env = {"GITHUB_OUTPUT": str(tmp / "out"), "GITHUB_STEP_SUMMARY": str(tmp / "sum"),
-                   "DEMO_REQUIRED_CHECK": "factory-ci"}
+            env = {"GITHUB_OUTPUT": str(tmp / "out"), "GITHUB_STEP_SUMMARY": str(tmp / "sum")}
             argv = ["verify-merge", "--sha", SHA, "--pulls", str(tmp / "pulls.json")]
             with mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(dd.main(argv), 0)
@@ -221,9 +239,10 @@ class StageTest(TempDirTest):
         self.assertEqual(json.loads((dest / "demo-version.json").read_text()), {"sha": SHA})
 
     def rejects(self, files, expected):
-        app = make_app(self.tmp, {"index.html": "x", **files})
-        with self.assertRaises(dd.GuardError) as caught:
-            dd.check_static_tree(app)
+        with tempfile.TemporaryDirectory(dir=self.tmp) as root:
+            app = make_app(Path(root), {"index.html": "x", **files})
+            with self.assertRaises(dd.GuardError) as caught:
+                dd.check_static_tree(app)
         self.assertIn(expected, str(caught.exception))
 
     def test_rejects_dotfiles(self):
@@ -241,7 +260,14 @@ class StageTest(TempDirTest):
         for name in ("_worker.js", "_routes.json", "_headers", "_redirects"):
             with self.subTest(name):
                 self.rejects({name: "x"}, name)
+            with self.subTest(name + " nested"):
                 self.rejects({f"sub/{name}": "x"}, name)
+            with self.subTest(name + " as directory"):
+                self.rejects({f"{name}/index.js": "x"}, name)
+
+    def test_rejects_control_file_names_in_any_case(self):
+        # Separate from the lower-case cases: some file systems fold case.
+        self.rejects({"_Worker.JS": "x"}, "_Worker.JS")
 
     def test_rejects_reserved_version_file(self):
         self.rejects({"demo-version.json": "{}"}, "demo-version.json")

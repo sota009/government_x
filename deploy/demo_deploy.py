@@ -32,9 +32,15 @@ REQUIRED_VARS = (
     "CF_PAGES_PROJECT",
     "DEMO_URL",
     "CF_ACCESS_TEAM_DOMAIN",
-    "DEMO_REQUIRED_CHECK",
 )
+# The check that proves a pull request was verified: job "factory-ci" of the
+# regular CI workflow. DEMO_REQUIRED_CHECK overrides the name only if it changes.
+DEFAULT_REQUIRED_CHECK = "factory-ci"
 REQUIRED_CHECK_APP = "github-actions"
+
+
+def required_check(env) -> str:
+    return env.get("DEMO_REQUIRED_CHECK", "") or DEFAULT_REQUIRED_CHECK
 ENABLE_VAR = "DEMO_DEPLOY_ENABLED"
 VERSION_FILE = "demo-version.json"
 USER_AGENT = "demo-deploy-probe/1"
@@ -222,19 +228,20 @@ def check_static_tree(src: Path) -> list:
                 problems.append(f"{rel}: symlinks are not allowed")
             elif name.startswith("."):
                 problems.append(f"{rel}: dotfiles are not deployed")
+            elif name.lower() in FORBIDDEN_NAMES:
+                problems.append(f"{rel}: Pages control file or reserved name, static assets only")
             elif path.is_dir():
                 continue
             elif not path.is_file():
                 problems.append(f"{rel}: not a regular file")
-            elif name in FORBIDDEN_NAMES:
-                problems.append(f"{rel}: Pages control file or reserved name, static assets only")
             elif path.suffix.lower() not in ALLOWED_EXTENSIONS:
                 problems.append(f"{rel}: file type is not on the static allowlist")
             elif path.stat().st_size > MAX_FILE_BYTES:
                 problems.append(f"{rel}: larger than {MAX_FILE_BYTES} bytes")
             else:
                 files.append(rel)
-        dirs[:] = [d for d in dirs if not (root_path / d).is_symlink() and not d.startswith(".")]
+        dirs[:] = [d for d in dirs if not (root_path / d).is_symlink()
+                   and not d.startswith(".") and d.lower() not in FORBIDDEN_NAMES]
     if len(files) > MAX_FILES:
         problems.append(f"more than {MAX_FILES} files")
     if problems:
@@ -389,9 +396,7 @@ def cmd_verify_merge(args) -> None:
         emit_output(pr=pull["number"], head_sha=head)
         return
     data = json.loads(Path(args.checks).read_text(encoding="utf-8"))
-    required = os.environ.get("DEMO_REQUIRED_CHECK", "")
-    if not required:
-        raise GuardError("DEMO_REQUIRED_CHECK is not set")
+    required = required_check(os.environ)
     passed = verify_checks(data.get("check_runs", []), required, total=data.get("total_count"))
     issues = referenced_issues(f"{pull.get('title', '')}\n{pull.get('body') or ''}")
     issue_text = ", ".join(f"#{n}" for n in issues) or "(no issue reference in the PR)"

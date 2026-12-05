@@ -3,12 +3,23 @@
 `main` に検査済みでマージされた `app/` だけを、チームの Cloudflare Pages へ配備する。
 workflow は `.github/workflows/deploy-demo.yml`、判定は `deploy/demo_deploy.py`（標準ライブラリのみ）。
 
+## 最短の手順（管理者）
+
+1. Cloudflare：Pages のプロジェクトを Direct Upload で作る（production ブランチ `main`）。
+2. Cloudflare：Access のアプリケーションで `<ホスト>` と `*.<ホスト>` をチームメンバーだけに限定する。
+3. Cloudflare：API トークンを作る（Account / Cloudflare Pages / Edit だけ、対象アカウント1つ）。
+4. GitHub：Environment `demo` を作り、`main` のみに制限し、secret `CLOUDFLARE_API_TOKEN` を入れる。
+5. GitHub：リポジトリの variables に `CLOUDFLARE_ACCOUNT_ID` `CF_PAGES_PROJECT` `DEMO_URL` `CF_ACCESS_TEAM_DOMAIN` を入れる。
+6. 未ログインのブラウザで `DEMO_URL` がログイン画面になるのを見てから、variable `DEMO_DEPLOY_ENABLED` に `true` を入れる。
+
+これで全部。サービストークンによる内容の自動照合は任意で、なくても配備できる。詳細と完了の確認は下の節。
+
 ## 動き
 
 | 段階 | 内容 | 満たさないとき |
 |---|---|---|
 | 1. 待機の判定 | `app/index.html`、スイッチ `DEMO_DEPLOY_ENABLED`、必須の変数が揃っているか | **緑のまま待機**。Cloudflare には何も送らない |
-| 2. マージの確認 | 対象コミットが `main` へのマージ済み PR のマージコミットで、PR の head で必須チェック（名前と発行元 `github-actions` が一致）が success | 失敗。直接 push、無関係なチェックだけの success、必須チェックの skipped では配備しない |
+| 2. マージの確認 | 対象コミットが `main` へのマージ済み PR のマージコミットで、PR の head で必須チェック `factory-ci`（名前と発行元 `github-actions` が一致）が success | 失敗。直接 push、無関係なチェックだけの success、必須チェックの skipped では配備しない |
 | 3. 配備物の作成 | `app/` を空のディレクトリへ複製。静的ファイルの拡張子だけを許可 | 失敗。シンボリックリンク、ドットファイル、`_worker.js` `_routes.json` `_headers` `_redirects`、許可外の拡張子は拒否 |
 | 4. 配備前の確認 | デモ URL が未ログインでチームの Access ログインへ転送されるか | 失敗。**公開状態のプロジェクトには配備しない** |
 | 5. 配備 | `wrangler pages deploy`（版を固定）。既存のプロジェクトを名前で指定。作成はしない | 失敗 |
@@ -51,10 +62,11 @@ Environment **`demo`** を作る（Settings → Environments）。
 | `CF_PAGES_PROJECT` | Pages のプロジェクト名 |
 | `DEMO_URL` | `https://<プロジェクトのホスト>` |
 | `CF_ACCESS_TEAM_DOMAIN` | `<team>.cloudflareaccess.com` |
-| `DEMO_REQUIRED_CHECK` | 必須チェックの名前（検査 workflow の job 名。PR の Checks に出る表記どおり） |
 | `DEMO_DEPLOY_ENABLED` | `true`（**最後に入れる**。これが入るまで待機） |
 
-`main` のブランチ保護：PR 必須、`DEMO_REQUIRED_CHECK` と同じチェックを必須のステータスチェックにする、直接 push と force push を禁止。
+必須チェックの名前は既定で `factory-ci`（通常の CI の job、発行元 `github-actions`）。設定は不要。job 名を変えたときだけ、リポジトリの variable `DEMO_REQUIRED_CHECK` に新しい名前を入れる。
+
+ブランチ保護などリポジトリ側の追加設定は要らない。マージ済み PR であることと `factory-ci` の success は、配備のたびに workflow が自分で照合する。
 
 ### 完了の確認
 
@@ -71,7 +83,7 @@ Environment **`demo`** を作る（Settings → Environments）。
 |---|---|
 | `NOT behind Cloudflare Access` | サイトが公開されている。Access のアプリケーションの対象ホスト2つを直す。配備ごとの URL で出た場合は、その配備を Pages の画面から削除する |
 | `could not confirm Cloudflare Access` | `DEMO_URL` か `CF_ACCESS_TEAM_DOMAIN` の誤り、または Access が未設定 |
-| `required check ... did not run` / `not success` | `DEMO_REQUIRED_CHECK` の名前違い、または検査が通っていない PR |
+| `required check ... did not run` / `not success` | PR の head で `factory-ci` が success になっていない。job 名を変えた場合は `DEMO_REQUIRED_CHECK` を合わせる |
 | `is not the merge commit of a merged pull request` | `main` への直接 push。PR 経由でマージし直す |
 | `app is not deployable` | 列挙されたファイルを `app/` から除く |
 | wrangler の認証やプロジェクトの失敗 | トークンの権限、`CLOUDFLARE_ACCOUNT_ID`、`CF_PAGES_PROJECT` を確認 |
