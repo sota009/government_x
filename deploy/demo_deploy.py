@@ -67,6 +67,9 @@ ACCOUNT_ID = re.compile(r"^[0-9a-f]{32}$")
 PROJECT_NAME = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,56}[a-z0-9])?$")
 TEAM_DOMAIN = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.cloudflareaccess\.com$")
 SHA = re.compile(r"^[0-9a-f]{40}$")
+HOSTNAME = re.compile(
+    r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$"
+)
 PAGES_URL = re.compile(r"https://[a-z0-9-]+\.[a-z0-9-]+\.pages\.dev\b")
 
 
@@ -103,11 +106,25 @@ def validate_demo_url(url: str) -> urllib.parse.SplitResult:
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != "https":
         raise GuardError("DEMO_URL must start with https://")
-    if not parts.hostname or parts.username or parts.password or parts.port:
+    try:
+        port = parts.port
+    except ValueError:
+        raise GuardError("DEMO_URL has an invalid port") from None
+    if not parts.hostname or parts.username or parts.password or port:
         raise GuardError("DEMO_URL must be a plain https host without credentials or port")
+    if not HOSTNAME.match(parts.hostname):
+        raise GuardError("DEMO_URL must use a DNS host name (not an IP address or a bare name)")
     if parts.path not in ("", "/") or parts.query or parts.fragment:
         raise GuardError("DEMO_URL must be the site root (no path, query or fragment)")
     return parts
+
+
+def demo_host(url: str) -> str:
+    """Validate the demo URL and return its host name (never None)."""
+    host = validate_demo_url(url).hostname
+    if host is None:  # unreachable after validation; narrows the type
+        raise GuardError("DEMO_URL has no host")
+    return host
 
 
 def validate_config(env: dict) -> list:
@@ -328,7 +345,7 @@ def probe_content(url: str, sha: str, client_id: str, client_secret: str, allowe
     allowed_host is approved in advance next to the secret, and must be the demo
     host itself. Redirects are never followed, so the token is not forwarded.
     """
-    host = validate_demo_url(url).hostname
+    host = demo_host(url)
     if not allowed_host or host != allowed_host.strip().lower() or allowed_host != allowed_host.strip():
         raise GuardError(
             "the Access service token is only sent to the approved host; "
@@ -361,14 +378,16 @@ def probe_content(url: str, sha: str, client_id: str, client_secret: str, allowe
 
 def deployment_url(log_text: str, demo_url: str) -> str:
     """Pick the per-deployment *.pages.dev URL out of wrangler's output."""
-    production = validate_demo_url(demo_url).hostname
-    urls = []
+    production = demo_host(demo_url)
+    urls: list[str] = []
     for url in PAGES_URL.findall(log_text):
         host = urllib.parse.urlsplit(url).hostname
-        if host != production and url not in urls:
-            urls.append(url)
-    if production.endswith(".pages.dev"):
-        urls = [u for u in urls if urllib.parse.urlsplit(u).hostname.endswith("." + production)]
+        if host is None or host == production or url in urls:
+            continue
+        # On *.pages.dev only this project's own deployments are accepted.
+        if production.endswith(".pages.dev") and not host.endswith("." + production):
+            continue
+        urls.append(url)
     if len(urls) != 1:
         raise GuardError(f"expected exactly one deployment URL in the wrangler output, found {len(urls)}")
     return urls[0]

@@ -103,11 +103,20 @@ class GateTest(TempDirTest):
             "https://example-demo.pages.dev/path",
             "https://example-demo.pages.dev/?q=1",
             "ftp://example-demo.pages.dev",
+            "https://example-demo.pages.dev:notaport",
+            "https://192.0.2.10",
+            "https://[2001:db8::1]",
+            "https://localhost",
+            "https://bad_host.example",
+            "https://-bad.example",
+            "https://",
             "",
         ):
             with self.assertRaises(dd.GuardError, msg=url):
                 dd.validate_demo_url(url)
         dd.validate_demo_url(DEMO + "/")
+        self.assertEqual(dd.demo_host("https://Example-Demo.Pages.Dev/"), HOST)
+        self.assertEqual(dd.demo_host("https://demo.example.org"), "demo.example.org")
 
     def test_cli_gate_waiting_exits_zero_and_reports(self):
         out_file, summary = self.tmp / "out", self.tmp / "summary"
@@ -482,6 +491,10 @@ class DeploymentUrlTest(unittest.TestCase):
     def test_ignores_production_and_repeated_urls(self):
         log = self.LOG + "alias https://example-demo.pages.dev\n" + self.LOG
         self.assertEqual(dd.deployment_url(log, DEMO), "https://1a2b3c4d.example-demo.pages.dev")
+
+    def test_custom_domain_accepts_the_single_pages_url(self):
+        self.assertEqual(dd.deployment_url(self.LOG, "https://demo.example.org"),
+                         "https://1a2b3c4d.example-demo.pages.dev")
 
     def test_fails_when_missing_ambiguous_or_foreign(self):
         for log in (
