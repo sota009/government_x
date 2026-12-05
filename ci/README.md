@@ -56,6 +56,7 @@ ruff・mypy が入っていない、または版が `requirements-ci.txt` と違
 リポジトリの直下で、`.venv/bin/python`（上の準備で作ったもの）で実行します。終了コードは 0 が成功、1 が指摘あり。
 `python3 -m ci.checks app` は、ファイルを読むだけの部分（資格情報・開発メモへの参照・規約ファイルの整合と、`ci-site`）だけを実行します。
 ファクトリーがすべての候補にかける検査で、`all` の代わりにはなりません。
+`ci-unit` の gov パイプライン試験は、リポジトリ内で `ci.checks static` を再実行します（PyYAML・ruff・mypy が要る。`python3 -m ci.checks unit` が未インストール時は `ci/requirements-unit.txt` と `ci/requirements-ci.txt` を自動で入れます）。
 
 `ci-e2e` と `ci-site` は、対象（`intake/` と `runner/` の両方、または `app/`）がまだない間は `NOT RUN` と注記して成功します。
 両方そろった後に E2E がスキップされた場合は失敗します。
