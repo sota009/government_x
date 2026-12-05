@@ -636,6 +636,28 @@ class IssueEvidenceTest(SimulationCase):
         self.assertEqual([c["contains"] for c in self.world.info["prs"][1]["checks"]],
                          [["受付時間は9時から17時です。"], ["手続き"]])
 
+    def test_issue_body_with_crlf_line_endings_is_read_the_same(self):
+        for newline in ("\r\n", "\r"):
+            for issue in self.world.issues.values():
+                issue["body"] = issue["body"].replace("\r\n", "\n").replace("\n", newline)
+            self.assertEqual([c["contains"] for c in rl.issue_checks(self.world.issues[2], self.world.pulls[12])],
+                             [["受付時間は9時から17時です。"]])
+        self.assertIsNone(self.world.release())
+        self.assertEqual(self.world.outcome, "released")
+
+    def test_too_many_acceptance_lines_block_instead_of_dropping_some(self):
+        limit = rl.MAX_CHECKS_PER_PR
+        lines = [ACCEPT.format(f"確認する文言その{i}") for i in range(limit + 1)]
+        self.world.issue(2, *lines[:limit])
+        self.assertEqual(len(rl.issue_checks(self.world.issues[2], self.world.pulls[12])), limit)
+        self.world.issue(2, *lines)  # one issue over the limit
+        self.assert_blocked(self.world.release(), f"#12: no behaviour check: issue #2 has more than {limit}")
+        self.world.issue(2, *lines[:limit])  # two issues, each within the limit, together over it
+        self.world.issue(3, lines[limit])
+        self.world.pulls[12]["body"] = "Closes #2, #3"
+        self.assert_blocked(self.world.release(), f"#12: no behaviour check: its issues have more than {limit}")
+        self.assertEqual(self.world.wrangler_calls, [])
+
     def test_issue_written_by_the_intake_yields_exactly_its_verify_texts(self):
         from intake.formatter import render_issue_body, validate_formatted
 

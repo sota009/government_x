@@ -549,7 +549,8 @@ def issue_checks(issue: Mapping[str, Any], pull: Mapping[str, Any]) -> list[dict
     created, opened = str(issue.get("created_at") or ""), str(pull.get("created_at") or "")
     if not created or not opened or created >= opened:
         raise GuardError("was not written before the pull request")
-    parts = ACCEPTANCE_HEADING.split(issue.get("body") or "", maxsplit=1)
+    body = (issue.get("body") or "").replace("\r\n", "\n").replace("\r", "\n")  # GitHub may store CRLF
+    parts = ACCEPTANCE_HEADING.split(body, maxsplit=1)
     section = re.split(r"(?m)^#{1,2}\s", parts[1])[0] if len(parts) == 2 else ""
     texts: list[str] = []
     for line in section.splitlines():
@@ -559,8 +560,10 @@ def issue_checks(issue: Mapping[str, Any], pull: Mapping[str, Any]) -> list[dict
     if not texts:
         raise GuardError("has no verifiable acceptance line under '## 完了条件' "
                          "(expected: トップページのHTMLに「...」がそのまま書かれ、画面に表示される)")
+    if len(texts) > MAX_CHECKS_PER_PR:  # never drop a condition: all of them or none
+        raise GuardError(f"has more than {MAX_CHECKS_PER_PR} acceptance lines")
     return [_valid_check({"name": f"完了条件「{text}」"[:120], "path": "/", "contains": [text]},
-                         f"issue #{issue.get('number')}") for text in texts[:MAX_CHECKS_PER_PR]]
+                         f"issue #{issue.get('number')}") for text in texts]
 
 
 def resolve_checks(repo: Repo, checks_dir: Path, pull: Mapping[str, Any]) -> tuple[list[dict], str]:
@@ -586,7 +589,10 @@ def resolve_checks(repo: Repo, checks_dir: Path, pull: Mapping[str, Any]) -> tup
         except GuardError as error:
             raise GuardError(f"no behaviour check: issue #{issue_number} {error}") from None
         checks += [check for check in found if check not in checks]
-    return checks[:MAX_CHECKS_PER_PR], "issue " + ", ".join(f"#{n}" for n in issues)
+    if len(checks) > MAX_CHECKS_PER_PR:
+        raise GuardError(f"no behaviour check: its issues have more than {MAX_CHECKS_PER_PR} acceptance lines "
+                         "together; none is dropped")
+    return checks, "issue " + ", ".join(f"#{n}" for n in issues)
 
 
 def check_own_checks(declared: Mapping[int, list[dict]]) -> None:
