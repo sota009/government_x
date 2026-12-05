@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>開発要求の受付</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<main>
+  <header>
+    <p class="eyebrow">ローカル受付</p>
+    <h1>開発要求から実装Issueを作る</h1>
+    <p class="lead">作りたいものを書くと、Claude Code が「達成したいこと」「仕様・制約」「完了条件」に整形します。内容を確かめてから GitHub Issue にします。</p>
+    <p id="mode" class="badge" hidden></p>
+  </header>
+
+  <section class="notice" aria-label="入力してよい内容">
+    <strong>公開してよい開発要求だけを入力してください。</strong>
+    パスワード・APIキーなどの資格情報、個人情報、社外に出せない情報は書かないでください。作成される Issue は公開される前提で扱います。
+  </section>
+
+  <section class="card" aria-labelledby="step1">
+    <h2 id="step1"><span class="step">1</span>開発要求を書く</h2>
+    <label for="text" class="sr">開発要求</label>
+    <textarea id="text" rows="8" maxlength="4000" placeholder="例：架空の商店街の夏祭りを紹介する静的サイトを作りたい。"></textarea>
+    <div class="row between">
+      <button type="button" id="sample" class="link">サンプルを入れる</button>
+      <span id="count" class="muted">0 / 4000</span>
+    </div>
+    <label class="check"><input type="checkbox" id="public_ok"> 公開してよい内容で、資格情報や個人情報を含まないことを確認しました</label>
+    <div class="row">
+      <button type="button" id="format" class="primary">仕様に整形する</button>
+      <span id="format_state" class="muted" role="status" aria-live="polite"></span>
+    </div>
+  </section>
+
+  <section class="card" id="preview" aria-labelledby="step2" hidden>
+    <h2 id="step2"><span class="step">2</span>整形結果を確かめる</h2>
+    <p id="dup_format" class="info" hidden>同じ要求を受付済みのため、前回の整形結果を表示しています。</p>
+    <h3 id="p_title" class="issue-title"></h3>
+    <h4>達成したいこと</h4><ul id="p_goal"></ul>
+    <h4>仕様・制約</h4><ul id="p_spec"></ul>
+    <h4>完了条件</h4><ul id="p_done" class="checks"></ul>
+    <div class="row">
+      <button type="button" id="create" class="primary">この内容で GitHub Issue を作成</button>
+      <span id="create_state" class="muted" role="status" aria-live="polite"></span>
+    </div>
+    <p class="muted small">内容を直したいときは、上の開発要求を書き直してもう一度整形してください。</p>
+  </section>
+
+  <section class="card done" id="result" aria-labelledby="step3" hidden>
+    <h2 id="step3"><span class="step">3</span><span id="result_head">Issue を作成しました</span></h2>
+    <p id="result_text"></p>
+    <p><a id="result_link" target="_blank" rel="noopener noreferrer" hidden></a></p>
+  </section>
+
+  <p id="error" class="error" role="alert" hidden></p>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>
