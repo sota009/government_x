@@ -52,13 +52,14 @@ class ServerTest(unittest.TestCase):
     def test_binds_to_loopback_only(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
 
-    def test_page_is_japanese_and_self_contained(self):
+    def test_page_is_english_and_self_contained(self):
         status, html, headers = self.request("GET", "/")
         self.assertEqual(status, 200)
-        self.assertIn('<html lang="ja">', html)
-        self.assertIn("公開してよい内容です", html)
+        self.assertIn('<html lang="en">', html)
+        self.assertIn("Safe to publish on a public issue tracker", html)
+        self.assertIn("Development request", html)
         for needed in ('<label for="text">', 'id="public_ok"', 'role="alert"', 'aria-live="polite"', 'id="create"',
-                       'id="submit"', 'id="format"'):
+                       'id="submit"', 'id="format"', 'id="morphIsland"', 'id="commandPalette"', 'id="fileDrop"'):
             self.assertIn(needed, html)
         # 作成後に出すのは状態とリンクだけ: 結果は下書きの表示（article）の外にある
         self.assertLess(html.index("</article>"), html.index('id="result"'))
@@ -66,7 +67,7 @@ class ServerTest(unittest.TestCase):
         self.assertNotIn("https://", html)  # 外部の資源を読み込まない
         self.assertIn("default-src 'none'", headers["Content-Security-Policy"])
         self.assertEqual(headers["Cache-Control"], "no-store")
-        for path in ("/static/app.js", "/static/app.css"):
+        for path in ("/static/app.js", "/static/app.css", "/static/motion-intake.js"):
             self.assertEqual(self.request("GET", path)[0], 200)
         for path in ("/static/../config.py", "/config.py", "/.state/requests", "/static/app.js/../../server.py"):
             self.assertEqual(self.request("GET", path)[0], 404)
