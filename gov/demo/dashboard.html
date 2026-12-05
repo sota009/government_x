@@ -151,6 +151,9 @@ h1 {
   gap: 12px;
   margin-bottom: 24px;
 }
+@media (max-width: 960px) {
+  .meter-card { grid-column: span 2; }
+}
 .stat {
   background: var(--card);
   border: 1px solid var(--hairline);
@@ -424,22 +427,298 @@ tr.pass td { background: rgba(236, 253, 243, 0.4); }
 td.status.pass { color: var(--pass); font-weight: 500; }
 td.status.fail { color: var(--fail); font-weight: 500; }
 
-.slot {
-  border: 1px dashed rgba(23, 23, 23, 0.18);
-  border-radius: 10px;
+.top-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+}
+
+/* Thinking sphere (sidebar) */
+.sphere-wrap {
+  margin-top: 8px;
   padding: 12px;
-  color: var(--muted);
+  border-radius: var(--radius-card);
+  background: #171717;
+  border: 1px solid rgba(237, 237, 237, 0.08);
+}
+.sphere-wrap p {
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-family: var(--mono);
+  color: #a1a1a6;
+}
+.sphere-canvas {
+  display: block;
+  width: 100%;
+  height: 120px;
+  color: #ededed;
+  border-radius: 8px;
+}
+.sphere-fallback {
+  margin: 0;
+  font-size: 12px;
+  color: #a1a1a6;
+}
+
+/* Morph island */
+.cp-island {
+  position: relative;
+  width: 148px;
+  height: 32px;
+  background: var(--raised);
+  border: 1px solid var(--hairline);
+  overflow: hidden;
+  transition: background 280ms var(--ease);
+  flex: 0 0 auto;
+}
+.cp-island[data-mode="fail"] { background: var(--fail-soft); }
+.cp-island[data-mode="pass"] { background: var(--pass-soft); }
+.cp-island[data-mode="run"] { background: #eff6ff; }
+.cp-island-inner {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms var(--ease);
+  font-size: 12px;
+}
+.cp-island-inner.on {
+  opacity: 1;
+  pointer-events: auto;
+}
+.cp-island-compact { font-family: var(--mono); }
+.cp-island-wide {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+}
+.cp-island-label { color: var(--muted); font-size: 11px; }
+.cp-island-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--muted);
+  flex: 0 0 auto;
+}
+.cp-island-dot.pass { background: var(--pass); }
+.cp-island-dot.fail { background: var(--fail); }
+.cp-island-dot.run { background: var(--accent); }
+.cp-island-dot.idle { background: var(--muted); }
+
+/* Storage meter */
+.meter-card {
+  grid-column: span 2;
+  min-height: 108px;
+}
+.meter-head {
+  margin: 0;
   font-size: 12px;
   font-family: var(--mono);
-  background: repeating-linear-gradient(
-    -45deg,
-    transparent,
-    transparent 6px,
-    rgba(23, 23, 23, 0.02) 6px,
-    rgba(23, 23, 23, 0.02) 12px
-  );
+  color: var(--muted);
 }
-.slot strong { color: var(--secondary); font-weight: 500; }
+.meter-total {
+  margin: 8px 0 0;
+  font-size: 28px;
+  font-weight: 500;
+  font-family: var(--mono);
+  line-height: 1;
+}
+.meter-unit {
+  margin-left: 6px;
+  font-size: 13px;
+  color: var(--secondary);
+  font-weight: 400;
+}
+.meter-bar {
+  position: relative;
+  height: 12px;
+  margin-top: 12px;
+  border-radius: 999px;
+  background: var(--raised);
+  overflow: hidden;
+}
+.meter-seg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 12px;
+  border-radius: 999px;
+  display: block;
+}
+.meter-seg[data-gate="G1"] { background: #2563eb; }
+.meter-seg[data-gate="G2"] { background: #7c3aed; }
+.meter-seg[data-gate="G3"] { background: #525252; }
+.meter-seg[data-gate="G4"] { background: #16a34a; }
+.meter-legend {
+  display: flex;
+  gap: 12px;
+  margin-top: 8px;
+  font-size: 11px;
+  font-family: var(--mono);
+  color: var(--muted);
+}
+.meter-legend .lg {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+
+/* File drop */
+.cp-drop-zone {
+  display: block;
+  width: 100%;
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  background: var(--raised);
+  text-align: center;
+  cursor: pointer;
+}
+.cp-drop-zone:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.cp-drop-core {
+  position: relative;
+  width: 52px;
+  height: 52px;
+  margin: 0 auto 10px;
+  border-radius: 999px;
+  background: var(--card);
+  display: grid;
+  place-items: center;
+  font-family: var(--mono);
+  font-weight: 500;
+}
+.cp-drop-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+.cp-drop-ring .trk { fill: none; stroke: var(--hairline); stroke-width: 3; }
+.cp-drop-ring .arc { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; }
+.cp-drop-title {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+}
+.cp-drop-sub {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  font-family: var(--mono);
+}
+.cp-drop.done .cp-drop-title { color: var(--pass); }
+
+/* Command palette */
+.cp-pal-wrap { position: relative; }
+.cp-pal {
+  position: relative;
+  height: 36px;
+  border-radius: 18px;
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  overflow: hidden;
+}
+.cp-pal-trig {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--secondary);
+  font-size: 13px;
+}
+.cp-pal-trig kbd {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--muted);
+}
+.cp-pal-box {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 300px;
+  opacity: 0;
+  pointer-events: none;
+}
+.cp-pal-box.on { pointer-events: auto; }
+.cp-pal-q {
+  display: flex;
+  align-items: center;
+  height: 44px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+.cp-pal-q input {
+  flex: 1;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+}
+.cp-pal-res {
+  position: relative;
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  max-height: 220px;
+}
+.cp-pal-res li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--secondary);
+  cursor: pointer;
+}
+.cp-pal-res li kbd {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+.cp-pal-hl {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--raised);
+  pointer-events: none;
+}
+tr.hl td { box-shadow: inset 0 0 0 2px var(--accent); }
 
 #error {
   margin-bottom: 16px;
@@ -482,26 +761,30 @@ td.status.fail { color: var(--fail); font-weight: 500; }
       <button type="button" data-filter="gates"><span class="dot"></span>Gates</button>
       <button type="button" data-filter="deploy"><span class="dot"></span>Deploy</button>
     </nav>
-    <p class="nav-label">Pro slots</p>
-    <div class="slot" data-motion-slot="thinking-sphere" data-motion-tier="pro" style="margin-top:8px">
-      <strong>thinking-sphere</strong><br>Free stub: agent steps. Swap Thinking sphere / Goo thinking when pasted.
-    </div>
-    <div class="slot" data-motion-slot="morph-island" data-motion-tier="pro" style="margin-top:8px">
-      <strong>morph-island</strong><br>Status island placeholder.
+    <p class="nav-label">Factory</p>
+    <div class="sphere-wrap" data-motion-component="thinking-sphere">
+      <p>Thinking sphere · running</p>
+      <canvas class="sphere-canvas" id="thinkingSphere" width="240" height="240"></canvas>
     </div>
   </aside>
 
   <main class="main">
     <div class="top">
-      <div>
-        <h1>Factory run</h1>
-        <p class="meta" id="meta">Loading sample-log.jsonl</p>
+      <div class="top-row">
+        <div id="morphIsland" data-motion-component="morph-island" aria-live="polite"></div>
+        <div>
+          <h1>Factory run</h1>
+          <p class="meta" id="meta">Loading sample-log.jsonl</p>
+        </div>
       </div>
-      <div class="seg" id="seg" role="tablist" aria-label="Event filter">
+      <div class="top-row">
+        <div class="cp-pal-wrap" id="commandPalette" data-motion-component="command-palette"></div>
+        <div class="seg" id="seg" role="tablist" aria-label="Event filter">
         <span class="hl" id="segHl"></span>
         <button type="button" role="tab" data-filter="all" class="on">All</button>
         <button type="button" role="tab" data-filter="gates">Gates</button>
         <button type="button" role="tab" data-filter="deploy">Deploy</button>
+        </div>
       </div>
     </div>
 
@@ -524,11 +807,7 @@ td.status.fail { color: var(--fail); font-weight: 500; }
           <p class="big" id="statRepairs">0</p>
           <span class="delta up">F1 + F2 self-repair</span>
         </article>
-        <article class="stat" data-motion-slot="storage-meter" data-motion-tier="pro">
-          <p class="lab">Gate pass rate</p>
-          <p class="big" id="statPassRate">0%</p>
-          <span class="delta">free stub · swap Storage meter</span>
-        </article>
+        <article class="stat meter-card" id="storageMeter" data-motion-component="storage-meter"></article>
       </div>
 
       <div class="steps" aria-label="Factory pipeline">
@@ -543,17 +822,12 @@ td.status.fail { color: var(--fail); font-weight: 500; }
           <h2>Gov gates</h2>
           <p class="hint">Checkbox list / ink-stamp signature</p>
           <div id="gateList"></div>
-          <div class="slot" data-motion-slot="file-drop" data-motion-tier="pro" style="margin-top:16px">
-            <strong>file-drop</strong> · paystub upload demo slot
-          </div>
+          <div id="fileDrop" data-motion-component="file-drop"></div>
         </section>
         <section class="panel">
           <h2>Repair feed</h2>
           <p class="hint">Notification stack look · fail then pass</p>
           <div class="notes" id="notes"></div>
-          <div class="slot" data-motion-slot="command-palette" data-motion-tier="pro" style="margin-top:16px">
-            <strong>command-palette</strong> · caseworker jump slot
-          </div>
         </section>
       </div>
 
@@ -584,6 +858,7 @@ td.status.fail { color: var(--fail); font-weight: 500; }
   </main>
 </div>
 
+<script src="./motion-widgets.js"></script>
 <script>
 const LOG_URL = "./sample-log.jsonl";
 const GATE_META = {
@@ -731,14 +1006,9 @@ function renderStats(events) {
   const repairs = new Set(
     events.filter((e) => String(e.actor).startsWith("repair:")).map((e) => e.task_id)
   ).size;
-  const gateResults = events.filter((e) => e.event === "gate_result");
-  const passes = gateResults.filter((e) => e.status === "pass").length;
-  const rate = gateResults.length ? Math.round((passes / gateResults.length) * 100) : 0;
-
   odometer("statTasks", tasks);
   odometer("statFails", fails);
   odometer("statRepairs", repairs);
-  document.getElementById("statPassRate").textContent = rate + "%";
 }
 
 function odometer(id, value) {
@@ -811,6 +1081,42 @@ function renderNotes(events) {
   }
 }
 
+function highlightTimeline({ taskId, gate, failOnly }) {
+  const body = document.getElementById("timeline");
+  [...body.querySelectorAll("tr")].forEach((tr) => tr.classList.remove("hl"));
+  let target = null;
+  for (const tr of body.querySelectorAll("tr")) {
+    const cells = tr.querySelectorAll("td");
+    if (cells.length < 4) continue;
+    const tid = cells[1].textContent;
+    const g = cells[3].textContent;
+    const st = cells[6]?.textContent || "";
+    if (taskId && tid !== taskId) continue;
+    if (gate && g !== gate) continue;
+    if (failOnly && st !== "fail") continue;
+    target = tr;
+    if (failOnly) break;
+  }
+  if (target) {
+    target.classList.add("hl");
+    target.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+}
+
+function handlePaletteCommand(cmd) {
+  if (cmd === "view-all") setFilter("all");
+  else if (cmd === "view-gates") setFilter("gates");
+  else if (cmd === "view-deploy") setFilter("deploy");
+  else if (cmd.startsWith("task_")) {
+    setFilter("all");
+    highlightTimeline({ taskId: cmd });
+  } else if (cmd.startsWith("gate-")) {
+    const gate = cmd.replace("gate-", "");
+    setFilter("gates");
+    highlightTimeline({ gate, failOnly: true });
+  }
+}
+
 function renderTimeline() {
   const body = document.getElementById("timeline");
   body.innerHTML = "";
@@ -861,6 +1167,9 @@ function render(events) {
   renderDeploy(events);
   renderTimeline();
   moveSeg();
+  if (window.MotionDashboard) {
+    MotionDashboard.updateFromLog(events, { afterUpdate: () => {} });
+  }
 }
 
 function showError(err, usedFallback) {
@@ -876,6 +1185,17 @@ async function boot() {
     btn.addEventListener("click", () => setFilter(btn.dataset.filter));
   });
   window.addEventListener("resize", moveSeg);
+
+  if (window.MotionDashboard) {
+    MotionDashboard.init({
+      thinkingSphereId: "thinkingSphere",
+      morphIslandId: "morphIsland",
+      storageMeterId: "storageMeter",
+      fileDropId: "fileDrop",
+      commandPaletteId: "commandPalette",
+      onCommand: handlePaletteCommand,
+    });
+  }
 
   try {
     const res = await fetch(LOG_URL, { cache: "no-store" });

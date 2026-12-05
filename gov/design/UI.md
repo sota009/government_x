@@ -38,29 +38,23 @@ Credit for the polish pass: [unslop](https://github.com/heydamir/unslop) by Dami
 | Gate / tool confirm | Tool approval | Kokonut UI | `npx shadcn@latest add @kokonutui/ai-tool-approval` |
 | Task plan | Task list | SmoothUI | `npx smoothui-cli add ai-task-list` |
 
-The factory dashboard at `gov/demo/dashboard.html` ports these looks into one static file. Match that shell when you build the ClearPath app.
+The factory dashboard at `gov/demo/dashboard.html` loads `./motion-widgets.js` and ports free + Pro Motion into one static file. Match that shell when you build the ClearPath app.
 
-## Pro swap slots (allowed; paste later)
+## DesignBookmark Pro (integrated on factory dashboard)
 
-Sota has DesignBookmark Pro. Agents cannot log in. Leave slots so Pro components can replace free stubs when prompts or code are pasted.
+Pro Motion behaviors are ported in `gov/demo/motion-widgets.js` (vanilla IIFE, shared spring loop). Spring stiffness and damping match the official Motion components. **Do not commit** vendor “Copy for Codex” prompt files or full Pro HTML dumps to the repo.
 
-| Slot id | Pro component | Intended use |
+| `data-motion-component` | Pro source | Role on scoreboard |
 | --- | --- | --- |
-| `thinking-sphere` / `goo-thinking` | Thinking sphere, Goo thinking | Agent working state |
-| `command-palette` | Command palette | Caseworker jump / command |
-| `morph-island` | Morph island | Live case or gate status |
-| `file-drop` | File drop | Synthetic paystub upload demo |
-| `storage-meter` | Storage meter | Gate pass rate meter |
+| `thinking-sphere` | [Thinking sphere](https://designbookmark.com/motion/thinking-sphere) | Factory **running** when any task has an open attempt |
+| `morph-island` | [Morph island](https://designbookmark.com/motion/morph-island) | Live **gate red/green** pill (fail / run / pass) |
+| `storage-meter` | [Storage meter](https://designbookmark.com/motion/storage-meter) | **Gate pass ratio** bar (G1–G4 segments + %) |
+| `file-drop` | [File drop](https://designbookmark.com/motion/file-drop) | **Fixture bundle** upload demo (YAML/JSON; no server upload) |
+| `command-palette` | [Command palette](https://designbookmark.com/motion/command-palette) | **Jump** to view filter, task row, or failed gate (⌘K) |
 
-In markup, mark the mount point:
+Mount points live in `gov/demo/dashboard.html`. After the JSONL loads, `MotionDashboard.updateFromLog(events)` drives sphere, island, and meter from gate results.
 
-```html
-<div data-motion-slot="storage-meter" data-motion-tier="pro">
-  <!-- free stub: odometer pass rate; swap Pro Storage meter here -->
-</div>
-```
-
-Do not invent Pro source. Wait for a pasted prompt or code block, then swap the stub body only.
+**Skipped:** Goo thinking (redundant with compact thinking sphere for this demo).
 
 ## Unslop checklist (must pass before ship)
 
