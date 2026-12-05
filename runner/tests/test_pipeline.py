@@ -14,7 +14,7 @@ from runner.github import GitHubError
 from runner.gitops import Git
 from runner.pipeline import Runner, load_state, manual_release
 
-from helpers import (
+from runner.tests.helpers import (
     ISSUE_BODY,
     StubGenerator,
     TempDirMixin,

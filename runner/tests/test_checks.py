@@ -4,7 +4,7 @@ import unittest
 from runner.checks import run_fixed_checks
 from runner.safe_write import validate_plan, write_plan
 
-from helpers import TempDirMixin, demo_output
+from runner.tests.helpers import TempDirMixin, demo_output
 
 GOOD_HTML = """<!doctype html>
 <html lang="ja"><head><meta charset="utf-8">

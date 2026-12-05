@@ -14,7 +14,7 @@ from runner.generator import (
 )
 from runner.issue_spec import parse_issue_body
 
-from helpers import ISSUE_BODY, TempDirMixin
+from runner.tests.helpers import ISSUE_BODY, TempDirMixin
 
 OUTPUT = {"summary": "s", "files": [{"path": "app/index.html", "content": "x"}],
           "criteria": [{"number": 1, "how": "h"}]}

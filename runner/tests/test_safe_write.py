@@ -5,7 +5,7 @@ import unittest
 from runner.errors import UnsafeOutput
 from runner.safe_write import audit_tree, validate_path, validate_plan, write_plan
 
-from helpers import TempDirMixin
+from runner.tests.helpers import TempDirMixin
 
 
 def f(path, content="x"):

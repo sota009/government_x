@@ -3,7 +3,7 @@ import unittest
 from runner.errors import IssueFormatError
 from runner.issue_spec import parse_criteria, parse_issue_body
 
-from helpers import ISSUE_BODY
+from runner.tests.helpers import ISSUE_BODY
 
 
 class ParseIssueTest(unittest.TestCase):
