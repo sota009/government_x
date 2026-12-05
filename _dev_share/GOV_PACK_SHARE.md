@@ -1,0 +1,81 @@
+# ⚠️ TEMPORARY — 開発中の共有メモ（提出物ではない）
+
+> このファイルとフォルダ `_dev_share/` は開発中の参照用です。**提出前に削除**してください。
+> 提出物・README・デモ・ファクトリーのプロンプトからは参照しないこと。
+
+最終更新: 2026-12-05 13:35 JST（聡汰側）
+
+---
+
+## 1. 役割分担
+
+| 担当 | 作るもの |
+|---|---|
+| チームメイト（main） | **ファクトリー本体**（依頼 → 計画 → 実装 → テスト → 検知と自動修復のループ） |
+| 聡汰側（branch `gov-pack`、`gov/` 以下のみ） | **行政向けパック**：本体に差し込む指示、生成アプリが守る契約、ゲート、ドメイン知識、仕込みの失敗、デモとダッシュボード |
+| 生成されるアプリ | ファクトリーの出力。例：ワンスオンリーの手続きアプリ（市民の AI エージェント向けの MCP 窓口も**アプリが**持つ） |
+
+前提：ファクトリーを運用するのは、行政から委託された会社。行政への説明責任（説明責任の記録と、見せる相手ごとの伏せ方）までパックで担保する。
+
+## 2. 本体との接続点（ここだけ合わせてほしい）
+
+1. **指示の差し込み**：行政向けの依頼のとき、`gov/factory/instructions.md`（planner / worker / reviewer の各節）を各エージェントのプロンプトに入れる。
+2. **生成アプリの契約**：生成アプリはルートに `gov-manifest.json` を出す（スキーマは `gov/contracts/gov-manifest.schema.json`、記入例は `gov/contracts/examples/once-only-app.gov-manifest.json`）。ログは `<app>/logs/*.jsonl`、インシデントの記録は `<app>/accountability/*.json`。
+3. **ゲートの実行**：ビルドとテストの後に
+   `python3 gov/gates/run_all.py --profile gov/profile/gov_baseline.yaml --target <生成アプリのディレクトリ>`
+   → 1行ずつの JSON `{ts, type:"gate_result", gate, status, findings}` を出す。1つでも fail があれば、修復ループに戻す（findings をそのまま修復エージェントに渡す）。
+   単体なら `cd gov/gates && python3 -m gate <gate_id> --target <dir>`（終了コード 0 で pass、1 で fail）。
+4. **ログの形式**（ダッシュボード用）：`gov/demo/README.md` に JSONL の形式あり。本体のログがこれに近いと、ダッシュボードがそのまま使える。合わないところは変換を1枚かませれば済む。
+5. **説明責任の記録**：検知と修復が起きるたびに `gov/contracts/accountability-record.schema.json` の形で1件出す。公開用と行政用は `gov/accountability/redact.py --audience public|agency` で伏せ字にかける（作成中）。
+
+## 3. ゲート（行政向けの検査）
+
+| ID | 何を見るか | 状態 |
+|---|---|---|
+| G1 pii_leak | ログや出力に SSN などの個人情報が出ていないか | ✅ |
+| G2 hidden_oracle | 隠しの正解データ（作業エージェントには読めない）と受給資格の判定が一致するか | ✅ |
+| G3 consent_scope | 同意の範囲を超えてデータを取得していないか | ✅ |
+| G4 audit | 監査ログが揃っていて、FTI が入っていないか | ✅ |
+| G5 a11y | WCAG 2.1 AA | 任意・未実装 |
+| G6 reuse_provenance | 再利用データに出どころと鮮度があり、古ければ確認し直しているか | ✅ |
+| G7 purpose_limitation | 同意した目的の外（手続き A の同意で B に使う、取り消し後に使う）での利用がないか | ✅ |
+| G8 agent_interface | アプリの MCP 窓口で、書き込みの前に本人の確認があり、権限が最小になっているか | ✅ |
+| G9 accountability | 説明責任の記録が揃っているか、公開版に個人情報や小さな件数が漏れていないか | 作成中 |
+
+テスト：`cd gov/gates && bash run_tests.sh`（G1〜G8 と、利用パターン23件の通し確認が全部通る）。
+
+## 4. 仕込みの失敗（デモで赤から緑になる流れ）
+
+| ID | 失敗 | 見つけるゲート |
+|---|---|---|
+| F1 | SSN をログに出す | G1 |
+| F2 | 世帯人数を無視して判定する | G2 |
+| F3 | 古いデータや未確認のデータを、確認し直さずに再利用する | G6 |
+| F4 | 手続き A 用の同意で、データを手続き B に使う | G7 |
+| F5 | AI が本人の確認なしに提出する、または権限の外で動く | G8 |
+| F6 | 制度改定（FY2027 の上限額、**架空の数字**）で判定が狂う | G2（＋説明責任の記録） |
+| F7 | 公開レポートに案件番号や小さな件数が漏れる | G9 |
+
+作業指示は `gov/tasks/`。
+
+## 5. ドメイン知識（汎用性の証明）
+
+- SNAP FY2026 の総所得上限：`gov/rules/snap_fy2026.yaml`（USDA FNS の実際の値）、フィクスチャ：`gov/fixtures/{dev,hidden}`
+- Medicaid の成人拡大（貧困線の 138%）：`gov/programs/medicaid/`（ASPE 2026 の値。州ごとの丸め方は未確認）
+- 手続きと窓口をまたぐ再利用の利用パターン：`gov/fixtures/reuse/`
+- サンプルの依頼文：`gov/requests/once-only-benefits.md`（メイン）、`gov/requests/certificate-request.md`（別種のアプリでも同じパックが使えることを示す）
+- 行政の共通ルール：`gov/profile/gov_baseline.yaml`（GOV-001〜012、法令の根拠つき。未確認のものは `unverified: true`）、伏せ方のルール：`gov/profile/disclosure_policy.yaml`
+
+## 6. デモとダッシュボード
+
+- `cd gov/demo && python3 -m http.server 8765` → http://127.0.0.1:8765/dashboard.html
+- ファクトリー製品の型（実行の一覧、計画から公開までの流れ、作業ボード、ログ）に、行政向けの画面を足している：規制の対応表、市民の手続きの流れ図、同意の記録と MCP 窓口、manifest の表示、監査に出せる証拠パック。「説明責任」の画面（委託会社の内部、行政、一般公開の切り替え）は作成中。
+- 台本は `gov/demo/script.md`（約2分）、ピッチは `gov/demo/pitch.md`。
+- Motion（DesignBookmark Pro）の部品を使用。有料の中身そのものはリポジトリに入れていない。
+
+## 7. 未確認・すり合わせたいこと
+
+- 本体のログ形式と、ゲートを呼ぶタイミング（どの段階の後に run_all を回すか）
+- 本体が生成したアプリのディレクトリ構成（`gov-manifest.json` と `logs/` をどこに出すか）
+- 本体で実アプリを生成しての、G1〜G9 の通し実行（まだ一度もやっていない）
+- `gov-pack` → main のマージ：本体が一通り動いてから、聡汰の OK を取って行う
