@@ -3,7 +3,7 @@
 > このファイルとフォルダ `_dev_share/` は開発中の参照用です。**提出前に削除**してください。
 > 提出物・README・デモ・ファクトリーのプロンプトからは参照しないこと。
 
-最終更新: 2026-12-05 14:06 JST（聡汰側 / Dev Lead が随時更新）
+最終更新: 2026-12-05 14:08 JST（聡汰側 / Dev Lead が随時更新）
 
 ---
 
@@ -44,7 +44,14 @@ manifest の場所（ビルド結果の JSON の中に埋め込まれていて�
 
 ### 2.2 チームメイトのコアの構成（13:57 に聡汰から共有）
 - プロンプトを主に使うのは「仕様作成（spec）」「開発（develop）」「レビュー（review）」の3工程 → `inject --stage spec|develop|review` で、それぞれの工程にルールを足す。
-- 開発環境＝開発用の git ブランチ（14:05 に訂正）。そのブランチでアプリレベルのテストを行い、合格したものを本番ブランチにマージする → ブランチを指定して検査する `promote-check --repo <path> --ref <開発ブランチ>` と、本番ブランチへの PR で止める GitHub Actions のひな形 `gov/adapter/ci/github-actions/gov-promotion-gate.yml` に作り直している（作業中）。以下は URL で検査する、補助としての方法： `check --url <開発環境の URL>` と `promote-check`（本番に進めるかどうかの判定。不合格なら止めて、説明用の記録の下書きを自動で出す）で対応する ✅（`8aebf7f`）。
+- 開発環境＝開発用の git ブランチ（14:05 に訂正）。そのブランチでアプリレベルのテストを行い、合格したものを本番ブランチにマージする → 対応済み ✅（`ce242dd`）
+```bash
+python3 -m gov.adapter promote-check --repo <path> --ref <開発ブランチか sha> [--base main] [--app-dir apps/generated] [--config adapter.yaml] [--sarif-out gov-gate.sarif] [--draft-out draft.json]
+#   git archive で一時フォルダに展開して検査する。呼び出し元の作業中のファイルには触れない
+#   終了コード：0 は本番に進めてよい、1 は止める、2 は設定の誤り
+```
+  CI：再利用できる workflow `gov/adapter/ci/github-actions/gov-promotion-gate.yml` と、呼び出し方の例 `caller-example.yml`。本番ブランチへの PR で検査を回し、止めるときはジョブを失敗させる（必須チェックにできる）。指摘文はジョブのサマリーに、判定の JSON と説明用の記録の下書きは artifact に残る。ブランチ名は入力で変えられて、何も指定しなければ dev から main。
+  以下は URL で検査する、補助としての方法： `check --url <開発環境の URL>` と `promote-check`（本番に進めるかどうかの判定。不合格なら止めて、説明用の記録の下書きを自動で出す）で対応する ✅（`8aebf7f`）。
 ```bash
 python3 -m gov.adapter inject --stage spec|develop|review          # plan→spec、build/repair→develop も可
 python3 -m gov.adapter check --url <開発環境の URL> [--config adapter.yaml]   # 認証は環境変数だけ（例：GOV_DEV_AUTH）
@@ -113,7 +120,7 @@ manifest は既定で `/.well-known/gov-manifest.json` から取る。ログの 
 
 | 時刻 (JST) | 内容 | 状態 |
 |---|---|---|
-| 14:05〜 | 開発環境がブランチだと分かったので、promote-check をブランチ指定に変え、本番ブランチへの PR で止める CI のひな形を作る | 作業中 |
+| 14:07 | promote-check をブランチ指定（--repo / --ref）に変え、本番ブランチへの PR で止める GitHub Actions のひな形を追加（`ce242dd`） | ✅ |
 | 13:59 | 変換の層をコアの構成に合わせた：spec / develop / review の工程名、開発環境の URL への検査、本番に進めるかどうかの判定（`8aebf7f`） | ✅ |
 | 13:41 | ダッシュボードの作り直し：専用ページをやめて、その場で開く Explain パネルと ⌘K にした。UI を英語に統一（`b534908`） | ✅ |
 | 13:39 | 変換の層のテストを広げ、全ゲート（G1〜G4、G6〜G9）が3種類の出力で同じ判定になることを確認（`eb2e1a9`） | ✅ |
