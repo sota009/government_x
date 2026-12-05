@@ -26,6 +26,7 @@ import time
 from dataclasses import dataclass
 from functools import partial
 
+from ci import gate
 from intake.errors import IntakeError
 from intake.issue_form import parse_form_body
 from repair import render as repair_render
@@ -79,7 +80,7 @@ class Outcome:
 
 
 class State:
-    """{"<kind>:<number>": {key, parked, next_try, errors, fails, checked}}.
+    """{"<kind>:<number>": {key, parked, next_try, errors, fails, checked, gate}}.
 
     `key` is what the entry is about (issue body digest, PR head SHA). When it
     changes, the entry starts over: an edited issue or a new commit is retried."""
@@ -131,8 +132,11 @@ class State:
 
 
 class Coordinator:
-    def __init__(self, cfg, gh, generator, state, log=print, clock=time.time, sleep=time.sleep, form_intake=None):
+    def __init__(self, cfg, gh, generator, state, log=print, clock=time.time, sleep=time.sleep, form_intake=None,
+                 gate_revision=None):
         self.cfg, self.gh, self.generator, self.state = cfg, gh, generator, state
+        # Which local checks this process judges candidates with: read once, like the code itself.
+        self.gate_revision = gate.revision() if gate_revision is None else gate_revision
         self.log, self.clock, self.sleep = log, clock, sleep
         # issue number -> the intake service for that one form request (intake.issue_form.form_service).
         # Only called when a request is actually turned into a spec: never in a dry run.
@@ -282,6 +286,10 @@ class Coordinator:
     def _issue(self, issue):
         cfg, n = self.cfg, issue["number"]
         entry = self.state.entry("issue", n, rules.digest(issue.get("body")))
+        if entry.get("parked") == "runner-exhausted" and entry.get("gate") != self.gate_revision:
+            # Given up on under other local checks than these: GitHub's record decides again, once per revision.
+            entry.update(gate=self.gate_revision, fails=0, checked=False)
+            del entry["parked"]
         held = self._held(entry)
         if held:
             return held
@@ -301,9 +309,14 @@ class Coordinator:
             return "parked", f"PR #{pr['number']} はマージされずに閉じられています（ブランチを消すとやり直します）"
         if not entry.get("checked"):  # after a restart, GitHub tells whether this body was already given up on
             entry["checked"] = True
-            marker = rules.park_marker(n, entry["key"])
-            if any(c.get("user") == cfg.login and marker in (c.get("body") or "") for c in self.gh.issue_comments(n)):
-                entry["parked"] = "runner-exhausted"
+            verdict = rules.runner_park(self.gh.issue_comments(n), cfg.login, n, entry["key"], self.gate_revision)
+            if verdict == "retry" and cfg.dry_run:
+                return "would-retry", f"ローカル検査が変わりました（版 {self.gate_revision}）"
+            if verdict == "retry":  # said on the issue first, so the same revision never reopens it a second time
+                self.gh.comment(n, rules.gate_retry_comment(n, entry["key"], self.gate_revision,
+                                                            cfg.max_runner_attempts))
+            elif verdict:
+                entry["parked"], entry["gate"] = "runner-exhausted", self.gate_revision
                 return "parked", entry["parked"]
         if cfg.dry_run:
             return "would-implement", branch
@@ -316,8 +329,9 @@ class Coordinator:
         except FactoryFailure as exc:  # the runner released its claim and said why on the issue
             entry["fails"] = entry.get("fails", 0) + 1
             if entry["fails"] >= cfg.max_runner_attempts:
-                self.gh.comment(n, rules.park_comment(n, entry["key"], entry["fails"]))
-                entry["parked"] = "runner-exhausted"
+                by_checks = self.gate_revision if exc.phase == "test" else ""
+                self.gh.comment(n, rules.park_comment(n, entry["key"], entry["fails"], by_checks))
+                entry["parked"], entry["gate"] = "runner-exhausted", self.gate_revision
                 return "parked", f"実装の試行が上限に達しました: {exc}"
             self._later(entry)
             return "retry", f"{entry['fails']}/{cfg.max_runner_attempts} 回目の失敗: {exc}"

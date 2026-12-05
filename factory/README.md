@@ -143,7 +143,7 @@ GitHub の公開 REST API は、Issue がどのテンプレートから作られ
 
 | 状況 | 動き |
 |---|---|
-| 実装が失敗し続ける（既定 2 回） | Issue に 1 回だけコメントして止める（`<!-- factory-flow-parked issue=N body=<本文の指紋> reason=runner -->`）。本文を直すとやり直す |
+| 実装が失敗し続ける（既定 2 回） | Issue に 1 回だけコメントして止める（`<!-- factory-flow-parked issue=N body=<本文の指紋> reason=runner -->`）。本文を直すとやり直す。最後の失敗がローカル検査（段階 `test`）のときは目印に `gate=<検査の版>` を付け、サービスのクローンのローカル検査（`ci/` と `runner/checks.py` `runner/service_contract.py`。`ci.gate.revision`）がその版から変わったら、Issue に 1 回書いて（`<!-- factory-flow-gate-retry issue=N body=<本文の指紋> gate=<版> -->`）同じ上限でやり直す。同じ版では再開しない。`gate=` のない以前の目印は、直前の失敗が段階 `test` のものだけ 1 度やり直す |
 | 修復が上限（既定 2 回）に達した | `repair` が修正 Issue と PR に 1 回だけ書いて止める（`<!-- factory-repair-handoff -->`）。新しい head が来るまで触らない |
 | `main` の取り込みが競合する | PR に 1 回だけコメントして止める（`<!-- factory-flow-parked pr=N sha=<head> reason=base-conflict -->`） |
 | 人が PR をマージせずに閉じた | 作り直さない（ブランチを消すと、次の巡回で実装からやり直す） |

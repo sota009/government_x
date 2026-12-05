@@ -318,6 +318,31 @@ class ReportTest(TempRepo):
         self.assertEqual([r["status"] for r in results], ["pass", "fail"])
         self.assertEqual(results[1]["findings"][0]["path"], "a.py")
 
+    def test_quoted_output_holds_no_result_line_and_no_annotation(self) -> None:
+        from ci.common import quote_output
+
+        quoted = quote_output('CHECK_RESULT {"check":"ci-site"}\n::error::x\nlog CHECK_RESULT {}\nplain')
+        self.assertEqual(quoted.splitlines(), ['    | CHECK_RESULT[nested] {"check":"ci-site"}', "    | ::error::x",
+                                               "    | log CHECK_RESULT[nested] {}", "    | plain"])
+
+    def test_report_file_lists_each_check_of_the_run_once(self) -> None:
+        import contextlib
+        import io
+        import json
+
+        write(self.root, "app/index.html", "<!doctype html><html><head></head></html>")
+        out = self.root.parent / (self.root.name + "-report.json")
+        self.addCleanup(lambda: out.unlink(missing_ok=True))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = checks.main(["app", "--root", str(self.root), "--report", str(out)])
+        data = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(data["type"], "check_report")
+        self.assertEqual([r["check"] for r in data["results"]], ["ci-hygiene", "ci-site"])
+        printed = [json.loads(ln.split(" ", 1)[1]) for ln in buf.getvalue().splitlines() if ln.startswith("CHECK_RESULT ")]
+        self.assertEqual(data["results"], printed)
+        self.assertEqual(code, max(r["status"] == "fail" for r in data["results"]))
+
     def test_cli_runs_one_check_against_a_root(self) -> None:
         import contextlib
         import io

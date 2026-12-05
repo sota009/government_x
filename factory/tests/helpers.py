@@ -279,6 +279,7 @@ class FlowCase(TempDirMixin, unittest.TestCase):
         self.formatter = Formatter()
         self.clock = Clock()
         self.logs = []
+        self.gate_revision = "1" * 12  # ci.gate.revision of the checkout the service runs from
 
     def coordinator(self, state="flow", **over):
         """A new one each time = the service was restarted. Another `state` = another machine."""
@@ -286,7 +287,7 @@ class FlowCase(TempDirMixin, unittest.TestCase):
                        runner_state_dir=os.path.join(self.tmp, state + "-runner"), node="", **over)
         intake_dir = os.path.join(self.tmp, state, "form-intake")
         return Coordinator(cfg, self.hub, self.model, State(os.path.join(self.tmp, state)), log=self.logs.append,
-                           clock=self.clock, sleep=self.clock.sleep,
+                           clock=self.clock, sleep=self.clock.sleep, gate_revision=self.gate_revision,
                            form_intake=lambda number: form_service(self.formatter, intake_dir, REPO, number))
 
     def tick(self, **over):

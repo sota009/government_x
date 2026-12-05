@@ -6,15 +6,22 @@ on every candidate, and not a substitute for `all`.
 
 Exit code 0 = pass, 1 = findings, 2 = usage error. Each check prints one
 `CHECK_RESULT {json}` line so a repair loop can consume the outcome.
+
+`--report FILE` also writes the outcomes of this run to FILE, once, after the last
+check: {"type": "check_report", "results": [...]}. Only this process writes it; the
+tests the checks start never learn the path. ci.gate reads its verdict from there,
+because standard output also carries what those tests print.
 """
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import sys
 from pathlib import Path
 
 from . import site_check, static_check, suites
-from .common import report, repo_root
+from .common import report, repo_root, summarize
 
 CHECKS = {
     "static": ("ci-static", lambda root: static_check.run(root)),
@@ -29,6 +36,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python3 -m ci.checks", description=__doc__)
     parser.add_argument("check", choices=[*CHECKS, "all", "app"])
     parser.add_argument("--root", type=Path, default=repo_root())
+    parser.add_argument("--report", type=Path, help="write the outcomes of this run to this file as JSON")
     args = parser.parse_args(argv)
     root = args.root.resolve()
     if args.check == "app":
@@ -36,9 +44,15 @@ def main(argv: list[str] | None = None) -> int:
     else:
         selected = [CHECKS[name] for name in (CHECKS if args.check == "all" else [args.check])]
     worst = 0
+    results = []
     for check_name, fn in selected:
         findings, notes = fn(root)
         worst = max(worst, report(check_name, findings, notes))
+        results.append(summarize(check_name, findings, notes))
+    if args.report:
+        tmp = args.report.with_name(args.report.name + ".tmp")
+        tmp.write_text(json.dumps({"type": "check_report", "results": results}, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, args.report)
     return worst
 
 
