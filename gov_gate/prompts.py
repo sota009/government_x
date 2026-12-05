@@ -39,7 +39,9 @@ def _runtime_lines(procedures: Any) -> list[str]:
         f"`{APP_DIR}/service.json` で起動し、ランタイム自身が書いた監査記録を行政パックのゲートに渡す。"
         "アプリは動作の記録（ログ、イベント一覧、同意や受付の結果）を証拠として出力しない。出力しても検査は読まない。",
         f"- `{APP_DIR}/{profile()['manifest']}` の宣言は、ランタイムの実際と一致させる。"
-        "\"consents\" は手続きごとに {\"id\", \"purpose\", \"fields\"} を 1 件ずつ。purpose と fields はランタイムの値: "
+        "\"consents\" は手続きごとに {\"id\", \"purpose\", \"fields\"} を 1 件ずつ。purpose は下の値。"
+        f"fields には、その手続きについて `{APP_DIR}/service.json` の \"reuse\" に書いた範囲をすべて含める"
+        "（ランタイムは宣言された範囲を使う。下の fields は書ける範囲の全部）: "
         + json.dumps(consents, ensure_ascii=False),
         "- \"agent_interface\" は {\"protocol\": \"mcp\", \"tools\": [...]}。tools は {\"name\", \"writes\", \"scopes\", "
         "\"requires_human_confirmation\"}。住民本人の確認が必要なツール（writes と requires_human_confirmation を true、"

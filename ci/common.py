@@ -81,6 +81,28 @@ def read_text(path: Path, limit: int = 2_000_000) -> str | None:
     return data.decode("utf-8", "replace")
 
 
+RESULT_MARK = "CHECK_RESULT "
+NESTED_MARK = "CHECK_RESULT[nested] "
+
+
+def quote_output(text: str) -> str:
+    """Output of a child process, for the log only: no line of it can be read as a result or an annotation.
+
+    The tests of the checks print results of their own (failing examples included). Quoted, such a line
+    neither starts with the result mark nor contains it, and no line starts a workflow command."""
+    return "\n".join("    | " + line.replace(RESULT_MARK, NESTED_MARK) for line in text.splitlines())
+
+
+def summarize(check: str, findings: list[Finding], notes: list[str] | None = None) -> dict[str, object]:
+    """The outcome of one check as data: what `report` prints and what `ci.checks --report` writes."""
+    errors = sum(f.level == "error" for f in findings)
+    return {
+        "type": "check_result", "check": check, "status": "fail" if errors else "pass",
+        "errors": errors, "warnings": len(findings) - errors,
+        "findings": [asdict(f) for f in findings][:200], "notes": notes or [],
+    }
+
+
 def report(check: str, findings: list[Finding], notes: list[str] | None = None) -> int:
     """Print findings (GitHub annotations when on Actions) and return an exit code."""
     errors = [f for f in findings if f.level == "error"]
@@ -94,14 +116,10 @@ def report(check: str, findings: list[Finding], notes: list[str] | None = None) 
             loc = (f"file={f.path}" + (f",line={f.line}" if f.line else "")) if f.path else ""
             msg = f"{f.rule}: {f.message}".replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
             print(f"::{kind} {loc}::{msg}" if loc else f"::{kind}::{msg}")
-    status = "fail" if errors else "pass"
-    summary = {
-        "type": "check_result", "check": check, "status": status,
-        "errors": len(errors), "warnings": len(findings) - len(errors),
-        "findings": [asdict(f) for f in findings][:200], "notes": notes or [],
-    }
+    summary = summarize(check, findings, notes)
+    status = summary["status"]
     # One machine-readable line per check for the repair loop / log scrapers.
-    print("CHECK_RESULT " + json.dumps(summary, ensure_ascii=False, sort_keys=True))
+    print(RESULT_MARK + json.dumps(summary, ensure_ascii=False, sort_keys=True))
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if step_summary:
         with open(step_summary, "a", encoding="utf-8") as fh:

@@ -39,6 +39,21 @@ ROOT = Path(__file__).resolve().parents[2]
 BRANCH = "factory/issue-7"
 FULL = '{"version":1,"procedures":["move-in","childbirth"]}'
 MARKER = "<!-- intake-capabilities-v1:{} -->"
+# Fictional workflows of a generated app (version 2), inside the runtime's limits.
+FLOWS = {
+    "move-in": {"title": "転入の届出", "reuse": ["identity", "address"], "persist": ["current_address", "address_since"]},
+    "childbirth": {"title": "出生の届出と児童手当", "reuse": ["identity", "address", "household"],
+                   "persist": ["household_members"]},
+}
+
+
+def v2(*procedures, **changes):
+    """A version 2 declaration as a generated app writes it; `move_in={...}` / `childbirth={...}` change a workflow."""
+    flows = {p: {**FLOWS[p], **changes.get(p.replace("-", "_"), {})} for p in procedures}
+    return json.dumps({"version": 2, "procedures": list(procedures), "workflows": flows}, ensure_ascii=False)
+
+
+V2 = v2("move-in", "childbirth")
 PROCEDURES = "<!-- intake-agent-procedures-v1:{} -->"
 
 # (text, valid for the shared definition). Subsets, order, repeats, unknown ids and malformed input.
@@ -70,7 +85,22 @@ CASES = [
     ('{"version": 1, "procedures": ["move-in"]', False),
     ("not json", False),
     ('{"version": 1, "procedures": ["move-in"], "pad": "' + "x" * 5000 + '"}', False),
+    # version 2: the app defines one workflow per procedure, within the runtime's limits
+    (V2, True),
+    (v2("childbirth"), True),
+    (v2("move-in", move_in={"reuse": ["identity"], "persist": []}), True),
+    (v2("move-in").replace('"version": 2', '"version": 1'), False),
+    ('{"version": 2, "procedures": ["move-in", "childbirth"], "workflows": ' + json.dumps(
+        {"move-in": FLOWS["move-in"]}, ensure_ascii=False) + "}", False),  # a procedure without its workflow
+    (v2("move-in", move_in={"reuse": ["address"]}), False),  # identity is always reused
+    (v2("move-in", move_in={"reuse": ["identity"]}), False),  # stores a field of a scope it does not reuse
+    (v2("move-in", move_in={"reuse": ["identity", "household"], "persist": []}), False),  # not a scope of move-in
+    (v2("move-in", move_in={"persist": ["household_members"]}), False),
+    (v2("move-in", move_in={"title": "転入 2026"}), False),
+    (v2("move-in", move_in={"title": "https://example.invalid"}), False),
+    (v2("move-in", move_in={"endpoint": "/mcp"}), False),
 ]
+V2_MALFORMED = [text for text, valid in CASES if not valid and '"workflows"' in text]
 # Accepted by JSON parsers (the last value wins) but refused here: a generated file must say one thing.
 REPEATED_KEYS = [
     '{"version": 1, "version": 1, "procedures": ["move-in"]}',
@@ -117,7 +147,10 @@ class DeclarationShapeTest(unittest.TestCase):
         self.assertEqual(accepted('{"procedures": ["childbirth", "move-in"], "version": 1}'),
                          {"version": 1, "procedures": ["childbirth", "move-in"]})
         self.assertEqual(sc.KNOWN_PROCEDURES, contract.PROCEDURE_IDS)
-        self.assertEqual((sc.SERVICE_VERSION, sc.MAX_SERVICE_BYTES), (contract.CONTRACT_VERSION, contract.MAX_CONFIG_CHARS))
+        self.assertEqual((sc.SERVICE_VERSION, sc.MAX_SERVICE_BYTES),
+                         (contract.WORKFLOW_CONTRACT_VERSION, contract.MAX_CONFIG_CHARS))
+        self.assertEqual(accepted(V2), json.loads(V2))  # the workflows pass through whole, not cut down to the ids
+        self.assertEqual(accepted(V2)["workflows"]["move-in"]["title"], "転入の届出")
 
     def test_only_file_level_strictness_is_added_on_top(self):
         for text in REPEATED_KEYS:
@@ -133,14 +166,18 @@ class DeclarationShapeTest(unittest.TestCase):
 
     def test_published_json_schema_agrees(self):
         schema = json.loads((ROOT / "gov_api" / "service.schema.json").read_text(encoding="utf-8"))
+        # version 1 is evaluated here; gov_api/tests keeps the version 2 schema in step with the validator
+        workflows = json.loads((ROOT / "gov_api" / "docs" / "service.v2.schema.json").read_text(encoding="utf-8"))
+        self.assertEqual(workflows["properties"]["version"], {"const": sc.SERVICE_VERSION})
+        self.assertIn("workflows", workflows["required"])
         self.assertEqual(tuple(schema["properties"]["procedures"]["items"]["enum"]), sc.KNOWN_PROCEDURES)
         for text, valid in CASES:
             try:
                 doc = json.loads(text)
             except ValueError:
                 continue
-            if len(text) > contract.MAX_CONFIG_CHARS:
-                continue  # a size limit is not expressible in the schema
+            if len(text) > contract.MAX_CONFIG_CHARS or (isinstance(doc, dict) and "workflows" in doc):
+                continue  # a size limit is not expressible in the schema; version 2: see above
             with self.subTest(text=text[:70]):
                 self.assertEqual(schema_accepts(schema, doc), valid)
 
@@ -254,12 +291,17 @@ class RouteTest(unittest.TestCase):
         self.assertIn(sc.SERVICE_PATH, system)
         for procedure in sc.KNOWN_PROCEDURES:
             self.assertIn(f'"{procedure}"', system)
+        for word in ('"workflows"', '"title"', '"reuse"', '"persist"', f"整数の {sc.SERVICE_VERSION}"):
+            self.assertIn(word, system)
+        for limits in contract.WORKFLOW_LIMITS.values():  # every scope and field the runtime allows, and nothing invented
+            for name in (*limits["reuse"], *limits["persist"]):
+                self.assertIn(f'"{name}"', system)
         self.assertNotIn("intake-capabilities", user)
         self.assertIn("作成も変更もしない", sc.route_rules(False))
         self.assertNotIn("必ず", sc.route_rules(False))
 
 
-def with_service(text=FULL, base=None):
+def with_service(text=V2, base=None):
     out = demo_output() if base is None else base
     out["files"].append({"path": sc.SERVICE_PATH, "content": text})
     return out
@@ -300,7 +342,7 @@ class PipelineRouteTest(TempDirMixin, unittest.TestCase):
     API_BODY = ISSUE_BODY + "\n" + MARKER.format("consent-ledger," + sc.API_CAPABILITY) + "\n"
 
     def test_selected_api_ships_the_declaration_in_the_pull_request(self):
-        result = self.run_issue(self.API_BODY, with_service('{"version": 1, "procedures": ["childbirth"]}'))
+        result = self.run_issue(self.API_BODY, with_service(v2("childbirth")))
         self.assertEqual(result["status"], "pr_opened")
         self.assertIn(sc.SERVICE_PATH, remote_files(self.bare, BRANCH))
         self.assertTrue(all(path.startswith("app/") for path in result["changed_files"]))
@@ -310,7 +352,14 @@ class PipelineRouteTest(TempDirMixin, unittest.TestCase):
         body = self.gh.prs[BRANCH]["body"]
         self.assertIn("## 行政手続き API の宣言", body)
         marker = json.loads(body.rsplit("<!-- factory-runner ", 1)[1].split(" -->")[0])
-        self.assertEqual(marker["service"], {"version": 1, "procedures": ["childbirth"]})
+        self.assertEqual(marker["service"], json.loads(v2("childbirth")))  # what the app defined, whole
+        self.assertIn("- `childbirth`: reuse `identity` `address` `household` / persist `household_members`", body)
+
+    def test_a_list_of_procedure_ids_is_not_a_definition_of_the_app_s_procedures(self):
+        for text in (FULL, '{"version": 1, "procedures": ["move-in"]}'):
+            with self.subTest(text=text):  # valid for an earlier app at release, not for a newly generated one
+                self.assertIsNotNone(accepted(text))
+                self.assertIn("version 2", self.refused(self.API_BODY, with_service(text)))
 
     def test_a_static_page_cannot_stand_in_for_the_selected_api(self):
         finding = self.refused(self.API_BODY, demo_output())
@@ -318,7 +367,8 @@ class PipelineRouteTest(TempDirMixin, unittest.TestCase):
         self.assertIn("[service-contract]", self.gh.comments[1])
 
     def test_malformed_declarations_are_refused_for_a_selected_api(self):
-        for text, _ in [case for case in CASES if not case[1] and case[0]][:12] + [(REPEATED_KEYS[0], False)]:
+        for text, _ in ([case for case in CASES if not case[1] and case[0]][:12] + [(REPEATED_KEYS[0], False)]
+                        + [(text, False) for text in V2_MALFORMED]):
             with self.subTest(text=text[:60]):
                 self.refused(self.API_BODY, with_service(text))
 
@@ -340,13 +390,13 @@ class PipelineRouteTest(TempDirMixin, unittest.TestCase):
 
     def test_declaration_must_offer_exactly_the_procedures_the_request_names(self):
         both = self.API_BODY + PROCEDURES.format("move-in,childbirth") + "\n"
-        for text in ('{"version": 1, "procedures": ["move-in"]}', '{"version": 1, "procedures": ["childbirth"]}'):
+        for text in (v2("move-in"), v2("childbirth")):
             with self.subTest(text=text):
                 self.assertIn("一致しません", self.refused(both, with_service(text)))
         only = self.API_BODY + PROCEDURES.format("childbirth") + "\n"
-        self.assertIn("一致しません", self.refused(only, with_service(FULL)))  # more than was asked is refused too
+        self.assertIn("一致しません", self.refused(only, with_service(V2)))  # more than was asked is refused too
         self.assertIn("静的な画面だけでは", self.refused(both, demo_output()))
-        result = self.run_issue(both, with_service('{"version": 1, "procedures": ["childbirth", "move-in"]}'))
+        result = self.run_issue(both, with_service(v2("childbirth", "move-in")))
         self.assertEqual(result["status"], "pr_opened")
         self.assertIn('"move-in"、"childbirth"', self.gen.calls[0][0])
 
@@ -375,7 +425,7 @@ class PipelineRouteTest(TempDirMixin, unittest.TestCase):
         run, cfg = next_issue(8, ISSUE_BODY, page)  # a later change of the page only, no API selected
         self.assertEqual(run()["status"], "pr_opened")
         self.assertIn(sc.SERVICE_PATH, remote_files(self.bare, "factory/issue-8"))
-        run, _ = next_issue(9, ISSUE_BODY, with_service('{"version": 1, "procedures": ["move-in"]}', page))
+        run, _ = next_issue(9, ISSUE_BODY, with_service(v2("move-in"), page))
         with self.assertRaises(FactoryFailure):
             run()  # narrowing the API without selecting it
         run, _ = next_issue(10, self.API_BODY, page)  # selected again, declaration already there: nothing to add

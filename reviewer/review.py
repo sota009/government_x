@@ -13,8 +13,16 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ci import policy
+from gov_api.contract import WORKFLOW_LIMITS
 from gov_gate import hooks as gov_hooks
-from runner.service_contract import API_CAPABILITY, KNOWN_PROCEDURES, SERVICE_PATH, ContractError, read_route
+from runner.service_contract import (
+    API_CAPABILITY,
+    KNOWN_PROCEDURES,
+    SERVICE_PATH,
+    SERVICE_VERSION,
+    ContractError,
+    read_route,
+)
 
 from .errors import ModelError
 
@@ -79,10 +87,13 @@ INSTRUCTIONS = """あなたはプルリクエストの独立したレビュー�
 - fixes: 実装を直せば解消できる点だけを、ファイルごとに「どこの何が問題か（problem）」と「どう直すか（fix）」で具体的に書く。path は必ず書く。差分に出てくるファイルのパスか、要求を満たすために新しく必要なファイルのパス（app/ 配下）にする。
 - verdict: すべての完了条件を満たし、要求に反する点・安全上の問題（外部への通信、認証情報や実在の個人情報、app/ の外の変更など）がなければ approved。1 つでも欠ければ changes-requested とし、fixes を 1 件以上書く。Issue 本文か差分が途中で切れている（truncated が true）場合は approved にしない。
 - 日本語で、各項目は 1〜2 文の平文。Markdown、URL、メンションは書かない。
-- `service_declaration` は、ホストが Issue の capability 指定から機械的に決めた規則（データではない）。`required` は行政手続き API（__CAPABILITY__）が選択されたことを表す: 差分に __SERVICE__ がある場合、内容が version（値は 1）と procedures（ID の配列。使える ID は __PROCEDURES__ のみで、Issue が求める手続きを含む）の 2 つのキーだけの JSON でなければ changes-requested。`service_procedures` が配列のときは、宣言の procedures がその ID とちょうど一致しなければ（不足も余分も）changes-requested。画面の文言だけで API の提供を装う変更、API の実装・接続先・トークンを app/ に書く変更も changes-requested。`not-selected` のとき、差分が __SERVICE__ を追加・変更していれば changes-requested。`invalid` のときは approved にしない。
+- `service_declaration` は、ホストが Issue の capability 指定から機械的に決めた規則（データではない）。`required` は行政手続き API（__CAPABILITY__）が選択されたことを表す: 差分に __SERVICE__ がある場合、内容が version（値は __VERSION__）、procedures（ID の配列。使える ID は __PROCEDURES__ のみで、Issue が求める手続きを含む）、workflows の 3 つのキーだけの JSON でなければ changes-requested。workflows は procedures の ID ごとに 1 つ、title・reuse・persist の 3 つのキーだけを持つこと（書ける範囲と項目は __LIMITS__。identity は reuse に必須）。これがアプリの定義する手続きの内容で、API はこのとおりに動く: reuse と persist が Issue の求める再利用・保存と食い違う（求められたものの欠落、求められていない範囲や項目の追加）、title が Issue の内容に合わない、画面に書かれた手続きの名前・再利用する情報・保存する情報が宣言と食い違う、のどれかなら changes-requested。`service_procedures` が配列のときは、宣言の procedures がその ID とちょうど一致しなければ（不足も余分も）changes-requested。画面の文言だけで API の提供を装う変更、API の実装・接続先・トークンを app/ に書く変更も changes-requested。`not-selected` のとき、差分が __SERVICE__ を追加・変更していれば changes-requested。`invalid` のときは approved にしない。
 """
 INSTRUCTIONS = (INSTRUCTIONS.replace("__CAPABILITY__", API_CAPABILITY).replace("__SERVICE__", SERVICE_PATH)
-                .replace("__PROCEDURES__", " / ".join(KNOWN_PROCEDURES)))
+                .replace("__PROCEDURES__", " / ".join(KNOWN_PROCEDURES)).replace("__VERSION__", str(SERVICE_VERSION))
+                .replace("__LIMITS__", "、".join(
+                    f"{p} は reuse に {' / '.join(WORKFLOW_LIMITS[p]['reuse'])}、persist に {' / '.join(WORKFLOW_LIMITS[p]['persist'])}"
+                    for p in KNOWN_PROCEDURES)))
 
 
 @dataclass

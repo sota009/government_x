@@ -239,7 +239,8 @@ class NotObservedTest(AppCase):
         app = h.write_app(self.root, h.files(ALL))
         (app / "service.json").write_text('{"version": 1, "procedures": ["move-in"], "url": "https://example.invalid"}',
                                           encoding="utf-8")
-        self.assertEqual(self.rules(check.check_app(app, ALL)), ["not-observed", "observation"])
+        out = check.check_app(app, ALL)
+        self.assertEqual((self.rules(out), out.gates), (["observation"], []))
 
     def test_observation_that_cannot_be_made_is_a_failure(self):
         with mock.patch.object(observe, "observe", side_effect=observe.ObservationFailed("Node.js がありません")):

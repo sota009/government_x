@@ -184,11 +184,12 @@ def events(observation: Observation, manifest: dict[str, Any]) -> tuple[list[dic
 
 
 def offered(procedures: Any = None) -> Observation:
-    """What the runtime offers for these procedure ids (all known ones when not named): for prompt text."""
-    from runner.service_contract import KNOWN_PROCEDURES, SERVICE_VERSION
+    """What the runtime offers for these procedure ids (all known ones when not named), each with its whole
+    reviewed envelope (a version 1 declaration): the limits a prompt can state before an app exists."""
+    from gov_api.contract import CONTRACT_VERSION, PROCEDURE_IDS
 
-    wanted = [p for p in KNOWN_PROCEDURES if not procedures or p in procedures]
-    return observe({"version": SERVICE_VERSION, "procedures": wanted})
+    wanted = [p for p in PROCEDURE_IDS if not procedures or p in procedures]
+    return observe({"version": CONTRACT_VERSION, "procedures": wanted})
 
 
 __all__ = ["CONFIRM_ARGUMENT", "Observation", "ObservationFailed", "events", "observe", "offered"]

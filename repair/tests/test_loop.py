@@ -119,7 +119,9 @@ class ApiDeclarationTest(RepairCase):
     """A repair is held to the original issue's route: it can neither drop nor invent the API declaration."""
 
     SELECTED = "\n<!-- intake-capabilities-v1:citizen-agent-mcp -->\n"
-    SERVICE = {"path": "app/service.json", "content": '{"version": 1, "procedures": ["move-in"]}'}
+    SERVICE = {"path": "app/service.json", "content": (
+        '{"version": 2, "procedures": ["move-in"], "workflows": {"move-in": '
+        '{"title": "転入の届出", "reuse": ["identity", "address"], "persist": ["current_address"]}}}')}
     never_pushed = RepairAfterCiFailureTest.never_pushed
 
     def with_service(self, content=None):
@@ -134,6 +136,10 @@ class ApiDeclarationTest(RepairCase):
     def test_selected_api_with_a_malformed_declaration_is_never_pushed(self):
         self.gh.issues[12]["body"] += self.SELECTED
         self.never_pushed(self.with_service('{"version": 1, "procedures": ["passport"]}'))
+
+    def test_selected_api_with_only_a_list_of_procedure_ids_is_never_pushed(self):
+        self.gh.issues[12]["body"] += self.SELECTED  # valid for an earlier app, but it defines no workflow of this one
+        self.never_pushed(self.with_service('{"version": 1, "procedures": ["move-in"]}'))
 
     def test_selected_api_is_repaired_with_its_declaration_and_the_fixed_rules(self):
         self.gh.issues[12]["body"] += self.SELECTED

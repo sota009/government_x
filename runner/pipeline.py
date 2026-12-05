@@ -404,7 +404,7 @@ class Runner:
         # The declaration decides whether an API is shipped: required when the issue selected it, untouchable otherwise.
         findings = [*findings, *declaration_findings(os.path.join(root, APP_DIR), api, [p for p, _ in plan])]
         # The government pack's gates for what the issue selected and what app/ declares (the same check as ci-gov).
-        findings = [*findings, *gov_hooks.findings(root, gov, api, base_manifest=gov_base)]
+        findings = list(dict.fromkeys([*findings, *gov_hooks.findings(root, gov, api, base_manifest=gov_base)]))
         if findings:
             raise FactoryFailure(
                 "test", f"ローカル固定テストに {len(findings)} 件の指摘があります", findings,

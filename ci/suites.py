@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .common import LINT_EXCLUDED_DIRS, Finding
+from .common import LINT_EXCLUDED_DIRS, Finding, quote_output
 
 def _need_unit_pip_install(root: Path) -> list[Path]:
     needed: list[Path] = []
@@ -83,7 +83,8 @@ def run_suite(root: Path, rel_dir: str, check: str) -> tuple[list[Finding], int,
     s = _SKIPPED.search(tail)
     skipped = int(s.group(1)) if s else 0
     print(f"--- {rel_dir}: exit {proc.returncode}, ran {ran}, skipped {skipped} ---")
-    print((proc.stdout.strip()[-2000:] + "\n" + output.strip()[-6000:]).strip())
+    # Quoted: what the tests printed is shown for diagnosis and is never the result of a check.
+    print(quote_output((proc.stdout.strip()[-2000:] + "\n" + output.strip()[-6000:]).strip()))
     findings = []
     if proc.returncode == 5 or (proc.returncode == 0 and ran == 0):
         findings.append(Finding(check, "suite-empty", "no tests were run (empty suites are not a pass)", rel_dir))

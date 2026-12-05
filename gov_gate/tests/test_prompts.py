@@ -144,7 +144,7 @@ class RunnerTest(TempDirMixin, unittest.TestCase):
 
     def output(self, ids=IDS, change=None):
         out = demo_output()
-        out["files"].append({"path": "app/service.json", "content": json.dumps(h.service()) + "\n"})
+        out["files"].append({"path": "app/service.json", "content": json.dumps(h.service(), ensure_ascii=False) + "\n"})
         doc = h.manifest(ids)
         if change:
             change(doc)
@@ -174,6 +174,7 @@ class RunnerTest(TempDirMixin, unittest.TestCase):
             with self.assertRaises(FactoryFailure) as ctx:
                 self.run_issue(BODY, output)
             self.assertTrue(any("ci-gov/" in f for f in ctx.exception.findings), ctx.exception.findings)
+            self.assertEqual(len(set(ctx.exception.findings)), len(ctx.exception.findings))  # each finding once
             self.assertIsNone(remote_sha(self.bare, "factory/issue-7"))
             self.assertEqual(self.gh.prs, {})
 

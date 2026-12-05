@@ -464,7 +464,7 @@ class Repairer:
         # The whole PR change counts, not only this attempt: the guard has shown it stays inside app/.
         findings, _, not_run = verify_candidate(root, sorted({*pr["files"], *(p for p, _ in plan)}), node=cfg.node)
         findings = [*findings, *declaration_findings(os.path.join(root, APP_DIR), api, [p for p, _ in plan])]
-        findings = [*findings, *gov_hooks.findings(root, gov, api)]  # the same check ci-gov runs on the new head
+        findings = list(dict.fromkeys([*findings, *gov_hooks.findings(root, gov, api)]))  # the same check ci-gov runs on the new head
         if findings:
             raise FactoryFailure("test", f"ローカル固定テストに {len(findings)} 件の指摘があります", findings)
         for item in not_run:

@@ -283,7 +283,10 @@ class ReviewTextTest(unittest.TestCase):
         self.assertEqual((named["service_declaration"], named["service_procedures"]), ("required", ["move-in", "childbirth"]))
         self.assertEqual(rule(base + "\n<!-- intake-agent-procedures-v1:move-in -->\n"), "invalid")  # procedures without the API
         self.assertEqual(rule(selected + "<!-- intake-agent-procedures-v1:passport -->\n"), "invalid")
-        self.assertIn("service_declaration", build_prompt({"number": 1, "body": base}, pr(15, SHA_A, issue=1), "d").split("{")[0])
+        fixed = build_prompt({"number": 1, "body": base}, pr(15, SHA_A, issue=1), "d").split("{")[0]
+        self.assertIn("service_declaration", fixed)
+        for word in ("version（値は 2）", "workflows", "title・reuse・persist", "household_members", "current_address / address_since"):
+            self.assertIn(word, fixed)  # the reviewer judges the workflows the app defined against the request
 
     def test_existing_verdict_needs_exact_format_author_and_sha(self) -> None:
         ok = {"user": LOGIN, "body": f"factory-review: approved\r\nsha: {SHA_A}\r\n", "url": "u"}

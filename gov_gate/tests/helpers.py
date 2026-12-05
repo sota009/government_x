@@ -8,12 +8,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from gov_api.contract import WORKFLOW_LIMITS
+
 OBSERVABLE = ("identity-link", "consent-ledger", "citizen-agent-mcp")
 PROCEDURES = ("move-in", "childbirth")
 _CONSENT = {  # what the runtime asks consent for, per procedure (gov_api/worker.mjs)
     "move-in": ("move-in-registration", ["identity", "address", "contact"]),
     "childbirth": ("childbirth-registration", ["identity", "address", "household", "contact"]),
 }
+_TITLES = {"move-in": "転入の届出", "childbirth": "出生の届出と児童手当"}
 _SCOPES = ["identity", "address", "household", "contact"]
 _TOOLS = (("list_procedures", False), ("get_consent_status", False), ("grant_consent", True), ("revoke_consent", True),
           ("get_reusable_fields", False), ("prepare_submission", False), ("submit_application", True),
@@ -30,7 +33,10 @@ def issue_body(ids=()) -> str:
 
 
 def service(procedures=PROCEDURES) -> dict:
-    return {"version": 1, "procedures": list(procedures)}
+    """A version 2 declaration that uses each procedure's whole envelope (gov_api/contract.py)."""
+    flows = {p: {"title": _TITLES[p], "reuse": list(WORKFLOW_LIMITS[p]["reuse"]), "persist": list(WORKFLOW_LIMITS[p]["persist"])}
+             for p in procedures}
+    return {"version": 2, "procedures": list(procedures), "workflows": flows}
 
 
 def manifest(ids, procedures=PROCEDURES) -> dict:

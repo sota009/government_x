@@ -124,15 +124,19 @@ def contract_findings(cap: Capability, manifest: dict[str, Any]) -> list[str]:
     return out
 
 
+class _Unreadable(Exception):
+    """app/service.json is there and is not a valid declaration (the finding is already recorded)."""
+
+
 def _service(app: Path, out: Outcome) -> dict[str, Any] | None:
-    """The app's API declaration (app/service.json), when it is there and valid."""
+    """The app's API declaration (app/service.json); None when the app has none."""
     from runner.service_contract import SERVICE_PATH, ContractError, read_service
 
     try:
         return read_service(app)
     except ContractError as exc:
         out.fail("observation", f"宣言を読めないため、動作を観測できません: {exc}", SERVICE_PATH)
-        return None
+        raise _Unreadable from None
 
 
 def tool_findings(manifest: dict[str, Any], seen: observe.Observation) -> list[str]:
@@ -157,7 +161,10 @@ def _observed(app: Path, manifest: dict[str, Any], caps: list[Capability], out: 
     judged = [cap for cap in caps if cap.observe]
     if not judged:
         return
-    config = _service(app, out)
+    try:
+        config = _service(app, out)
+    except _Unreadable:
+        return
     sources = profile()["sources"]
     available = {name for name, src in sources.items()
                  if config is not None and src["capability"] in {cap.id for cap in caps}}
