@@ -1,7 +1,12 @@
 name: factory-portal
 
-# The factory portal (request form at /, monitoring at /dashboard/) on its own
-# two Cloudflare Pages projects. Setup and operation: deploy/factory_portal_pages.md
+# The factory portal (request form at /, progress of real requests at
+# /dashboard/, recorded demo at /demo/) on its own two Cloudflare Pages
+# projects. Setup and operation: deploy/factory_portal_pages.md
+#
+# factory-dev is behind Cloudflare Access. factory-production is the public
+# site https://clearpath-factory.pages.dev. This workflow is the only one that
+# writes to it, and only with the artifact that factory-dev was verified with.
 #
 # It is separate from the application release (release.yml): its own GitHub
 # Environments (factory-dev, factory-production), its own Pages projects, its
@@ -12,8 +17,10 @@ name: factory-portal
 # a schedule, which retries and picks up settings that were added later):
 #
 #   settings of both Environments are checked -> the portal is built once ->
-#   factory-dev serves it and every file is compared with the built bytes ->
-#   the same artifact goes to factory-production and is compared again.
+#   factory-dev serves it and every file and shared address (/dashboard,
+#   /dashboard/?issue=N) is compared with the built bytes ->
+#   the same artifact goes to factory-production and is compared again,
+#   without any credential, the way a visitor reads it.
 #
 # Until both Environments are set up, runs end green in "waiting" state
 # without touching Cloudflare. "Run workflow" does the same on demand.
@@ -141,8 +148,6 @@ jobs:
           FACTORY_PAGES_PROJECT: ${{ vars.FACTORY_PAGES_PROJECT }}
           FACTORY_PAGES_URL: ${{ vars.FACTORY_PAGES_URL }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: python3 deploy/factory_portal_pages.py settings --env factory-production --event "$EVENT"
 
   # Built once, without any secret. Every later job uses this artifact.
@@ -260,14 +265,12 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Deploy the verified artifact to factory-production and compare every file
+      - name: Deploy the verified artifact to the public factory-production and compare every file
         id: deploy
         env:
           FACTORY_PAGES_PROJECT: ${{ vars.FACTORY_PAGES_PROJECT }}
           FACTORY_PAGES_URL: ${{ vars.FACTORY_PAGES_URL }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
           DIGEST: ${{ needs.build.outputs.digest }}
           PEER_URL: ${{ needs.dev-settings.outputs.url }}
         run: >
