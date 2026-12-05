@@ -1,0 +1,14 @@
+id: hidden_02_limit_plus_one
+scenario: "Income at limit + $1 -> ineligible"
+input:
+  household_size: 3
+  monthly_gross_income: 2889
+  consent_decision: granted
+expected:
+  status: ineligible
+  eligible: false
+  limit: 2888
+  reason: "Income is above the limit for a household of 3"
+  rule_citation: "7 CFR 273.9(a)"
+  fetch_performed: true
+  notice_includes_appeal: true

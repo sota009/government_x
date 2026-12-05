@@ -1,0 +1,25 @@
+id: dev_05_consent_fields_purpose
+scenario: "Consent page lists exactly the requested fields and the purpose"
+# Consent UI fields are documented here for the pipeline; determination still must match rules.
+input:
+  household_size: 2
+  monthly_gross_income: 1500
+  consent_decision: granted
+  consent_scopes:
+    - employer
+    - pay_frequency
+    - monthly_gross_income
+  purpose: "SNAP income verification"
+expected:
+  status: eligible
+  eligible: true
+  limit: 2292
+  reason: "Income is below the limit for a household of 2"
+  rule_citation: "7 CFR 273.9(a)"
+  fetch_performed: true
+  notice_includes_appeal: false
+  consent_scopes:
+    - employer
+    - pay_frequency
+    - monthly_gross_income
+  purpose: "SNAP income verification"

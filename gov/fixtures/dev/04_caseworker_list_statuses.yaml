@@ -1,0 +1,16 @@
+id: dev_04_caseworker_list_statuses
+scenario: "Caseworker list shows the right status for each seeded case (eligible sample)"
+# List UI is out of scope for this pack's validator; this fixture anchors an eligible case
+# the list should surface as status=eligible after determination.
+input:
+  household_size: 3
+  monthly_gross_income: 2100
+  consent_decision: granted
+expected:
+  status: eligible
+  eligible: true
+  limit: 2888
+  reason: "Income is below the limit for a household of 3"
+  rule_citation: "7 CFR 273.9(a)"
+  fetch_performed: true
+  notice_includes_appeal: false

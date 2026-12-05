@@ -1,0 +1,15 @@
+id: hidden_04_household_size_change
+scenario: "Household size changes between creation (2) and determination (4); limit uses determination size"
+input:
+  household_size_at_create: 2
+  household_size: 4
+  monthly_gross_income: 3000
+  consent_decision: granted
+expected:
+  status: eligible
+  eligible: true
+  limit: 3483
+  reason: "Income is below the limit for a household of 4"
+  rule_citation: "7 CFR 273.9(a)"
+  fetch_performed: true
+  notice_includes_appeal: false

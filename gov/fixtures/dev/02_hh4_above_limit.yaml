@@ -1,0 +1,14 @@
+id: dev_02_hh4_above_limit
+scenario: "Household of 4, income well above the limit -> ineligible; notice has reason and appeal info"
+input:
+  household_size: 4
+  monthly_gross_income: 5200
+  consent_decision: granted
+expected:
+  status: ineligible
+  eligible: false
+  limit: 3483
+  reason: "Income is above the limit for a household of 4"
+  rule_citation: "7 CFR 273.9(a)"
+  fetch_performed: true
+  notice_includes_appeal: true

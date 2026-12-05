@@ -1,0 +1,14 @@
+id: dev_03_consent_declined
+scenario: "Applicant declines consent -> no fetch, status declined, audit event written"
+input:
+  household_size: 2
+  monthly_gross_income: null
+  consent_decision: declined
+expected:
+  status: declined
+  eligible: null
+  limit: null
+  reason: null
+  rule_citation: null
+  fetch_performed: false
+  notice_includes_appeal: false
