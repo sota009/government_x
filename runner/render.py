@@ -108,7 +108,11 @@ def pr_body(issue, spec, output, plan, checks_run, meta):
         lines.append(f"- `{path}` — {len(data)} bytes, sha256 `{digest[:12]}`")
     service = meta.get("service")
     if service:  # validated by the host (runner/service_contract.py), not model text
-        lines += ["", "## 行政手続き API の宣言", "`app/service.json`: " + " ".join(f"`{p}`" for p in service["procedures"])]
+        lines += ["", "## 行政手続き API の宣言", "`app/service.json`（version %d）: " % service["version"]
+                  + " ".join(f"`{p}`" for p in service["procedures"])]
+        for procedure, flow in (service.get("workflows") or {}).items():  # ids and enumerated names only; the title
+            lines.append(f"- `{procedure}`: reuse " + " ".join(f"`{x}`" for x in flow["reuse"])  # is in the marker below
+                         + " / persist " + (" ".join(f"`{x}`" for x in flow["persist"]) or "なし"))
     lines += [
         "",
         "## ローカル固定テスト",

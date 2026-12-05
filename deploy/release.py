@@ -367,6 +367,11 @@ class Repo:
         """The same for the shared API runtime (gov_api/): what an app that declares the API also ships."""
         return self._commits(base, sha, API_SOURCE)
 
+    def declared_api_at(self, sha: str) -> bool:
+        """True when that commit's app carried the declaration, i.e. a release of it shipped the runtime too."""
+        return subprocess.run(["git", "cat-file", "-e", f"{sha}:app/{SERVICE_FILE}"],
+                              capture_output=True, cwd=self.cwd).returncode == 0
+
     def _commits(self, base: str | None, sha: str, path: str) -> list[str]:
         proc = subprocess.run(["git", "rev-list", f"{base}..{sha}" if base else sha, "--", path],
                               capture_output=True, text=True, cwd=self.cwd)
@@ -485,6 +490,17 @@ def resolve_base(repo: Repo, sha: str) -> str | None:
     return base
 
 
+def api_base(repo: Repo, base: str | None) -> str | None:
+    """Where the runtime's unreleased history starts: the production version, when it shipped the API.
+
+    A production version without the declaration released no runtime, however
+    far it moved along main. The first release of an app that declares the API
+    therefore vets the whole history of gov_api/ (each commit in a merged pull
+    request with green CI), not only what changed after an unrelated static release.
+    """
+    return base if base is not None and repo.declared_api_at(base) else None
+
+
 def collect_pulls(repo: Repo, base: str | None, sha: str, api: bool = False) -> tuple[dict[int, dict], set[int]]:
     """Every merged pull request that changed app/ between production and the candidate.
 
@@ -495,7 +511,8 @@ def collect_pulls(repo: Repo, base: str | None, sha: str, api: bool = False) -> 
     runtime: they are verified by the API proof on dev, not by page text).
     """
     commits = repo.app_commits(base, sha)
-    runtime = [commit for commit in (repo.api_commits(base, sha) if api else []) if commit not in commits]
+    runtime = [commit for commit in (repo.api_commits(api_base(repo, base), sha) if api else [])
+               if commit not in commits]
     if len(commits) + len(runtime) > MAX_APP_COMMITS:
         raise GuardError(f"more than {MAX_APP_COMMITS} app commits since production; release in smaller steps")
     if not commits and not runtime:
@@ -574,8 +591,9 @@ def check_release_candidate(repo: Repo, sha: str, required: str, checks_dir: Pat
             merge_sha = str(pull["merge_commit_sha"])
             if not repo.is_ancestor(merge_sha, sha):
                 raise GuardError(f"is not contained in the candidate {sha[:12]}")
-            if base is not None and repo.is_ancestor(merge_sha, base):
-                raise GuardError(f"is already in the production version {base[:12]}")
+            floor = api_base(repo, base) if number in runtime_only else base
+            if floor is not None and repo.is_ancestor(merge_sha, floor):
+                raise GuardError(f"is already in the production version {floor[:12]}")
             passed = ci_passed(repo, str((pull.get("head") or {}).get("sha", "")), required)
             if number in runtime_only:
                 records.append(pull_record(pull, passed, [dict(API_CHECK)], "the government API proof on dev"))
@@ -1298,13 +1316,14 @@ def redact(text: str, secrets: tuple[str, ...]) -> str:
 
 
 def api_health(target: ApiTarget, sha: str, fetch: Fetch = http_get, secrets: tuple[str, ...] = (),
-               procedures: list[str] | None = None) -> tuple[bool, str]:
+               procedures: list[str] | None = None, contract: int | None = None) -> tuple[bool, str]:
     """(the API is healthy for exactly this commit, detail). Sent without any credential, redirects not followed.
 
     Healthy is the Worker's own judgement (`ok`: release, declaration, resident
     tokens and database all in place) plus what this release can compare: the
     commit, the applied D1 schema being the one this code expects, and the
-    declared procedures. Only the names of failing checks are reported.
+    declared procedures and contract version (the workflows themselves are
+    compared by the smoke client). Only the names of failing checks are reported.
     """
     try:
         status, _, body = fetch(f"https://{target.host}{HEALTH_PATH}")
@@ -1331,17 +1350,19 @@ def api_health(target: ApiTarget, sha: str, fetch: Fetch = http_get, secrets: tu
         return False, "the D1 schema is not the one this commit expects (migrations)"
     if procedures is not None and data.get("procedures") != procedures:
         return False, "the API does not offer exactly the declared procedures"
+    if contract is not None and (type(data.get("contract_version")) is not int or data["contract_version"] != contract):
+        return False, "the API does not run the declared contract version"
     return True, f"serves {sha}, schema {schema}"
 
 
 def probe_api(target: ApiTarget, sha: str, fetch: Fetch = http_get, sleep: Sleep = time.sleep,
               attempts: int = 6, delay: float = 10.0, secrets: tuple[str, ...] = (),
-              procedures: list[str] | None = None) -> None:
+              procedures: list[str] | None = None, contract: int | None = None) -> None:
     detail = "no attempt made"
     for attempt in range(attempts):
         if attempt:
             sleep(delay)
-        ok, detail = api_health(target, sha, fetch, secrets, procedures)
+        ok, detail = api_health(target, sha, fetch, secrets, procedures, contract)
         if ok:
             return
     raise GuardError(f"the government API of {target.name} is not healthy for {sha[:12]}: {detail}")
@@ -1437,12 +1458,13 @@ def deploy_api(env: Mapping[str, str], name: str, api: Path, site: Path, sha: st
         (work / "wrangler.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
         wrangler(["d1", "migrations", "apply", target.worker, "--remote", "--config", "wrangler.json"], work, child)
         deployed_worker_url(wrangler(["deploy", "--config", "wrangler.json"], work, child), target)
-    probe_api(target, sha, fetch, sleep, secrets=tokens, procedures=procedures)
+    probe_api(target, sha, fetch, sleep, secrets=tokens, procedures=procedures, contract=declared["version"])
     smoke(api, target, sha, env)
-    probe_api(target, sha, fetch, sleep, attempts=1, secrets=tokens, procedures=procedures)
+    probe_api(target, sha, fetch, sleep, attempts=1, secrets=tokens, procedures=procedures, contract=declared["version"])
     return {"version": 1, "environment": name, "sha": sha, "digest": digest, "api_digest": api_digest,
             "worker": target.worker, "url": target.url, "database_id": target.database_id,
-            "procedures": procedures, "migrations": staged, "health": "verified", "smoke": "passed"}
+            "procedures": procedures, "contract": declared["version"], "migrations": staged, "health": "verified",
+            "smoke": "passed"}
 
 
 # ------------------------------------------------------- dev verification
