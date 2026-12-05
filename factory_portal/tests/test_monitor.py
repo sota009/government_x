@@ -115,12 +115,12 @@ class MonitorTest(unittest.TestCase):
             ("ci", "06:18:30"), ("gov_check", "06:20:00"), ("merge", "06:22:55"), ("deploy_dev", "06:32:10"), ("production", "06:32:10")])
         self.assertEqual([e["actor"] for e in events[:3]], ["o-shina"] * 3)
         self.assertEqual([e["actor"] for e in events[-2:]], ["GitHub Actions"] * 2)
-        self.assertEqual(out["lines"][0], {"dot": "ok", "text": "7/7 本番検証・確認済み"})
+        self.assertEqual(out["lines"][0], {"dot": "ok", "text": "7/7 Production verification · Confirmed"})
         self.assertEqual(out["board"][0], "done")
         top = out["tops"][0]
-        self.assertEqual((top["cls"], top["island"][0], top["state"]), ("ready", "pass", "本番検証まで確認済みです。"))
+        self.assertEqual((top["cls"], top["island"][0], top["state"]), ("ready", "pass", "Confirmed through production verification."))
         self.assertEqual(top["branch"], "factory/issue-42 · PR #45")
-        self.assertEqual(top["checks"], "CI（factory-ci）: 成功・独立レビュー: 承認")
+        self.assertEqual(top["checks"], "CI (factory-ci): passed · independent review: approved")
 
     def test_what_has_not_happened_puts_nothing_on_the_board(self):
         form = Site(57, body=FORM_BODY, labels=("target:app", "intake:request"), user="citizen")
@@ -135,8 +135,8 @@ class MonitorTest(unittest.TestCase):
         self.assertFalse([e for e in out["events"][2] if e["stage"] in ("deploy_dev", "production")])
         for top, line, state in zip(out["tops"], out["lines"], out["board"]):
             self.assertEqual((top["cls"], top["island"][0], line["dot"], state), ("", "run", "", "queued"))
-        self.assertEqual(out["lines"][0]["text"], "2/7 仕様化・待ち")
-        self.assertEqual(out["tops"][1]["checks"].count("まだ"), 2)
+        self.assertEqual(out["lines"][0]["text"], "2/7 Spec · Waiting")
+        self.assertEqual(out["tops"][1]["checks"].count(" yet"), 2)
 
     def test_actions_at_work_is_running_and_never_a_pass(self):
         app = signals.ACTIONS_APP
@@ -148,10 +148,10 @@ class MonitorTest(unittest.TestCase):
             self.assertFalse([e for e in events if e["event"] == "ci_result"])
             last = [e for e in events if e["stage"] == "ci"]
             self.assertEqual([(e["event"], e["actor"]) for e in last], [("attempt_started", "GitHub Actions · CI")])
-            self.assertIn("判定はこのあとの factory-ci", last[0]["detail"])
+            self.assertIn("the result comes from factory-ci afterwards", last[0]["detail"])
             self.assertEqual((top["cls"], top["island"][0], top["running"], state), ("", "run", True, "running"))
             # The accepted verdict is its own fact on the board.
-            self.assertEqual([(e["status"], e["detail"]) for e in events if e["stage"] == "gov_check"], [("pass", "PR #45 独立レビュー: 承認")])
+            self.assertEqual([(e["status"], e["detail"]) for e in events if e["stage"] == "gov_check"], [("pass", "PR #45 independent review: approved")])
 
     def test_failures_stay_failures(self):
         app = signals.ACTIONS_APP
@@ -162,11 +162,11 @@ class MonitorTest(unittest.TestCase):
         self.assertEqual([(e["event"], e["status"]) for e in out["events"][0] if e["stage"] in ("ci", "gov_check")],
                          [("attempt_finished", "fail"), ("ci_result", "fail")])
         self.assertEqual([(e["event"], e["status"], e["detail"]) for e in out["events"][1] if e["stage"] == "deploy_dev"],
-                         [("attempt_finished", "fail", "dev · 開発検証 失敗")])
+                         [("attempt_finished", "fail", "dev · Dev verification Failed")])
         self.assertFalse([e for e in out["events"][1] if e["event"] == "deploy" and e["stage"] != "merge"])
         for top, line, state in zip(out["tops"], out["lines"], out["board"]):
             self.assertEqual((top["cls"], top["island"][0], line["dot"], state), ("blocked", "fail", "warn", "blocked"))
-        self.assertEqual(out["lines"][1]["text"], "6/7 開発検証・失敗")
+        self.assertEqual(out["lines"][1]["text"], "6/7 Dev verification · Failed")
 
     def test_nothing_read_is_never_a_success(self):
         """GitHub unreachable, the quota used up, the Issue missing, or the first read still under way."""
@@ -180,27 +180,27 @@ class MonitorTest(unittest.TestCase):
             self.assertEqual(events, [])  # no card, no log line, no replay step
             self.assertEqual((top["cls"], top["island"][0], top["running"], top["checks"], top["reason"]), ("", "run", False, "—", ""))
             self.assertEqual((line["dot"], state), ("", "queued"))
-            self.assertNotRegex(json.dumps([top, line], ensure_ascii=False), "確認済み|成功|passed|ready")
+            self.assertNotRegex(json.dumps([top, line], ensure_ascii=False), "Confirmed|succeeded|passed|ready")
         self.assertEqual([top["state"] for top in out["tops"]], [
-            "Issue #57 を取得できません。GitHub に接続できませんでした。",
-            views[1]["problemText"], views[2]["problemText"], "Issue #57 は見つかりません。", "GitHub から読み込んでいます。"])
-        self.assertIn("上限", views[1]["problemText"])
+            "Issue #57 could not be read: GitHub could not be reached.",
+            views[1]["problemText"], views[2]["problemText"], "Issue #57 was not found.", "Loading from GitHub."])
+        self.assertIn("limit", views[1]["problemText"])
         # Part of it unreadable: what was read is shown, the rest is neither waiting nor done.
         partial = run([{"issue": 57, "rounds": [site.round(comments="NETWORK", pulls={"status": 502, "body": {}})]}])["sessions"][0]["rounds"][0]["view"]
         out = monitor([partial])
         self.assertEqual([e["event"] for e in out["events"][0]], ["task_created"])
-        self.assertEqual(out["lines"][0], {"dot": "", "text": "2/7 仕様化・取得不能"})
+        self.assertEqual(out["lines"][0], {"dot": "", "text": "2/7 Spec · Unavailable"})
         self.assertEqual(out["tops"][0]["cls"], "")
 
     def test_the_run_list_follows_new_requests_and_recovers_from_a_failed_read(self):
         """#68 finished and stays on screen; the next request is filed; a read fails; the following one works."""
         first = [{"number": 68, "title": "a", "state": "closed", "createdAt": "2026-12-05T07:52:20Z"}]
         second = [{"number": 80, "title": "b", "state": "open", "createdAt": "2026-12-05T09:00:00Z"}, *first]
-        out = monitor([], lists=[{"fresh": first}, {"fresh": second}, {"fresh": None, "problem": "GitHub から一覧を取得できません。"},
-                                 {"fresh": None, "fallback": first, "problem": "古い一覧です。"}, {"fresh": second}],
+        out = monitor([], lists=[{"fresh": first}, {"fresh": second}, {"fresh": None, "problem": "The list could not be read from GitHub."},
+                                 {"fresh": None, "fallback": first, "problem": "An older list."}, {"fresh": second}],
                       failures=[0, 1, 2, 3, 4, 9])
         self.assertEqual([[item["number"] for item in step["items"]] for step in out["lists"]], [[68], [80, 68], [80, 68], [68], [80, 68]])
-        self.assertEqual([step["problem"] for step in out["lists"]], ["", "", "GitHub から一覧を取得できません。", "古い一覧です。", ""])
+        self.assertEqual([step["problem"] for step in out["lists"]], ["", "", "The list could not be read from GitHub.", "An older list.", ""])
         self.assertEqual([delay // 60_000 for delay in out["delays"]], [2, 4, 8, 16, 30, 30])
         source = MONITOR_JS.read_text(encoding="utf-8")
         # Read again only while shown, with the quota's stop respected, and the selection is not touched by it.
@@ -208,6 +208,38 @@ class MonitorTest(unittest.TestCase):
         self.assertIn("if (document.hidden) {", watch)
         self.assertNotRegex(watch, r"\bselect\(|state\.selected\s*=")
         self.assertIn("limitedUntil: Number(load(`factory-dashboard:1:${repo}:limit`)) || 0", source)
+
+    def test_withdrawn_requests_leave_the_runs_and_the_page_is_english(self):
+        """#84. A request a reading shows as closed-not-planned is dropped even if an older list still names it."""
+        withdrawn = Site(57, title="[開発要求]", state="closed", labels=("target:app", "intake:request"))
+        withdrawn.issue["state_reason"] = "not_planned"
+        completed = Site(68, title="転入・出産の模擬受付を1画面で作成する", state="closed").approved_and_merged()
+        completed.issue["state_reason"] = "completed"
+        views = [view_of(withdrawn.sync()), view_of(completed.sync()), view_of(Site(86, title="Make the app English"))]
+        out = monitor(views, laws=["個人情報保護法", "行政手続オンライン化法（ワンスオンリー）", "未知の法令"])
+        self.assertEqual(out["shown"], [68, 86])
+        self.assertEqual((out["events"][0], out["board"][0], out["tops"][0]["cls"]), ([], "queued", ""))
+        self.assertEqual(out["tops"][0]["state"], "Issue #57 was closed as not planned. It is not shown as a run.")
+        self.assertEqual(views[1]["issue"]["title"], "Build a one-screen mock intake for move-in and childbirth")
+        self.assertEqual(out["laws"], ["Act on the Protection of Personal Information (Japan)",
+                                       "Act on Online Administrative Procedures, once-only (Japan)", "Citation recorded in Japanese (open the link)"])
+        japanese = re.compile(r"[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]")
+        for view in views:
+            view["issue"].pop("originalTitle")
+        self.assertFalse(japanese.findall(json.dumps(monitor(views), ensure_ascii=False)))
+        source = MONITOR_JS.read_text(encoding="utf-8")
+        left = [line.strip() for line in source.splitlines() if japanese.search(line)]
+        self.assertEqual(len(left), 5, left)  # the law names it gives an English name for
+        self.assertTrue(all(re.match(r'"[^"]+": "[ -~]+",$', line) for line in left), left)
+        self.assertNotIn("ja-JP", source)
+        # Every law name the profile cites in Japanese has its English name.
+        baseline = json.loads((DEMO / "data" / "gov_baseline.json").read_text(encoding="utf-8"))
+        cited = [ref["name"] for req in baseline["requirements"] for ref in req["legal_refs"] if japanese.search(ref["name"])]
+        self.assertEqual(len(cited), 5)
+        self.assertNotIn("Citation recorded in Japanese (open the link)", monitor([], laws=cited)["laws"])
+        # An older cached list (it may still name a withdrawn request) is not read again.
+        self.assertIn("`factory-dashboard:2:${repo}:list`", source)
+        self.assertNotIn("factory-dashboard:1:${repo}:list", source + (HERE.parent / "static" / "dashboard.js").read_text(encoding="utf-8"))
 
     def test_untrusted_text_cannot_become_markup_in_the_demo_scripts(self):
         """gov/demo writes event text and run labels with innerHTML."""
