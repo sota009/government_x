@@ -109,6 +109,47 @@ class PortalFormTest(unittest.TestCase):
         self.assertEqual(got["mode"], "copy")
         self.assertEqual(got["url"], build.issue_form_url())
 
+    def test_restored_selection_is_not_dropped_while_the_catalog_loads(self):
+        saved = {"factory-portal-draft-v1": json.dumps({"text": "下書き", "capabilities": ["resident-prefill"]})}
+        got = node({"catalog": CATALOG, "catalogs": ["pending"], "storage": saved})
+        self.assertTrue(got["whileLoading"]["submitDisabled"])
+        self.assertEqual(got["whileLoading"]["opened"], [])
+        self.assertEqual(got["whileLoading"]["summary"], "使う機能（1）")
+        self.assertFalse(got["settled"]["submitDisabled"])
+        self.assertEqual(request_field(got["opened"][0]), "下書き\n\nCapabilities: resident-prefill")
+
+    def test_nothing_selected_can_be_sent_while_the_catalog_loads(self):
+        got = node({"catalog": CATALOG, "catalogs": ["pending"],
+                    "storage": {"factory-portal-draft-v1": json.dumps({"text": "一覧がほしい", "capabilities": []})}})
+        self.assertFalse(got["whileLoading"]["submitDisabled"])
+        self.assertEqual(request_field(got["whileLoading"]["opened"][0]), "一覧がほしい")
+
+    def test_restored_selection_with_an_unavailable_catalog_is_announced_and_kept(self):
+        saved = {"factory-portal-draft-v1": json.dumps({"text": "下書き", "capabilities": ["resident-prefill"]})}
+        for scenario in ({"catalogs": [None]}, {"catalogs": ["pending"], "timeoutFires": True}):
+            got = node({"catalog": CATALOG, "storage": saved, **scenario})
+            self.assertFalse(got["settled"]["noticeHidden"], scenario)
+            self.assertFalse(got["settled"]["submitDisabled"], scenario)
+            self.assertTrue(got["settled"]["pickerHidden"], scenario)
+            self.assertEqual(request_field(got["opened"][0]), "下書き")
+            self.assertEqual(got["draft"], {"text": "下書き", "capabilities": ["resident-prefill"]})
+        retried = node({"catalogs": [None, CATALOG], "storage": saved, "retry": True})
+        self.assertTrue(retried["final"]["noticeHidden"])
+        self.assertEqual(retried["fetched"], ["/capabilities/catalog.json"] * 2)
+        self.assertEqual(request_field(retried["opened"][0]), "下書き\n\nCapabilities: resident-prefill")
+
+    def test_unavailable_catalog_without_a_selection_shows_no_notice(self):
+        got = node({"catalog": None, "text": "一覧がほしい"})
+        self.assertTrue(got["settled"]["noticeHidden"])
+        self.assertTrue(got["pickerHidden"])
+        self.assertEqual(request_field(got["opened"][0]), "一覧がほしい")
+
+    def test_picker_is_folded_and_counts_the_selection(self):
+        got = node({"catalog": CATALOG, "text": "x", "check": ["identity-link", "resident-prefill"]})
+        self.assertFalse(got["pickerOpen"])
+        self.assertEqual(got["settled"]["summary"], "使う機能")
+        self.assertEqual(got["final"]["summary"], "使う機能（2）")
+
     def test_draft_is_restored_and_kept_after_sending(self):
         saved = json.dumps({"text": "下書き", "capabilities": ["resident-prefill"]})
         got = node({"catalog": CATALOG, "storage": {"factory-portal-draft-v1": saved}})

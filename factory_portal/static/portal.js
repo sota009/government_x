@@ -4,6 +4,7 @@
 (function (root) {
   const ID_RE = /^[a-z][a-z0-9-]{0,63}$/;
   const DRAFT_KEY = "factory-portal-draft-v1";
+  const CATALOG_TIMEOUT_MS = 4000;
   const LOGIN_PREFIX = "https://github.com/login?return_to=";
 
   // Only ids present in the catalog, in catalog order, each once.
@@ -54,6 +55,7 @@
     const $ = (id) => document.getElementById(id);
     const show = (el, on) => { el.hidden = !on; };
     let catalogIds = [];
+    let catalogState = "loading"; // "loading" | "ready" | "failed"
     let draft = { text: "", capabilities: [] };
 
     try {
@@ -66,6 +68,17 @@
     const selected = () =>
       [...document.querySelectorAll("#capList input[type=checkbox]")].filter((el) => el.checked).map((el) => el.value);
 
+    // A restored selection can only be sent once the catalog confirms its ids: hold the send button
+    // while that is pending, and say so if the catalog cannot be read.
+    const pendingChoice = () => catalogState !== "ready" && draft.capabilities.length > 0;
+
+    function syncPicker() {
+      const count = catalogState === "ready" ? selected().length : draft.capabilities.length;
+      $("capSummary").textContent = "使う機能" + (count ? "（" + count + "）" : "");
+      $("submit").disabled = catalogState === "loading" && pendingChoice();
+      show($("capNotice"), catalogState === "failed" && pendingChoice());
+    }
+
     function saveDraft() {
       // Until the catalog has loaded there are no checkboxes: keep the restored selection.
       draft = { text: $("text").value, capabilities: catalogIds.length ? selected() : draft.capabilities };
@@ -74,12 +87,18 @@
 
     function onEdit() {
       saveDraft();
+      syncPicker();
       show($("tooLong"), false);
       $("copyState").textContent = "";
     }
 
     function renderCatalog(data) {
       const caps = ((data && data.capabilities) || []).filter((c) => c && typeof c.id === "string" && ID_RE.test(c.id));
+      if (!caps.length) {
+        if (catalogState !== "ready") { catalogState = "failed"; syncPicker(); }
+        return;
+      }
+      catalogState = "ready";
       catalogIds = caps.map((c) => c.id);
       const want = new Set(draft.capabilities);
       $("capList").replaceChildren(...caps.map((cap) => {
@@ -102,7 +121,19 @@
         label.append(input, info);
         return label;
       }));
-      show($("capPicker"), caps.length > 0);
+      show($("capPicker"), true);
+      syncPicker();
+    }
+
+    function loadCatalog() {
+      catalogState = "loading";
+      syncPicker();
+      const timeout = env.wait(CATALOG_TIMEOUT_MS).then(() => { if (catalogState === "loading") renderCatalog(null); });
+      const load = env.fetch(config.catalogUrl)
+        .then((r) => (r.ok ? r.json() : null))
+        .then(renderCatalog)
+        .catch(() => renderCatalog(null));
+      return Promise.race([load, timeout]);
     }
 
     $("text").value = draft.text;
@@ -112,6 +143,7 @@
       event.preventDefault();
       const text = $("text").value;
       if (!text.trim()) { $("text").focus(); return; }
+      if (catalogState === "loading" && pendingChoice()) return;
       saveDraft();
       const next = plan(config, text, selected(), catalogIds);
       if (next.mode === "open") { env.location.assign(next.url); return; }
@@ -136,10 +168,8 @@
       }
     });
 
-    return env.fetch(config.catalogUrl)
-      .then((r) => (r.ok ? r.json() : null))
-      .then(renderCatalog)
-      .catch(() => renderCatalog(null));
+    $("capRetry").addEventListener("click", loadCatalog);
+    return loadCatalog();
   }
 
   const api = { knownIds, composeBody, issueUrl, fitsUrl, plan, init, DRAFT_KEY };
@@ -152,6 +182,7 @@
       storage: { getItem: (k) => root.localStorage.getItem(k), setItem: (k, v) => root.localStorage.setItem(k, v) },
       clipboard: { writeText: (t) => root.navigator.clipboard.writeText(t) },
       fetch: (url) => root.fetch(url),
+      wait: (ms) => new Promise((resolve) => root.setTimeout(resolve, ms)),
     });
   }
 })(typeof window !== "undefined" ? window : null);

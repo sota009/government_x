@@ -18,17 +18,16 @@
     <a class="nav-link" href="/dashboard/">ダッシュボード</a>
   </header>
 
-  <section class="panel" lang="en" id="capPicker" hidden>
-    <h2 class="panel-title">Government capabilities</h2>
-    <div id="capList" class="cap-grid" role="group" aria-label="Optional government capabilities"></div>
-  </section>
-
   <form class="panel" id="requestForm">
     <textarea id="text" name="text" rows="10" maxlength="{{MAX_REQUEST_CHARS}}" required autofocus></textarea>
     <div class="bar actions">
       <span class="origin">送信先: <a href="{{ISSUE_FORM_URL}}" target="_blank" rel="noopener noreferrer">github.com/{{REPO}}</a>（公開Issue）</span>
       <button type="submit" id="submit" class="primary">GitHubで送信</button>
     </div>
+    <p id="capNotice" class="state" role="status" aria-live="polite" hidden>
+      <span>使う機能を読み込めません。選択なしで送信されます。</span>
+      <button type="button" id="capRetry" class="quiet">再試行</button>
+    </p>
   </form>
 
   <section class="panel" id="tooLong" role="alert" hidden>
@@ -40,6 +39,11 @@
     <p id="copyState" class="state" role="status" aria-live="polite"></p>
     <textarea id="copySource" rows="6" readonly hidden aria-label="コピーする内容"></textarea>
   </section>
+
+  <details class="panel" id="capPicker" hidden>
+    <summary id="capSummary">使う機能</summary>
+    <div id="capList" class="cap-grid" role="group" aria-labelledby="capSummary" lang="en"></div>
+  </details>
 </main>
 </div>
 <script src="/static/config.js"></script>

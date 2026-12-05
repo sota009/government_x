@@ -23,7 +23,9 @@ async function run(scenario) {
     createElement: (tag) => element(tag),
     querySelectorAll: () => (els.capList ? els.capList.children.map((label) => label.children[0]) : []),
   };
-  ["capPicker", "tooLong", "copySource"].forEach((id) => { document.getElementById(id).hidden = true; });
+  ["capPicker", "tooLong", "copySource", "capNotice"].forEach((id) => { document.getElementById(id).hidden = true; });
+  const catalogs = scenario.catalogs || [scenario.catalog];
+  let release = () => {};
   const store = Object.assign({}, scenario.storage || {});
   const opened = [];
   const copied = [];
@@ -36,13 +38,31 @@ async function run(scenario) {
     clipboard: {
       writeText: async (text) => { if (scenario.clipboardFails) throw new Error("denied"); copied.push(text); },
     },
-    fetch: async (url) => {
+    // "catalogs" lists what each successive request gets: a catalog, null (offline) or "pending".
+    fetch: (url) => {
+      const answer = catalogs[Math.min(fetched.length, catalogs.length - 1)];
       fetched.push(url);
-      if (!scenario.catalog) throw new Error("offline");
-      return { ok: true, json: async () => scenario.catalog };
+      if (answer === "pending") return new Promise((resolve) => { release = () => resolve({ ok: true, json: async () => scenario.catalog }); });
+      if (!answer) return Promise.reject(new Error("offline"));
+      return Promise.resolve({ ok: true, json: async () => answer });
     },
+    wait: () => (scenario.timeoutFires ? Promise.resolve() : new Promise(() => {})),
   };
-  await portal.init(env);
+  const state = () => ({
+    submitDisabled: !!els.submit.disabled, noticeHidden: els.capNotice.hidden, pickerHidden: els.capPicker.hidden,
+    summary: els.capSummary.textContent, opened: opened.slice(),
+  });
+  const started = portal.init(env);
+  let whileLoading = null;
+  if (catalogs[0] === "pending" && !scenario.timeoutFires) {
+    els.requestForm.fire("submit");
+    whileLoading = state();
+    release();
+  }
+  await started;
+  await new Promise((resolve) => setImmediate(resolve));
+  const settled = state();
+  if (scenario.retry) { await els.capRetry.fire("click"); }
   const restoredText = els.text.value;
   const boxes = () => document.querySelectorAll();
   const restoredChecked = boxes().filter((b) => b.checked).map((b) => b.value);
@@ -57,6 +77,8 @@ async function run(scenario) {
     restoredText, restoredChecked, opened, copied, fetched,
     rendered: boxes().map((b) => b.value),
     pickerHidden: els.capPicker.hidden,
+    pickerOpen: !!els.capPicker.open,
+    whileLoading, settled, final: state(),
     tooLongHidden: els.tooLong.hidden,
     copySource: els.copySource.value,
     copySourceHidden: els.copySource.hidden,

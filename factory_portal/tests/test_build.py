@@ -93,6 +93,15 @@ class BuildTest(unittest.TestCase):
         self.assertIn('href="https://github.com/sota009/government_x/issues/new?template=app-request.yml"', html)
         self.assertEqual(len(re.findall(r"<textarea[^>]*\srequired", html)), 1)
         self.assertEqual(len(re.findall(r'<button type="submit"', html)), 1)
+        # The request and the send button come first; the optional picker is folded below them.
+        order = [html.index(mark) for mark in ('<textarea id="text"', f"github.com/{build.REPO}</a>",
+                                                '<button type="submit"', 'id="tooLong"',
+                                                '<details class="panel" id="capPicker" hidden>')]
+        self.assertEqual(order, sorted(order))
+        self.assertNotRegex(html, r"<details[^>]*\sopen")
+        self.assertIn('<summary id="capSummary">使う機能</summary>', html)
+        self.assertIn('role="group" aria-labelledby="capSummary"', html)
+        self.assertNotIn("<p class=\"hint", html)
         self.assertFalse(re.findall(r"/api/|localhost|127\.0\.0\.1|token", html, re.I))
         config = json.loads(config_js.split("=", 1)[1].rstrip(";\n"))
         self.assertEqual(config, build.portal_config())

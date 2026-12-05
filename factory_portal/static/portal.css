@@ -4,3 +4,11 @@
 .origin { font-size: 13px; color: var(--secondary); overflow-wrap: anywhere; }
 .too-long-text { margin: 0; }
 #copySource { margin-top: 12px; min-height: 0; }
+#capPicker > summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; }
+#capPicker > summary::before { content: "+"; width: 1.2em; color: var(--muted); }
+#capPicker[open] > summary::before { content: "\2212"; }
+#capPicker > summary::-webkit-details-marker { display: none; }
+#capNotice { color: var(--warn); margin-top: 8px; }
+@media (max-width: 480px) {
+  #text { min-height: 150px; height: 150px; }
+}
