@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "capabilities": [
+    {
+      "id": "identity-link",
+      "name": "National ID sign-in (My Number / SSN, mocked)",
+      "summary": "Residents sign in with a mocked national ID; the app stores only an opaque token linked to verified identity.",
+      "category": "identity",
+      "checks": [
+        "National ID numbers never appear raw in application logs",
+        "Verified identity is stored as a token field named in the manifest, not the raw ID"
+      ],
+      "manifest_key": "identity_link",
+      "status": "mock"
+    },
+    {
+      "id": "resident-prefill",
+      "name": "Once-only resident profile (shared verified data)",
+      "summary": "Name, date of birth, and address are verified once and prefilled on later forms with consent and provenance.",
+      "category": "data",
+      "checks": [
+        "Prefilled fields carry provenance in audit logs",
+        "Data is used only for purposes listed in active consent records"
+      ],
+      "manifest_key": "resident_prefill",
+      "status": "mock"
+    },
+    {
+      "id": "address-change-sync",
+      "name": "Move once, update every procedure",
+      "summary": "When a resident updates their address with consent, linked procedures and partner municipalities receive the change.",
+      "category": "data",
+      "checks": [
+        "Address updates emit sync events with consent reference",
+        "Reused address fields include fresh provenance after a move"
+      ],
+      "manifest_key": "address_change_sync",
+      "status": "mock"
+    },
+    {
+      "id": "consent-ledger",
+      "name": "Consent ledger",
+      "summary": "Every data use is tied to a revocable consent record with purpose, fields, and expiry.",
+      "category": "data",
+      "checks": [
+        "Fetched fields stay within scopes granted in consent records",
+        "Processing steps match the purpose on the active consent"
+      ],
+      "manifest_key": "consent_ledger",
+      "status": "ready"
+    },
+    {
+      "id": "citizen-agent-mcp",
+      "name": "Personal AI agent (MCP)",
+      "summary": "Residents may file through a personal agent via the app MCP endpoint; writes require resident confirmation.",
+      "category": "citizen-access",
+      "checks": [
+        "Manifest lists every agent tool with scopes and write flags",
+        "Write and submit tools require human confirmation in code and logs"
+      ],
+      "manifest_key": "citizen_agent_mcp",
+      "status": "ready"
+    },
+    {
+      "id": "e-signature",
+      "name": "Electronic signature (mock)",
+      "summary": "Residents sign declarations with a mocked e-sign step; signature events are auditable without storing biometric data.",
+      "category": "citizen-access",
+      "checks": [
+        "Signature completions are logged without raw signature images in logs",
+        "Manifest declares which procedures require a signature"
+      ],
+      "manifest_key": "e_signature",
+      "status": "mock"
+    },
+    {
+      "id": "fee-payment",
+      "name": "Fee payment (mock)",
+      "summary": "Residents see a fee quote and pay through a mocked payment connector; no real card processing.",
+      "category": "payments",
+      "checks": [
+        "Payment state changes produce structured audit events",
+        "Card numbers and CVV never appear in logs"
+      ],
+      "manifest_key": "fee_payment",
+      "status": "mock"
+    },
+    {
+      "id": "notifications",
+      "name": "Status notifications",
+      "summary": "Residents receive plain-language updates when a procedure status changes, channel declared in manifest.",
+      "category": "communication",
+      "checks": [
+        "Notification sends are recorded in audit logs",
+        "Message bodies in logs exclude full addresses and national IDs"
+      ],
+      "manifest_key": "notifications",
+      "status": "ready"
+    },
+    {
+      "id": "eligibility-rules",
+      "name": "Program eligibility rules",
+      "summary": "Means-tested or rules-driven programs use published rule packs and must match hidden oracle fixtures.",
+      "category": "rules",
+      "checks": [
+        "Determination output matches rule YAML and hidden test fixtures",
+        "Ineligible outcomes include plain-language appeal information"
+      ],
+      "manifest_key": "eligibility_rules",
+      "status": "ready"
+    }
+  ]
+}
