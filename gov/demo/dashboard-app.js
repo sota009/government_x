@@ -1,30 +1,44 @@
 /* Gov pack factory monitor — application logic (no build). */
-const LOG_URL = "./sample-log.jsonl";
+const LOG_URLS = ["./sample-log.jsonl", "./runs/run_ward_office_live.jsonl"];
 const GATE_ORDER = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"];
 const C = () => window.GovDemoCopy;
 const PIPELINE = ["Plan", "Build", "Test", "Gate", "Repair", "Deploy"];
 const RUNS = {
+  run_ward_office_live: {
+    label: "Ward-office procedures (live pipeline)",
+    request: "gov/requests/ward-office-procedures.md",
+    blurb: "Government checks and CI steps come from a local pipeline recording.",
+    live: true,
+  },
   run_ward_office_procedures: {
-    label: "Ward-office procedures (sample run)",
+    label: "Ward-office procedures (synthetic fallback)",
     request: "intake example · ward-office procedures",
-    blurb: "Synthetic demo only — shows selected government capabilities and their automatic checks (not a live app).",
+    blurb: "Hand-written timeline for demo fallback only.",
+    live: false,
   },
   run_once_only_benefits: {
     label: "Once-only benefits",
     request: "gov/requests/once-only-benefits.md",
     blurb: "Reuse verified records across offices; residents may use a personal assistant.",
+    live: false,
   },
   run_certificate_request: {
     label: "Certificate request",
     request: "gov/requests/certificate-request.md",
     blurb: "Different request file, same compliance pack.",
+    live: false,
   },
   run_accountability_incidents: {
     label: "FY2027 policy incident",
     request: "gov/contracts/accountability-record.schema.json",
     blurb: "Synthetic FY2027 limit change and blocked public incident draft.",
+    live: false,
   },
 };
+
+const SYNTHETIC_DATA_NOTE = "All metrics on this page are synthetic demo data.";
+const LIVE_DATA_NOTE =
+  "Timestamps and operations data come from a local pipeline recording. No city-hall app is deployed.";
 const INCIDENT_BY_TASK = {
   task_f6_policy: "inc_f6_resolved",
   task_f7_leak: "inc_f7_leaky",
@@ -36,10 +50,12 @@ function seedExplain(taskId) {
 const FIELDS = ["ts", "run_id", "task_id", "event", "actor", "status", "detail", "attempt", "gate"];
 
 let allEvents = [];
-let activeRunId = "run_ward_office_procedures";
+let activeRunId = "run_ward_office_live";
 let capabilityCatalog = null;
 let runCapabilities = {};
-let activeView = "overview";
+let activeView = "factory-hub";
+let pipelineController = null;
+let operationsData = null;
 let logFilter = "all";
 let baseline = null;
 let journeyData = null;
@@ -82,6 +98,65 @@ function parseLog(text) {
     events.push(event);
   });
   return events.sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
+}
+
+function eventExplainCtx(e) {
+  if (!e) return null;
+  return {
+    runId: e.run_id,
+    taskId: e.task_id,
+    gate: e.gate || undefined,
+    label: e.detail?.slice(0, 80),
+    eventTs: e.ts,
+  };
+}
+
+function renderOperations() {
+  const grid = document.getElementById("operationsGrid");
+  const incList = document.getElementById("operationsIncidents");
+  const note = document.getElementById("opsSampleNote");
+  if (!grid || !operationsData) return;
+  if (note && operationsData.sample_note) note.textContent = operationsData.sample_note;
+  grid.innerHTML = "";
+  (operationsData.apps || []).forEach((app) => {
+    const tr = document.createElement("tr");
+    const healthCls = app.health === "healthy" ? "pass" : app.health === "degraded" ? "warn" : "fail";
+  const rel = app.last_release_utc
+      ? new Date(app.last_release_utc).toISOString().replace("T", " ").slice(0, 16) + " UTC"
+      : "—";
+    tr.innerHTML = `
+      <td><strong>${app.name}</strong><br><span class="mono" style="font-size:11px;color:var(--muted)">${app.release_label || ""}</span></td>
+      <td>${app.environment}</td>
+      <td><span class="pill ${healthCls}">${app.health}</span></td>
+      <td class="mono" style="font-size:12px">${rel}</td>
+      <td>${app.checks_passing} / ${app.checks_total}</td>
+      <td>${app.open_incidents}</td>
+      <td>${app.uptime_30d || "—"}</td>`;
+    grid.appendChild(tr);
+  });
+  if (incList) {
+    incList.replaceChildren();
+    (operationsData.recent_incidents || []).forEach((inc) => {
+      const li = document.createElement("li");
+      const app = (operationsData.apps || []).find((a) => a.id === inc.app_id);
+      li.innerHTML = `<span class="pill pending">${inc.status}</span><div><strong>${inc.title}</strong>
+        <p>${app?.name || inc.app_id} · opened ${inc.opened_utc?.replace("T", " ").replace("Z", " UTC")}</p></div>`;
+      incList.appendChild(li);
+    });
+    if (!(operationsData.recent_incidents || []).length) {
+      incList.innerHTML = "<li><span class=\"pill pass\">none</span><div><p>No open incidents in sample data.</p></div></li>";
+    }
+  }
+}
+
+function syncPipelineReplay() {
+  if (!pipelineController) return;
+  const evs = runEvents();
+  if (pipelineController._defaultTz) {
+    pipelineController.setTimezone(pipelineController._defaultTz);
+    pipelineController._defaultTz = null;
+  }
+  pipelineController.setEvents(evs);
 }
 
 function runGateStates(events) {
@@ -213,6 +288,19 @@ function eventPhase(e) {
   return "Build";
 }
 
+function updateRunChrome() {
+  const run = RUNS[activeRunId];
+  const live = run?.live === true;
+  const note = document.getElementById("demoDataNote");
+  if (note) note.textContent = live ? LIVE_DATA_NOTE : SYNTHETIC_DATA_NOTE;
+  const sub = document.getElementById("railSub");
+  if (sub) sub.textContent = live ? "compliance monitor · live pipeline" : "compliance monitor · synthetic";
+  const developTitle = document.querySelector(".develop-panel > h3");
+  if (developTitle) {
+    developTitle.textContent = live ? "Work board · live ward-office run" : "Work board · sample timeline";
+  }
+}
+
 function setActiveRun(runId) {
   if (!RUNS[runId] || !allEvents.some((e) => e.run_id === runId)) return;
   activeRunId = runId;
@@ -224,12 +312,23 @@ function setActiveRun(runId) {
 
 function setView(view) {
   activeView = view;
+  const focus = view === "develop" || view === "operations";
+  document.body.classList.toggle("view-factory-focus", focus);
   document.querySelectorAll("#viewNav button").forEach((b) => {
     b.classList.toggle("on", b.dataset.view === view);
   });
   document.querySelectorAll("[data-view-panel]").forEach((p) => {
     p.hidden = p.dataset.viewPanel !== view;
   });
+  if (view === "develop" || view === "operations") {
+    window.MotionDashboard?._explain?.close?.();
+  }
+  const title = document.getElementById("pageTitle");
+  const meta = document.getElementById("meta");
+  if (title && view === "develop") title.textContent = "Factory work board";
+  else if (title && view === "operations") title.textContent = "Operations";
+  else if (title) title.textContent = "Software factory run";
+  if (meta && focus) meta.textContent = RUNS[activeRunId]?.label || meta.textContent;
 }
 
 function setLogFilter(next) {
@@ -1033,7 +1132,10 @@ function renderComparePanel() {
 }
 
 function handlePaletteCommand(cmd) {
-  if (cmd === "view-overview") setView("overview");
+  if (cmd === "view-factory-hub") setView("factory-hub");
+  else if (cmd === "view-develop") setView("develop");
+  else if (cmd === "view-operations") setView("operations");
+  else if (cmd === "view-overview") setView("overview");
   else if (cmd === "view-compliance") setView("compliance");
   else if (cmd === "view-journey") setView("journey");
   else if (cmd === "view-agent") setView("agent");
@@ -1045,7 +1147,7 @@ function handlePaletteCommand(cmd) {
     setView("logs");
     setLogFilter("repair");
   }
-  else if (cmd === "run-ward-office") setActiveRun("run_ward_office_procedures");
+  else if (cmd === "run-ward-office") setActiveRun("run_ward_office_live");
   else if (cmd.startsWith("explain-cap-")) {
     const rest = cmd.slice("explain-cap-".length);
     let cap = null;
@@ -1151,10 +1253,12 @@ function render(events) {
   const meta = RUNS[activeRunId];
   document.getElementById("content").hidden = false;
   document.getElementById("meta").textContent = `${meta?.label || activeRunId} · ${meta?.blurb || ""}`;
+  updateRunChrome();
   renderPromotion(slice);
   renderFactoryStages(slice);
   renderCompactTimeline(slice);
   renderCapabilitiesRun();
+  syncPipelineReplay();
   window.MotionDashboard?._palette?.setExtras(buildPaletteExtras());
   renderComparePanel();
   if (pipelineOpen) renderPipelineActivity(slice);
@@ -1187,9 +1291,26 @@ function showError(err, usedFallback) {
     <pre>${String(err.message || err)}</pre>`;
 }
 
+async function loadEventLogs() {
+  const chunks = [];
+  for (const url of LOG_URLS) {
+    try {
+      const res = await fetch(url, { cache: "no-store" });
+      if (res.ok) chunks.push(await res.text());
+    } catch (_e) {
+      /* optional run log */
+    }
+  }
+  if (chunks.length) return parseLog(chunks.join("\n"));
+  return parseLog(EMBEDDED_LOG);
+}
+
 async function boot() {
   document.querySelectorAll("#viewNav button").forEach((b) => {
     b.addEventListener("click", () => setView(b.dataset.view));
+  });
+  document.querySelectorAll("[data-goto-view]").forEach((b) => {
+    b.addEventListener("click", () => setView(b.dataset.gotoView));
   });
   document.querySelectorAll("[data-log-filter]").forEach((b) => {
     b.addEventListener("click", () => setLogFilter(b.dataset.logFilter));
@@ -1239,15 +1360,33 @@ async function boot() {
     });
   }
 
-  const [bRes, jRes, m1, m2, accIdx, runCapRes] = await Promise.all([
+  if (window.FactoryBoard || window.FactoryPipeline) {
+    const tz =
+      typeof Intl !== "undefined" && Intl.DateTimeFormat
+        ? Intl.DateTimeFormat().resolvedOptions().timeZone
+        : "UTC";
+    const init = window.FactoryBoard?.init || window.FactoryPipeline?.init;
+    pipelineController = init(document.getElementById("pipelineRoot"), {
+      onExplainEvent: (e) => openExplain(eventExplainCtx(e)),
+    });
+    if (pipelineController) {
+      pipelineController._defaultTz = tz;
+      window.pipelineReplay = pipelineController;
+    }
+  }
+
+  const [bRes, jRes, m1, m2, accIdx, runCapRes, opsRes] = await Promise.all([
     fetch("./data/gov_baseline.json"),
     fetch("./data/journey.json"),
     fetch("./data/once-only-app.gov-manifest.json"),
     fetch("./data/certificate-app.gov-manifest.json"),
     fetch("./data/accountability/index.json"),
     fetch("./data/run-capabilities.json"),
+    fetch("./data/operations.json"),
   ]);
   runCapabilities = await runCapRes.json();
+  operationsData = await opsRes.json();
+  renderOperations();
   for (const url of ["../capabilities/catalog.json", "./data/capabilities-catalog.json"]) {
     try {
       const r = await fetch(url, { cache: "no-store" });
@@ -1278,10 +1417,12 @@ async function boot() {
   );
   window.MotionDashboard?._palette?.setExtras(buildPaletteExtras());
 
+  const params = new URLSearchParams(typeof location !== "undefined" ? location.search : "");
+  const runParam = params.get("run");
+  if (runParam && RUNS[runParam]) activeRunId = runParam;
+
   try {
-    const res = await fetch(LOG_URL, { cache: "no-store" });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    render(parseLog(await res.text()));
+    render(await loadEventLogs());
   } catch (err) {
     try {
       render(parseLog(EMBEDDED_LOG));

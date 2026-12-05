@@ -68,8 +68,9 @@ class BuildTest(unittest.TestCase):
             app = (out / "dashboard/dashboard-app.js").read_text(encoding="utf-8")
             refs = set(re.findall(r'<script[^>]*\ssrc="(\./[^"]+)"', html))
             refs |= set(re.findall(r'fetch\(\s*"(\.{1,2}/[^"]+)"', app))
-            refs |= set(re.findall(r'\[\s*"(\.\./[^"]+)"\s*,\s*"(\./[^"]+)"\s*\]', app)[0])
-            refs.add(re.search(r'LOG_URL = "([^"]+)"', app).group(1))
+            for pair in re.findall(r'\[\s*"(\.\./[^"]+)"\s*,\s*"(\./[^"]+)"\s*\]', app):
+                refs.update(pair)
+            refs |= set(re.findall(r'"(\./[^"]+\.jsonl)"', app))
             index = json.loads((out / "dashboard/data/accountability/index.json").read_text(encoding="utf-8"))
             for incident in index["incidents"]:
                 refs.add(f"./data/accountability/{incident['file']}")
