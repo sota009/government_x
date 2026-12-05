@@ -13,6 +13,9 @@ import sys
 from pathlib import Path
 
 REPO = "sota009/government_x"
+# The account whose comments, pull requests and review verdicts count as the factory's own records
+# (the service login of factory/, see factory/README.md). The dashboard ignores everyone else's.
+OPERATOR = "o-shina"
 ISSUE_TEMPLATE = "app-request.yml"
 ISSUE_FIELD = "request"
 ISSUE_TEMPLATE_PATH = f".github/ISSUE_TEMPLATE/{ISSUE_TEMPLATE}"
@@ -25,6 +28,7 @@ MAX_URL_CHARS = 6500
 FIELD_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 RESERVED_QUERY_KEYS = frozenset({"template", "title", "body", "labels", "assignees", "milestone", "projects", "type"})
 
+DEMO = "demo/replay/"
 _DASHBOARD_DATA = (
     "capabilities-catalog.json",
     "certificate-app.gov-manifest.json",
@@ -40,25 +44,33 @@ _DASHBOARD_DATA = (
     "accountability/published/public_inc_f6_resolved.json",
 )
 
-# published path -> source path (both relative, POSIX). The dashboard is published unmodified.
+# published path -> source path (both relative, POSIX).
+# /dashboard/ is the live progress of real requests. The recorded sample replay of gov/demo is published
+# unmodified under /demo/replay/ and shown inside /demo/, a page that labels it as a demo.
 ASSETS: dict[str, str] = {
     "index.html": "factory_portal/static/index.html",
     "404.html": "factory_portal/static/404.html",
     "static/portal.js": "factory_portal/static/portal.js",
     "static/portal.css": "factory_portal/static/portal.css",
     "static/app.css": "intake/static/app.css",
-    # dashboard-app.js reads ../capabilities/catalog.json first; the form reads the same file.
+    "static/dashboard.js": "factory_portal/static/dashboard.js",
+    "static/dashboard.css": "factory_portal/static/dashboard.css",
+    # The form and the live dashboard read this file for the names of the capabilities.
     "capabilities/catalog.json": "gov/capabilities/catalog.json",
-    "dashboard/index.html": "gov/demo/dashboard.html",
-    "dashboard/dashboard-app.js": "gov/demo/dashboard-app.js",
-    "dashboard/demo-copy.js": "gov/demo/demo-copy.js",
-    "dashboard/motion-widgets.js": "gov/demo/motion-widgets.js",
-    "dashboard/accountability-redact.js": "gov/demo/accountability-redact.js",
-    "dashboard/sample-log.jsonl": "gov/demo/sample-log.jsonl",
-    **{f"dashboard/data/{name}": f"gov/demo/data/{name}" for name in _DASHBOARD_DATA},
+    "dashboard/index.html": "factory_portal/static/dashboard.html",
+    "demo/index.html": "factory_portal/static/demo.html",
+    # dashboard-app.js reads ../capabilities/catalog.json first, relative to the page it runs in.
+    "demo/capabilities/catalog.json": "gov/capabilities/catalog.json",
+    f"{DEMO}index.html": "gov/demo/dashboard.html",
+    f"{DEMO}dashboard-app.js": "gov/demo/dashboard-app.js",
+    f"{DEMO}demo-copy.js": "gov/demo/demo-copy.js",
+    f"{DEMO}motion-widgets.js": "gov/demo/motion-widgets.js",
+    f"{DEMO}accountability-redact.js": "gov/demo/accountability-redact.js",
+    f"{DEMO}sample-log.jsonl": "gov/demo/sample-log.jsonl",
+    **{f"{DEMO}data/{name}": f"gov/demo/data/{name}" for name in _DASHBOARD_DATA},
 }
 GENERATED = ("static/config.js",)
-TEMPLATED = frozenset({"index.html"})
+TEMPLATED = frozenset({"index.html", "dashboard/index.html"})
 FORBIDDEN_SOURCE_ROOTS = ("app", ".git", ".github", "e2e")
 FORBIDDEN_PARTS = frozenset({"tests", "testdata", "fixtures", ".state", "__pycache__", "node_modules"})
 
@@ -78,10 +90,14 @@ def issue_form_url() -> str:
 def portal_config() -> dict:
     return {
         "repo": REPO,
+        "operator": OPERATOR,
         "issueFormUrl": issue_form_url(),
         "field": ISSUE_FIELD,
         "maxUrlChars": MAX_URL_CHARS,
         "catalogUrl": "/capabilities/catalog.json",
+        # Optional published snapshots (issue-<n>.json, index.json) the dashboard falls back to when the
+        # visitor's anonymous GitHub quota is used up. Nothing in this package writes them.
+        "dataUrl": "/dashboard-data/",
     }
 
 
