@@ -1,0 +1,7 @@
+{
+  "fixture_id": "med_dev_02",
+  "visibility": "dev",
+  "household_size": 4,
+  "monthly_gross_income": 5200.00,
+  "expected": { "eligible": false, "limit": 3795.00 }
+}

@@ -1,0 +1,7 @@
+{
+  "fixture_id": "med_hidden_02",
+  "visibility": "hidden",
+  "household_size": 1,
+  "monthly_gross_income": 1835.41,
+  "expected": { "eligible": false, "limit": 1835.40 }
+}
