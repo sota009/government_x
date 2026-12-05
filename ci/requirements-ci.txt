@@ -1,0 +1,3 @@
+# Tools used only by the ci-static job. Pinned; nothing here ships with the product.
+ruff==0.17.6
+mypy==2.4.1

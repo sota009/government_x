@@ -1,0 +1,7 @@
+# Correctness only (syntax, undefined names, unused imports, broken calls): no style rules.
+target-version = "py312"
+line-length = 120
+
+[lint]
+select = ["E9", "F", "PLE"]
+ignore = ["PLE2502", "PLE2510", "PLE2512", "PLE2513", "PLE2514", "PLE2515"]
