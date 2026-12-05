@@ -1,0 +1,10 @@
+{
+  "run_once_only_benefits": {
+    "path": "../contracts/examples/once-only-app.gov-manifest.json",
+    "fetch": "./data/once-only-app.gov-manifest.json"
+  },
+  "run_certificate_request": {
+    "path": "../contracts/examples/certificate-app.gov-manifest.json",
+    "fetch": "./data/certificate-app.gov-manifest.json"
+  }
+}

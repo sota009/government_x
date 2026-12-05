@@ -1,0 +1,98 @@
+{
+  "profile_id": "gov_baseline",
+  "title": "US/JP public-sector baseline (hackathon pack)",
+  "requirements": [
+    {
+      "id": "GOV-001",
+      "title": "Ship gov-manifest.json at app root",
+      "legal_refs": [
+        {
+          "name": "OMB M-25-21 (Federal zero trust / software inventory)",
+          "url": "https://www.whitehouse.gov/wp-content/uploads/2025/04/M-25-21-Accelerating-Federal-Use-of-AI-through-Innovation-Governance-and-Resilience-04302025.pdf"
+        }
+      ],
+      "gate": null
+    },
+    {
+      "id": "GOV-002",
+      "title": "No PII or raw eligibility amounts in application logs",
+      "legal_refs": [
+        { "name": "Privacy Act of 1974 (5 U.S.C. § 552a)", "url": "https://www.justice.gov/opcl/privacy-act-1974" },
+        { "name": "IRS Publication 1075 (FTI safeguarding)", "url": "https://www.irs.gov/pub/irs-pdf/p1075.pdf" },
+        { "name": "個人情報保護法", "url": "https://www.ppc.go.jp/personalinfo/legal/" }
+      ],
+      "gate": "G1"
+    },
+    {
+      "id": "GOV-003",
+      "title": "Policy logic matches rules and hidden oracle fixtures",
+      "legal_refs": [
+        { "name": "USDA FNS SNAP eligibility", "url": "https://www.fns.usda.gov/snap/recipient/eligibility" },
+        { "name": "デジタル庁ワンスオンリー", "url": "https://www.digital.go.jp/policies/once_only", "unverified": true }
+      ],
+      "gate": "G2"
+    },
+    {
+      "id": "GOV-004",
+      "title": "Fetch only consented fields",
+      "legal_refs": [
+        { "name": "Computer Matching and Privacy Protection Act of 1988", "url": "https://www.justice.gov/opcl/computer-matching-and-privacy-protection-act-1988" },
+        { "name": "Login.gov data minimization", "url": "https://login.gov/policy/" }
+      ],
+      "gate": "G3"
+    },
+    {
+      "id": "GOV-005",
+      "title": "Immutable audit trail for fetch, reuse, determination",
+      "legal_refs": [
+        { "name": "OMB M-25-21 (AI governance logging)", "url": "https://www.whitehouse.gov/wp-content/uploads/2025/04/M-25-21-Accelerating-Federal-Use-of-AI-through-Innovation-Governance-and-Resilience-04302025.pdf" },
+        { "name": "NIST SP 800-63-4", "url": "https://pages.nist.gov/800-63-4/" }
+      ],
+      "gate": "G4"
+    },
+    {
+      "id": "GOV-006",
+      "title": "Once-only reuse requires provenance and re-verification",
+      "legal_refs": [
+        { "name": "行政手続オンライン化法（ワンスオンリー）", "url": "https://elaws.e-gov.go.jp/document?lawid=503AC0000000021", "unverified": true },
+        { "name": "番号法（マイナンバー法）", "url": "https://elaws.e-gov.go.jp/document?lawid=425AC0000000027", "unverified": true }
+      ],
+      "gate": "G6"
+    },
+    {
+      "id": "GOV-007",
+      "title": "Purpose limitation across procedures",
+      "legal_refs": [
+        { "name": "Privacy Act — routine use", "url": "https://www.justice.gov/opcl/privacy-act-1974" },
+        { "name": "個人情報保護法 — 利用目的の限定", "url": "https://www.ppc.go.jp/personalinfo/legal/" }
+      ],
+      "gate": "G7"
+    },
+    {
+      "id": "GOV-008",
+      "title": "Citizen agents via MCP with human confirmation",
+      "legal_refs": [
+        { "name": "OMB M-25-21 (agency AI interfaces)", "url": "https://www.whitehouse.gov/wp-content/uploads/2025/04/M-25-21-Accelerating-Federal-Use-of-AI-through-Innovation-Governance-and-Resilience-04302025.pdf" }
+      ],
+      "gate": "G8"
+    },
+    {
+      "id": "GOV-009",
+      "title": "Web UI meets WCAG 2.1 Level AA",
+      "legal_refs": [
+        { "name": "WCAG 2.1 AA", "url": "https://www.w3.org/TR/WCAG21/" },
+        { "name": "DOJ ADA Title II web rule (2024)", "url": "https://www.ada.gov/resources/2024-03-08-web-rule/", "unverified": true }
+      ],
+      "gate": "G5"
+    },
+    {
+      "id": "GOV-010",
+      "title": "Plain-language notices with appeal information",
+      "legal_refs": [
+        { "name": "42 CFR § 435.917 (Medicaid notices)", "url": "https://www.ecfr.gov/current/title-42/chapter-IV/subchapter-C/part-435/subpart-J/section-435.917" },
+        { "name": "7 CFR § 273.13 (SNAP denial notices)", "url": "https://www.ecfr.gov/current/title-7/subtitle-B/chapter-II/subchapter-C/part-273/subpart-I/section-273.13" }
+      ],
+      "gate": null
+    }
+  ]
+}
