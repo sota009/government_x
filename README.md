@@ -6,15 +6,15 @@ ClearPath turns a public-service team's request into a tested, deployed web app.
 
 ## The app the factory shipped
 
-A city team asked for a one-screen mock reception desk. A resident can select **Move in** (転入, the left button) or **Childbirth** (出産, the right button). The page acknowledges the selection immediately. Select the other procedure and the message changes in place. A screen reader can announce the new message. Both actions run in the browser. The demo collects no resident details and sends no filing to a government office.
+A city team asked for a one-screen mock reception desk. Select **Move-in** to see “Move-in request received.” Then select **Birth registration** to see “Birth registration request received.” The message changes in place and a screen reader can announce it. Both actions run in the browser. The demo collects no resident details and sends no filing to a government office. [English interface and acceptance criteria](https://github.com/sota009/government_x/pull/91)
 
-The team can open the deployment through Cloudflare Access. Anyone with a clone can try the same HTML and JavaScript locally with Python 3. Run this from the repository root, open the local address, and try both buttons.
+The team can open the deployment through Cloudflare Access. Anyone with a clone can try the English interface locally with Python 3. Run this from the repository root, open the local address, and try both buttons.
 
 ```sh
 python3 -m http.server 8080 --bind 127.0.0.1 --directory app
 ```
 
-[Open the local app](http://127.0.0.1:8080/) · [Team deployment](https://government-x-hackathon-prod.pages.dev/) · [Original request](https://github.com/sota009/government_x/issues/68) · [Generated PR](https://github.com/sota009/government_x/pull/77) · [Successful production deployment](https://github.com/sota009/government_x/actions/runs/47499402762/job/145610111348)
+[Open the local app](http://127.0.0.1:8080/) · [Team deployment](https://government-x-hackathon-prod.pages.dev/) · [Original request](https://github.com/sota009/government_x/issues/68) · [Generated PR](https://github.com/sota009/government_x/pull/77) · [Production deployment of the original request](https://github.com/sota009/government_x/actions/runs/47499402762/job/145610111348)
 
 ### What a more complex service can use
 
