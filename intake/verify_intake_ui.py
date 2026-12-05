@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Playwright checks and screenshots for intake UI.
 
 Nothing here reaches GitHub: the form talks to a local server whose issue client is the tests' stand-in."""
@@ -21,20 +20,30 @@ if str(ROOT) not in sys.path:
 from intake.server import make_server
 from intake.service import IntakeService
 from intake.store import Store
-from intake.tests.helpers import FakeFormatter, FakeIssueClient, SAMPLE_REQUEST
+from intake.tests.helpers import SAMPLE_REQUEST, FakeFormatter, FakeIssueClient
 
 ARTIFACTS = Path("/opt/cursor/artifacts")
 
 
 def start_server() -> tuple[ThreadingHTTPServer, int, FakeIssueClient]:
-    tmp = Path(tempfile.mkdtemp())
+    tmp = tempfile.mkdtemp()
     client = FakeIssueClient()  # records what would be created; no network, no credentials
-    svc = IntakeService(FakeFormatter(), client, Store(tmp), "github:example-org/example-repo")
+    svc = IntakeService(
+        FakeFormatter(),
+        client,
+        Store(Path(tmp)),
+        "github:example-org/example-repo",
+    )
     server = make_server(svc, 0, dry_run=True)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server, port, client
+
+
+def stop_server(server: ThreadingHTTPServer) -> None:
+    server.shutdown()
+    server.server_close()
 
 
 def api_submit(port: int) -> dict:
@@ -118,16 +127,14 @@ def main() -> int:
             errors.append("command palette template did not fill the request")
         browser.close()
 
-    server.shutdown()
-    server.server_close()
+    stop_server(server)
 
     baseline_path = ARTIFACTS / "intake_baseline.json"
     if baseline_path.exists():
         baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
         server2, port2, _ = start_server()
         fresh = api_submit(port2)
-        server2.shutdown()
-        server2.server_close()
+        stop_server(server2)
         diff_path = args.screenshot_dir / "submission-output-diff.txt"
         new_cmp = json.dumps(
             {"issue": fresh.get("issue"), "body": fresh.get("body"), "keys": sorted(fresh.keys())},
@@ -143,12 +150,13 @@ def main() -> int:
             ensure_ascii=False,
             indent=2,
         )
-        # diff -u needs two files; write both and diff
         old_f = args.screenshot_dir / "submission-baseline.json"
         new_f = args.screenshot_dir / "submission-new.json"
         old_f.write_text(old_cmp, encoding="utf-8")
         new_f.write_text(new_cmp, encoding="utf-8")
-        diff_out = subprocess.run(["diff", "-u", str(old_f), str(new_f)], capture_output=True, text=True)
+        diff_out = subprocess.run(
+            ["diff", "-u", str(old_f), str(new_f)], check=False, capture_output=True, text=True
+        )
         diff_path.write_text(diff_out.stdout or "(no differences)\n", encoding="utf-8")
         if fresh.get("body") != baseline["body"]:
             errors.append("issue body changed for SAMPLE_REQUEST")
