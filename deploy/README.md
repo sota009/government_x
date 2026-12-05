@@ -10,7 +10,7 @@ workflow は `.github/workflows/release.yml`、判定は `deploy/release.py`（�
 
 ## リリースのしかた（開発者）
 
-1. リリースしたい PR ごとに、期待する動きを `deploy/release-checks/<PR番号>.json` に書いて、その PR に含める。
+1. リリースしたい PR ごとに、期待する動きを `deploy/release-checks/<PR番号>.json` に書く。
 
    ```json
    {
@@ -23,7 +23,10 @@ workflow は `.github/workflows/release.yml`、判定は `deploy/release.py`（�
 
    書けるのは `name`、`path`（サイト内のパス）、`contains`（応答に含まれるはずの文言、1〜10個）、任意の `status`（既定 200）だけ。コマンドは書けない。
    ほかの PR と同じ確認を混ぜてもよいが、その PR だけの確認が1つ以上必要。
-2. PR を `main` にマージし、`main` の CI（`factory-ci`）が緑になるのを待つ。
+
+   宣言は、対象の PR 番号が決まってから **別の設定 PR** で追加する。ファクトリーが生成する PR は `app/` だけを変更し、修復ループもその範囲で回るので、宣言はそこに入れない。Codex またはリリース担当が、対象 PR の番号を見て宣言を書いた PR を出す（同梱の `15.json` は、PR #15 の宣言をこの形で別の PR から追加したもの）。人が手で書く PR では、同じ PR に宣言を含めてもよい。
+   設定 PR は `app/` を変更しないので、`prs` に指定する必要はない。宣言は候補の SHA にあるものを読むので、リリースの前に `main` へマージしておく。
+2. 対象の PR と宣言の PR を `main` にマージし、`main` の CI（`factory-ci`）が緑になるのを待つ。
 3. Actions → `release` → Run workflow（ブランチは `main`）。`prs` にリリース対象の PR 番号を入れる（例 `15 18`）。
 4. 実行の Summary で、PR ごとの検証結果、SHA、URL、本番の配備結果を確認する。
 
@@ -84,7 +87,7 @@ secret を先に、variables を最後に入れる。dev の variables が揃う
 | 表示 | 対処 |
 |---|---|
 | `app changes from pull requests that were not selected: #N` | その PR も `prs` に入れ、確認の宣言を用意する |
-| `no behaviour check is declared` | `deploy/release-checks/<PR番号>.json` を追加する PR をマージする |
+| `no behaviour check is declared` | `deploy/release-checks/<PR番号>.json` を追加する設定 PR をマージしてから実行し直す |
 | `CI on ...` | 該当コミットの `factory-ci` が success になってから実行し直す |
 | `#N failed` / `expected text not found` | dev の表示が宣言と違う。直す PR を出してから実行し直す |
 | `dev changed during the verification` | 検証中に dev が別の版になった。実行し直す |
