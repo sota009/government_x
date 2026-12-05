@@ -1,0 +1,35 @@
+{
+ "summary": "給付金の事前確認デモ画面を app/ に新規作成しました。世帯人数と月収から、架空の上限額にもとづく目安を表示します。入力値は保存も送信もしません。",
+ "files": [
+  {
+   "path": "app/index.html",
+   "content": "<!doctype html>\n<html lang=\"ja\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>給付金の事前確認（デモ）</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<header>\n<h1>給付金の事前確認</h1>\n<p class=\"notice\" role=\"note\">これは架空のデモデータを使った説明用の画面です。実際の制度の金額や判定とは関係ありません。入力した値は保存も送信もされません。</p>\n</header>\n<main>\n<section aria-labelledby=\"form-title\">\n<h2 id=\"form-title\">世帯の情報を入力</h2>\n<form id=\"precheck\" novalidate>\n<div class=\"field\">\n<label for=\"household\">世帯人数（1〜8人）</label>\n<input id=\"household\" name=\"household\" type=\"number\" min=\"1\" max=\"8\" step=\"1\" inputmode=\"numeric\" required>\n</div>\n<div class=\"field\">\n<label for=\"income\">世帯の月収（円）</label>\n<input id=\"income\" name=\"income\" type=\"number\" min=\"0\" step=\"1\" inputmode=\"numeric\" required>\n</div>\n<button type=\"submit\">目安を確認する</button>\n</form>\n<p id=\"result\" class=\"result\" role=\"status\" aria-live=\"polite\"></p>\n</section>\n<section aria-labelledby=\"table-title\">\n<h2 id=\"table-title\">世帯人数ごとの月収の上限額（架空のデモデータ）</h2>\n<table>\n<thead><tr><th scope=\"col\">世帯人数</th><th scope=\"col\">月収の上限額</th></tr></thead>\n<tbody id=\"limits\"></tbody>\n</table>\n</section>\n</main>\n<script src=\"app.js\"></script>\n</body>\n</html>\n"
+  },
+  {
+   "path": "app/style.css",
+   "content": "body {\n  margin: 0 auto;\n  max-width: 40rem;\n  padding: 1rem;\n  font-family: system-ui, sans-serif;\n  line-height: 1.7;\n  color: #1a1a1a;\n  background: #ffffff;\n}\nh1 { font-size: 1.6rem; }\nh2 { font-size: 1.2rem; margin-top: 2rem; }\n.notice {\n  padding: 0.75rem 1rem;\n  border-left: 0.3rem solid #8a5a00;\n  background: #fff6e0;\n}\n.field { margin-bottom: 1rem; }\nlabel { display: block; font-weight: 600; }\ninput {\n  width: 100%;\n  box-sizing: border-box;\n  padding: 0.5rem;\n  font-size: 1rem;\n  border: 1px solid #555555;\n  border-radius: 0.25rem;\n}\nbutton {\n  padding: 0.6rem 1.2rem;\n  font-size: 1rem;\n  color: #ffffff;\n  background: #0b4f9e;\n  border: 0;\n  border-radius: 0.25rem;\n  cursor: pointer;\n}\ninput:focus, button:focus { outline: 3px solid #f2a900; outline-offset: 2px; }\n.result { min-height: 1.7rem; font-weight: 600; }\n.result.ok { color: #0a5c2b; }\n.result.ng { color: #8a1c1c; }\n.result.error { color: #8a1c1c; }\ntable { width: 100%; border-collapse: collapse; }\nth, td { padding: 0.4rem 0.6rem; border: 1px solid #777777; text-align: left; }\n"
+  },
+  {
+   "path": "app/app.js",
+   "content": "(function () {\n  \"use strict\";\n\n  // 架空のデモデータ。実際の制度の金額ではありません。\n  var LIMITS = { 1: 210000, 2: 285000, 3: 360000, 4: 435000, 5: 510000, 6: 585000, 7: 660000, 8: 735000 };\n\n  function yen(value) {\n    return value.toLocaleString(\"ja-JP\") + \" 円\";\n  }\n\n  function judge(household, income) {\n    if (!Number.isInteger(household) || household < 1 || household > 8) {\n      return { kind: \"error\", text: \"世帯人数は 1 から 8 の整数で入力してください。\" };\n    }\n    if (!Number.isFinite(income) || income < 0) {\n      return { kind: \"error\", text: \"月収は 0 以上の数で入力してください。\" };\n    }\n    var limit = LIMITS[household];\n    if (income <= limit) {\n      return { kind: \"ok\", text: \"対象の可能性があります（上限額 \" + yen(limit) + \" 以下）。\" };\n    }\n    return { kind: \"ng\", text: \"対象外の可能性があります（上限額 \" + yen(limit) + \" を超えています）。\" };\n  }\n\n  function renderLimits(body) {\n    Object.keys(LIMITS).forEach(function (size) {\n      var row = document.createElement(\"tr\");\n      var head = document.createElement(\"th\");\n      head.scope = \"row\";\n      head.textContent = size + \" 人\";\n      var cell = document.createElement(\"td\");\n      cell.textContent = yen(LIMITS[size]);\n      row.appendChild(head);\n      row.appendChild(cell);\n      body.appendChild(row);\n    });\n  }\n\n  document.addEventListener(\"DOMContentLoaded\", function () {\n    var form = document.getElementById(\"precheck\");\n    var result = document.getElementById(\"result\");\n    renderLimits(document.getElementById(\"limits\"));\n    form.addEventListener(\"submit\", function (event) {\n      event.preventDefault();\n      var householdText = form.elements.household.value.trim();\n      var incomeText = form.elements.income.value.trim();\n      var outcome;\n      if (householdText === \"\" || incomeText === \"\") {\n        outcome = { kind: \"error\", text: \"世帯人数と月収の両方を入力してください。\" };\n      } else {\n        outcome = judge(Number(householdText), Number(incomeText));\n      }\n      result.className = \"result \" + outcome.kind;\n      result.textContent = outcome.text;\n    });\n  });\n})();\n"
+  }
+ ],
+ "criteria": [
+  {
+   "number": 1,
+   "how": "app/index.html のフォームと app/app.js の submit 処理で、ボタンを押すと結果を表示する。"
+  },
+  {
+   "number": 2,
+   "how": "app/app.js の judge() が上限額以下かどうかで 2 種類の文言を返す。"
+  },
+  {
+   "number": 3,
+   "how": "app/app.js が未入力・範囲外・負の数のとき、判定せずに誤りの文言を表示する。"
+  },
+  {
+   "number": 4,
+   "how": "app/index.html の注記と、app/app.js の renderLimits() が作る上限額の表で示す。"
+  }
+ ]
+}
