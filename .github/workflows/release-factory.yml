@@ -1,7 +1,7 @@
 name: release-factory
 
 # Publish gov/demo (factory dashboard) to a dedicated Cloudflare Pages project.
-# Triggers mirror release.yml: after pr-checks succeeds on main, plus manual retry.
+# Public site: no Cloudflare Access. Triggers after pr-checks succeeds on main.
 # Does not stage or deploy app/.
 
 on:
@@ -21,7 +21,6 @@ env:
   SHA: ${{ github.sha }}
   REPO: ${{ github.repository }}
   CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-  CF_ACCESS_TEAM_DOMAIN: ${{ vars.CF_ACCESS_TEAM_DOMAIN }}
   FACTORY_DEMO_PAGES_PROJECT: ${{ vars.FACTORY_DEMO_PAGES_PROJECT }}
   FACTORY_DEMO_URL: ${{ vars.FACTORY_DEMO_URL }}
 
@@ -34,7 +33,7 @@ jobs:
       contents: read
     environment:
       name: production
-      url: ${{ vars.FACTORY_DEMO_URL }}
+      url: https://clearpath-factory.pages.dev
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
     steps:
@@ -82,8 +81,6 @@ jobs:
         if: steps.plan.outputs.mode == 'release'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
-          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: >
           python3 deploy/release.py deploy-factory --site "$RUNNER_TEMP/factory-site"
           --sha "$SHA" --digest "${{ steps.stage.outputs.digest }}"

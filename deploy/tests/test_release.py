@@ -1388,5 +1388,36 @@ class FactoryStageTest(unittest.TestCase):
         self.assertIn("demo-version.json", rel)
 
 
+class FactoryPublicDeployTest(unittest.TestCase):
+    def test_factory_defaults_when_vars_omitted(self):
+        env = {**CONFIG, "CLOUDFLARE_ACCOUNT_ID": CONFIG["CLOUDFLARE_ACCOUNT_ID"]}
+        target = rl.load_factory_target(env)
+        self.assertEqual(target.project, rl.DEFAULT_FACTORY_PROJECT)
+        self.assertEqual(target.url, rl.DEFAULT_FACTORY_URL)
+
+    def test_probe_public_http_requires_200(self):
+        def ok(_url):
+            return 200, "", b"ok"
+
+        rl.probe_public_http(CONFIG["DEV_URL"], "/", fetch=ok)
+        with self.assertRaises(rl.GuardError):
+            rl.probe_public_http(CONFIG["DEV_URL"], "/", fetch=lambda _u: (302, f"https://{CONFIG['CF_ACCESS_TEAM_DOMAIN']}/", b""),
+                                 team_domain=CONFIG["CF_ACCESS_TEAM_DOMAIN"])
+
+    def test_repo_demo_tree_stages_without_dev_share_or_python(self):
+        demo = ROOT / "gov" / "demo"
+        if not (demo / "dashboard.html").is_file():
+            self.skipTest("gov/demo not in this checkout")
+        dest = Path(tempfile.mkdtemp())
+        try:
+            rl.stage_factory(demo, dest, M12)
+            rels = [p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()]
+            self.assertTrue(any(r.endswith(".jsonl") for r in rels))
+            self.assertFalse(any(r.endswith(".py") for r in rels))
+            self.assertFalse(any(rl._DEV_SHARE_SEGMENT in r.split("/") for r in rels))
+        finally:
+            shutil.rmtree(dest, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()
