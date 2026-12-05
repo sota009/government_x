@@ -5,6 +5,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "screenshots"
 URL = "http://127.0.0.1:8765/dashboard.html"
+VP_W, VP_H = 1440, 900
 
 
 def main() -> int:
@@ -14,9 +15,12 @@ def main() -> int:
     paths = []
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        context = browser.new_context(record_video_dir=str(OUT), record_video_size={"width": 1280, "height": 720})
+        context = browser.new_context(
+            record_video_dir=str(OUT),
+            record_video_size={"width": VP_W, "height": VP_H},
+            viewport={"width": VP_W, "height": VP_H},
+        )
         page = context.new_page()
-        page.set_viewport_size({"width": 1280, "height": 900})
         page.goto(URL, wait_until="networkidle")
         page.wait_for_selector("#content:not([hidden])", timeout=15000)
         page.evaluate("document.querySelector('[data-view=develop]')?.click()")
@@ -24,26 +28,32 @@ def main() -> int:
         page.locator('[data-run-id="run_ward_office_procedures"]').click()
         page.wait_for_timeout(300)
 
-        for i, name in enumerate(
-            ("pipeline-design-loop.png", "pipeline-gov-check.png", "pipeline-ci-loop.png")
-        ):
-            scrub = page.locator("[data-replay-scrub]")
-            if i == 0:
-                scrub.fill("4")
-            elif i == 1:
-                scrub.fill("10")
-            else:
-                scrub.fill("18")
-            page.wait_for_timeout(450)
+        develop = page.locator('[data-view-panel="develop"]')
+        scrub = page.locator("[data-replay-scrub]")
+
+        shots = (
+            ("pipeline-overview-1440.png", "12"),
+            ("pipeline-design-loop.png", "5"),
+            ("pipeline-ci-loop.png", "19"),
+        )
+        for name, step in shots:
+            scrub.fill(step)
+            page.wait_for_timeout(500)
+            drawer = page.locator("#explainDrawer")
+            if drawer.get_attribute("aria-hidden") == "false":
+                page.locator("#explainClose").click()
+                page.wait_for_timeout(150)
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(100)
             pth = OUT / name
-            page.locator("#pipelineRoot").screenshot(path=str(pth))
+            page.screenshot(path=str(pth), full_page=False)
             paths.append(pth)
 
-        scrub = page.locator("[data-replay-scrub]")
-        for step in range(0, 22, 2):
+        for step in range(0, 26, 2):
             scrub.fill(str(step))
             page.wait_for_timeout(280)
         page.wait_for_timeout(400)
+
         mobile = OUT / "pipeline-develop-mobile-390.png"
         page.set_viewport_size({"width": 390, "height": 844})
         page.wait_for_timeout(300)

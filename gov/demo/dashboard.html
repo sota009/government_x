@@ -336,33 +336,48 @@ body.explain-open .explain-drawer-wrap { pointer-events: auto; }
 .pillar-card p { margin: 0; font-size: 13px; color: var(--secondary); }
 .pillar-card .pillar-go { margin-top: auto; align-self: flex-start; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--hairline); background: var(--accent); color: #fff; font-weight: 500; text-decoration: none; }
 
-.pipeline-shell { position: relative; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--raised); padding: 12px; overflow-x: auto; }
-.pipeline-svg-wrap { position: relative; min-width: 320px; min-height: 220px; }
-.pipeline-flow {
-  display: grid; grid-template-columns: repeat(5, minmax(52px, 1fr)); gap: 8px 6px;
-  align-items: center; padding: 8px 4px 48px;
+body.view-develop .layout { width: 100%; max-width: none; }
+body.view-develop .main { max-width: min(1440px, 100%); width: 100%; margin: 0 auto; }
+body.view-develop .develop-panel { width: 100%; max-width: none; }
+[data-view-panel="develop"] { width: 100%; max-width: none; }
+.pipeline-shell {
+  position: relative; width: 100%; border: 1px solid var(--hairline); border-radius: var(--radius);
+  background: linear-gradient(180deg, #f8fafc 0%, var(--raised) 100%); padding: 16px 12px 20px;
 }
-@media (max-width: 520px) { .pipeline-flow { grid-template-columns: repeat(2, 1fr); } }
-.pipe-stage {
-  position: relative; text-align: center; font-size: 10px; padding: 8px 4px;
-  border-radius: 8px; border: 1px solid var(--hairline); background: var(--card);
-  transition: border-color 0.2s, box-shadow 0.2s;
+.pipeline-svg-wrap { width: 100%; overflow-x: auto; }
+svg[data-pipeline-svg] {
+  width: 100%; min-width: 720px; height: auto; display: block; font-family: var(--font, system-ui, sans-serif);
 }
-.pipe-stage.stage-on { border-color: var(--accent); box-shadow: 0 0 0 2px #dbeafe; }
-.pipe-stage.stage-fail { border-color: var(--fail); background: #fef2f2; }
-.pipeline-token {
-  position: absolute; width: 20px; height: 20px; border-radius: 50%;
-  background: var(--accent); border: 2px solid #fff; box-shadow: 0 2px 8px rgba(0,0,0,.2);
-  z-index: 5; pointer-events: none;
+.pipe-edge { stroke: #a3a3a3; stroke-width: 2; }
+.pipe-loop {
+  fill: none; stroke-width: 3; stroke-dasharray: 10 8; opacity: 0.12; transition: opacity 0.25s;
 }
-.pipeline-loops { position: absolute; inset: 0; pointer-events: none; width: 100%; height: 100%; }
-.pipeline-loops path {
-  fill: none; stroke: var(--warn); stroke-width: 2; stroke-dasharray: 8 8; opacity: 0;
+.pipe-loop.on { opacity: 1; }
+.pipe-loop-design.on { stroke: #b91c1c; marker-end: url(#arrow-red); }
+.pipe-loop-design.on.fail { stroke: #b91c1c; }
+.pipe-loop-ci.on { stroke: #b91c1c; marker-end: url(#arrow-red); }
+.pipe-loop-token { fill: #1e40af; stroke: #fff; stroke-width: 2; }
+.loop-counter { font-size: 11px; fill: #b91c1c; font-weight: 600; text-anchor: middle; }
+.pipe-node-rect {
+  fill: #fff; stroke: #d4d4d4; stroke-width: 2;
 }
-.pipeline-loops path.loop-active { opacity: 1; }
-.pipeline-status { margin: 12px 0 0; font-size: 13px; }
-.pipeline-status strong { display: block; color: var(--text); }
-.pipeline-status span { color: var(--secondary); }
+.pipe-node-rect.pending { fill: #f5f5f4; stroke: #d4d4d4; }
+.pipe-node-rect.active { stroke: #1e40af; fill: #eff6ff; }
+.pipe-node-rect.pass { stroke: #15803d; fill: #f0fdf4; }
+.pipe-node-rect.fail { stroke: #b91c1c; fill: #fef2f2; }
+.pipe-node-g.loop-lit .pipe-node-rect { filter: drop-shadow(0 0 6px rgba(30,64,175,.25)); }
+.pipe-node-g.dimmed { opacity: 0.35; }
+.pipe-node-label { font-size: 11px; fill: #171717; text-anchor: middle; font-weight: 600; }
+.pipe-node-check .ok-dot { fill: #dcfce7; stroke: #15803d; stroke-width: 1; }
+.pipe-node-check .ok-mark { fill: none; stroke: #15803d; stroke-width: 2; }
+.pipe-node-chip { display: none; }
+.pipe-node-chip.show { display: block; }
+.node-reason {
+  font-size: 10px; line-height: 1.3; color: #b91c1c; background: #fee2e2; border-radius: 6px; padding: 4px 6px;
+}
+.agent-avatar { fill: #1e40af; }
+.agent-initial { fill: #fff; font-size: 10px; text-anchor: middle; font-weight: 700; }
+.agent-action { font-size: 10px; color: #525252; line-height: 1.25; }
 
 .replay-bar {
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0;
@@ -380,12 +395,11 @@ body.explain-open .explain-drawer-wrap { pointer-events: auto; }
 .replay-history time { color: var(--muted); font-size: 11px; }
 
 .pipeline-tasks { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
-.pipeline-tasks li {
-  display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: start;
-  padding: 10px; border: 1px solid var(--hairline); border-radius: 8px; background: var(--card);
-}
-.pipeline-tasks p { margin: 4px 0 0; font-size: 12px; color: var(--secondary); }
-.pipeline-tasks small { color: var(--muted); font-size: 11px; }
+.agent-table-wrap { overflow-x: auto; margin-top: 12px; }
+.agent-table { width: 100%; border-collapse: collapse; font-size: 12px; min-width: 480px; }
+.agent-table th { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--hairline); color: var(--muted); font-weight: 500; }
+.agent-table td { padding: 8px 6px; border-bottom: 1px solid var(--hairline); vertical-align: top; }
+.replay-bar button[data-replay-play] { font-weight: 600; background: var(--accent); color: #fff; border-color: var(--accent); }
 
 .ops-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
 @media (min-width: 640px) { .ops-grid { grid-template-columns: 1fr 1fr; } }
@@ -477,41 +491,28 @@ body.explain-open .explain-drawer-wrap { pointer-events: auto; }
         </div>
       </section>
 
-      <section class="panel" data-view-panel="develop" hidden>
+      <section class="panel develop-panel" data-view-panel="develop" hidden>
         <h3>Development in progress · ward-office sample run</h3>
-        <p class="hint">Animated diagram driven by sample events — not a live build. Scrub time to replay what each agent did (UTC and your local time).</p>
+        <p class="hint">Sample timeline only — replay to see agents move through the factory pipeline (UTC plus your local timezone).</p>
         <div id="pipelineRoot" class="pipeline-shell">
           <div class="pipeline-svg-wrap" data-pipeline-svg-wrap>
-            <svg class="pipeline-loops" viewBox="0 0 600 200" preserveAspectRatio="none" aria-hidden="true">
-              <path data-loop-design d="M 120 70 Q 120 20 200 20 Q 280 20 280 70" />
-              <path data-loop-ci d="M 400 120 Q 400 170 480 170 Q 560 170 560 120" />
-            </svg>
-            <div class="pipeline-flow" id="pipelineStages">
-              <div class="pipe-stage" data-stage-id="request">Request</div>
-              <div class="pipe-stage" data-stage-id="plan">Plan</div>
-              <div class="pipe-stage" data-stage-id="design">Design</div>
-              <div class="pipe-stage" data-stage-id="design_check">Design check</div>
-              <div class="pipe-stage" data-stage-id="build">Build</div>
-              <div class="pipe-stage" data-stage-id="gov_check">Government checks</div>
-              <div class="pipe-stage" data-stage-id="ci">CI before merge</div>
-              <div class="pipe-stage" data-stage-id="merge">Merge</div>
-              <div class="pipe-stage" data-stage-id="deploy_dev">Deploy to dev</div>
-              <div class="pipe-stage" data-stage-id="production">Production</div>
-            </div>
-            <div class="pipeline-token" data-pipeline-token aria-hidden="true"></div>
+            <svg data-pipeline-svg viewBox="0 0 1200 340" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Factory pipeline flow diagram"></svg>
           </div>
-          <p class="pipeline-status" data-pipeline-status aria-live="polite"></p>
           <div class="replay-bar" role="group" aria-label="Replay factory timeline">
-            <button type="button" data-replay-start>Start</button>
-            <button type="button" data-replay-step-back" aria-label="Previous step">◀</button>
+            <button type="button" data-replay-play>Play</button>
+            <button type="button" data-replay-step-back aria-label="Step back">Step back</button>
             <input type="range" data-replay-scrub min="0" max="0" value="0" aria-label="Replay position" />
-            <button type="button" data-replay-step-fwd aria-label="Next step">▶</button>
-            <button type="button" data-replay-end>End</button>
+            <button type="button" data-replay-step-fwd aria-label="Step forward">Step forward</button>
             <span class="replay-label" data-replay-label></span>
           </div>
           <div class="replay-history" data-replay-history role="list" aria-label="Timestamped event history"></div>
-          <h4 style="font-size:13px;margin:16px 0 8px">Tasks and agents (at this moment)</h4>
-          <ul class="pipeline-tasks" data-pipeline-tasks></ul>
+          <h4 style="font-size:13px;margin:16px 0 8px">Agents at this moment</h4>
+          <div class="agent-table-wrap">
+            <table class="agent-table">
+              <thead><tr><th>Agent</th><th>Task</th><th>Status</th><th>Current action</th></tr></thead>
+              <tbody data-pipeline-agents></tbody>
+            </table>
+          </div>
         </div>
       </section>
 
@@ -647,6 +648,8 @@ const EMBEDDED_LOG = String.raw`{"ts": "2026-12-05T09:00:00Z", "run_id": "run_wa
 {"ts": "2026-12-05T09:01:40Z", "run_id": "run_ward_office_procedures", "task_id": "task_ward_manifest", "event": "attempt_finished", "actor": "repair:design_layout", "status": "ok", "detail": "Design layout updated for keyboard and screen reader paths", "attempt": 2, "gate": null, "stage": "design", "pipeline_loop": "design_repair"}
 {"ts": "2026-12-05T09:01:44Z", "run_id": "run_ward_office_procedures", "task_id": "task_ward_manifest", "event": "design_review", "actor": "reviewer:design", "status": "pass", "detail": "Design check passed after repair (partial loop closed)", "attempt": null, "gate": null, "stage": "design_check"}
 {"ts": "2026-12-05T09:01:50Z", "run_id": "run_ward_office_procedures", "task_id": "task_ward_manifest", "event": "attempt_started", "actor": "worker:w_04", "status": "ok", "detail": "Build agent generates static ward procedure screens from the plan", "attempt": 1, "gate": null, "stage": "build"}
+{"ts": "2026-12-05T09:01:52Z", "run_id": "run_ward_office_procedures", "task_id": "task_ward_manifest", "event": "attempt_started", "actor": "worker:w_06", "status": "ok", "detail": "Compliance agent pre-scans reuse rules while build runs", "attempt": 1, "gate": null, "stage": "gov_check"}
+{"ts": "2026-12-05T09:02:03Z", "run_id": "run_ward_office_procedures", "task_id": "task_ward_manifest", "event": "attempt_finished", "actor": "worker:w_06", "status": "ok", "detail": "Pre-scan logged; waits for build artifact for full government checks", "attempt": 1, "gate": null, "stage": "gov_check"}
 {"ts": "2026-12-05T09:02:05Z", "run_id": "run_ward_office_procedures", "task_id": "task_ward_manifest", "event": "attempt_finished", "actor": "worker:w_04", "status": "ok", "detail": "Build finished for sample ward app artifacts", "attempt": 1, "gate": null, "stage": "build"}
 {"ts": "2026-12-05T09:02:10Z", "run_id": "run_ward_office_procedures", "task_id": "task_ward_manifest", "event": "gate_result", "actor": "factory", "status": "fail", "detail": "Government check failed: address reuse missing fresh verification (sample)", "attempt": 1, "gate": "G6", "stage": "gov_check"}
 {"ts": "2026-12-05T09:02:14Z", "run_id": "run_ward_office_procedures", "task_id": "task_ward_manifest", "event": "attempt_started", "actor": "repair:fix_provenance", "status": "ok", "detail": "Repair agent enforces verification before reuse", "attempt": 2, "gate": null, "stage": "gov_check"}

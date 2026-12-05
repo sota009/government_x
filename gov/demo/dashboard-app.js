@@ -281,6 +281,7 @@ function setActiveRun(runId) {
 
 function setView(view) {
   activeView = view;
+  document.body.classList.toggle("view-develop", view === "develop");
   document.querySelectorAll("#viewNav button").forEach((b) => {
     b.classList.toggle("on", b.dataset.view === view);
   });
@@ -1311,7 +1312,7 @@ async function boot() {
     pipelineController = FactoryPipeline.init(document.getElementById("pipelineRoot"), {
       onExplainEvent: (e) => openExplain(eventExplainCtx(e)),
     });
-    pipelineController?.setTimezoneLabel(tz);
+    pipelineController?.setTimezone(tz);
   }
 
   const [bRes, jRes, m1, m2, accIdx, runCapRes, opsRes] = await Promise.all([
