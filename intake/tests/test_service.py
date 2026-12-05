@@ -4,6 +4,7 @@ import time
 import unittest
 
 from intake.errors import IntakeError
+from intake.capabilities import CAPABILITIES_HEADING, parse_capability_ids_from_body
 from intake.formatter import HEADING_DONE, HEADING_GOAL, HEADING_SPEC
 from intake.service import IntakeService
 from intake.store import Store
@@ -60,6 +61,22 @@ class PrepareTest(ServiceTestBase):
         self.assertEqual(first["request_id"], again["request_id"])
         self.assertTrue(again["duplicate"])
         self.assertEqual(len(self.formatter.calls), 1)
+
+    def test_different_capabilities_change_request_id(self):
+        caps = ("identity-link", "resident-prefill")
+        a = self.service.prepare(SAMPLE_REQUEST, True, list(caps))
+        b = self.service.prepare(SAMPLE_REQUEST, True, [])
+        self.assertNotEqual(a["request_id"], b["request_id"])
+        self.assertEqual(a["capabilities"], list(caps))
+
+    def test_capabilities_section_in_issue_body(self):
+        caps = ["identity-link", "consent-ledger"]
+        rid = self.service.prepare(SAMPLE_REQUEST, True, caps)["request_id"]
+        view = self.service.create(rid)
+        body = self.client.issues[0]["body"]
+        self.assertIn(CAPABILITIES_HEADING, body)
+        self.assertEqual(parse_capability_ids_from_body(body), tuple(sorted(caps)))
+        self.assertEqual(view["capabilities"], caps)
 
     def test_failed_format_can_be_retried(self):
         self.formatter.fail_times = 1

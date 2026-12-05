@@ -23,11 +23,19 @@
     <span id="mode" class="tag" hidden>ドライラン</span>
   </p>
 
+  <section class="panel" lang="en" id="capPicker">
+    <h2 class="panel-title">Government capabilities</h2>
+    <p class="hint cap-hint">Every app from this factory runs built-in safety checks. Add optional ward-office features; each selection lists the automatic checks that will run.</p>
+    <div id="capList" class="cap-grid" role="group" aria-label="Optional government capabilities"></div>
+    <p class="hint" id="capChecksPreview" hidden></p>
+  </section>
+
   <section class="panel">
     <textarea id="text" name="text" rows="10" maxlength="4000" autofocus></textarea>
     <div id="fileDrop" data-motion-component="file-drop" aria-label="ファイルを添付"></div>
     <div class="bar meta">
       <button type="button" id="sample" class="quiet">サンプル</button>
+      <button type="button" id="wardExample" class="quiet" lang="en">Ward-office procedures app</button>
       <span id="count" aria-hidden="true">0 / 4000</span>
     </div>
     <div class="bar actions">
@@ -55,6 +63,10 @@
     <ul id="p_spec"></ul>
     <h3>完了条件</h3>
     <ul id="p_done"></ul>
+    <div id="p_capabilities" class="cap-preview" lang="en" hidden>
+      <h3>Government capabilities</h3>
+      <ul id="p_cap_list"></ul>
+    </div>
     <div class="bar end">
       <button type="button" id="create">Issue を作成</button>
     </div>

@@ -17,7 +17,11 @@ def main() -> int:
         page = browser.new_page(viewport={"width": 1280, "height": 900})
         page.goto(URL, wait_until="networkidle")
         page.wait_for_timeout(400)
-        page.locator("#runList .run-card").filter(has_text="Once-only").click()
+        page.locator("#runList .run-card").filter(has_text="Ward-office").click()
+        page.wait_for_timeout(400)
+        cap_shot = OUT / "dashboard-capabilities-ward.png"
+        page.locator("#capabilitiesPanel").screenshot(path=str(cap_shot))
+        paths.append(cap_shot)
         page.wait_for_timeout(400)
 
         promo = OUT / "promotion-strip.png"

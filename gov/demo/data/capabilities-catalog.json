@@ -1,0 +1,161 @@
+{
+  "version": 1,
+  "capabilities": [
+    {
+      "id": "identity-link",
+      "name": "National ID sign-in",
+      "summary": "Residents sign in with the national digital ID instead of making a new password.",
+      "category": "identity",
+      "status": "mock",
+      "checks": [
+        {
+          "id": "id-session",
+          "name": "Sign-in session",
+          "summary": "Session expires safely and never stores raw ID numbers in logs."
+        },
+        {
+          "id": "id-audit",
+          "name": "Sign-in audit",
+          "summary": "Every sign-in attempt is logged without personal data."
+        }
+      ]
+    },
+    {
+      "id": "resident-prefill",
+      "name": "Resident prefill",
+      "summary": "Forms pull verified name and address from the resident registry when allowed.",
+      "category": "data",
+      "status": "ready",
+      "checks": [
+        {
+          "id": "prefill-consent",
+          "name": "Consent before prefill",
+          "summary": "Prefill only runs after the resident agrees in the app."
+        },
+        {
+          "id": "prefill-accuracy",
+          "name": "Field accuracy",
+          "summary": "Prefilled values match the registry snapshot for that request."
+        }
+      ]
+    },
+    {
+      "id": "address-change-sync",
+      "name": "Address change sync",
+      "summary": "A move reported once updates other ward procedures that reuse the address.",
+      "category": "data",
+      "status": "ready",
+      "checks": [
+        {
+          "id": "addr-propagation",
+          "name": "Downstream update",
+          "summary": "Linked procedures see the new address after verification."
+        },
+        {
+          "id": "addr-stale-block",
+          "name": "Stale address block",
+          "summary": "Old addresses cannot be reused without a fresh check."
+        }
+      ]
+    },
+    {
+      "id": "consent-ledger",
+      "name": "Consent ledger",
+      "summary": "The app keeps a resident-readable record of what data each procedure may use.",
+      "category": "privacy",
+      "status": "ready",
+      "checks": [
+        {
+          "id": "consent-scope",
+          "name": "Scope match",
+          "summary": "Each fetch matches an active consent line in the ledger."
+        },
+        {
+          "id": "consent-revoke",
+          "name": "Revoke handling",
+          "summary": "Revoked consent stops new fetches immediately."
+        }
+      ]
+    },
+    {
+      "id": "citizen-agent-mcp",
+      "name": "Citizen assistant (MCP)",
+      "summary": "A resident's personal assistant can read status and file forms through guarded tools.",
+      "category": "agent",
+      "status": "ready",
+      "checks": [
+        {
+          "id": "mcp-scope",
+          "name": "Tool scope",
+          "summary": "Tools expose only what the manifest allows."
+        },
+        {
+          "id": "mcp-human-submit",
+          "name": "Human submit",
+          "summary": "Submit actions require a human confirmation click."
+        }
+      ]
+    },
+    {
+      "id": "e-signature",
+      "name": "Electronic signature",
+      "summary": "Residents can sign applications with a legally recognized e-sign method.",
+      "category": "identity",
+      "status": "planned",
+      "checks": [
+        {
+          "id": "esign-binding",
+          "name": "Signature binding",
+          "summary": "Signed PDFs bind to the application record."
+        },
+        {
+          "id": "esign-replay",
+          "name": "Replay protection",
+          "summary": "Signed payloads cannot be replayed on another form."
+        }
+      ]
+    },
+    {
+      "id": "fee-payment",
+      "name": "Fee payment",
+      "summary": "Residents pay stamps or handling fees inside the flow when a procedure charges fees.",
+      "category": "payments",
+      "status": "planned",
+      "checks": [
+        {
+          "id": "pay-receipt",
+          "name": "Receipt",
+          "summary": "Payment produces a receipt tied to the application."
+        }
+      ]
+    },
+    {
+      "id": "notifications",
+      "name": "Status notifications",
+      "summary": "Residents get email or app messages when a case moves forward.",
+      "category": "comms",
+      "status": "ready",
+      "checks": [
+        {
+          "id": "notify-opt-in",
+          "name": "Opt-in",
+          "summary": "Notifications respect channel opt-in settings."
+        }
+      ]
+    },
+    {
+      "id": "eligibility-rules",
+      "name": "Eligibility rules",
+      "summary": "The app evaluates income and household rules before offering a procedure.",
+      "category": "rules",
+      "status": "ready",
+      "checks": [
+        {
+          "id": "rule-oracle",
+          "name": "Hidden scenarios",
+          "summary": "Automated tests cover edge income and household cases."
+        }
+      ]
+    }
+  ]
+}

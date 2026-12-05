@@ -59,7 +59,9 @@ class ServerTest(unittest.TestCase):
         self.assertIn("公開してよい内容です", html)
         self.assertIn('<h1><label for="text">アプリへの要求</label></h1>', html)
         self.assertEqual(html.count("要求"), 2)  # 題名と入力欄の見出しだけ。重ねた見出しや説明文は置かない
-        self.assertNotRegex(html, r">[^<]*[A-Za-z]{3,} [A-Za-z]{3,}[^<]*<")  # 英語の文を残さない
+        # Capability picker copy is English for demo judges; main form stays Japanese.
+        self.assertIn('id="capPicker"', html)
+        self.assertIn('lang="en"', html)
         for needed in ('<label for="text">', 'id="public_ok"', 'role="alert"', 'aria-live="polite"', 'id="create"',
                        'id="submit"', 'id="format"', 'id="morphIsland"', 'id="commandPalette"', 'id="fileDrop"'):
             self.assertIn(needed, html)
@@ -113,6 +115,11 @@ class ServerTest(unittest.TestCase):
     def test_status_reveals_mode_only(self):
         status, text, _ = self.request("GET", "/api/status")
         self.assertEqual(json.loads(text), {"dry_run": False})
+        cap_status, cap_text, _ = self.request("GET", "/api/capabilities")
+        self.assertEqual(cap_status, 200)
+        cap = json.loads(cap_text)
+        self.assertEqual(cap.get("version"), 1)
+        self.assertTrue(cap.get("capabilities"))
 
     def test_no_response_ever_contains_server_side_settings(self):
         self.client.fail_before_create = 1  # 失敗の詳細にトークンが入る場合

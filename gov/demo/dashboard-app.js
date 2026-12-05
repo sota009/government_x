@@ -4,6 +4,11 @@ const GATE_ORDER = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"];
 const C = () => window.GovDemoCopy;
 const PIPELINE = ["Plan", "Build", "Test", "Gate", "Repair", "Deploy"];
 const RUNS = {
+  run_ward_office_procedures: {
+    label: "Ward-office procedures (sample run)",
+    request: "intake example · ward-office procedures",
+    blurb: "Synthetic demo only — shows selected government capabilities and their automatic checks (not a live app).",
+  },
   run_once_only_benefits: {
     label: "Once-only benefits",
     request: "gov/requests/once-only-benefits.md",
@@ -31,7 +36,9 @@ function seedExplain(taskId) {
 const FIELDS = ["ts", "run_id", "task_id", "event", "actor", "status", "detail", "attempt", "gate"];
 
 let allEvents = [];
-let activeRunId = "run_once_only_benefits";
+let activeRunId = "run_ward_office_procedures";
+let capabilityCatalog = null;
+let runCapabilities = {};
 let activeView = "overview";
 let logFilter = "all";
 let baseline = null;
@@ -304,7 +311,36 @@ function eventsForContext(ctx) {
   return evs.sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
 }
 
+function buildCapabilityNarrative(ctx) {
+  const cap = catalogCapabilities().find((c) => c.id === ctx.capabilityId);
+  const check = cap?.checks?.find((c) => c.id === ctx.checkId);
+  const st = runCapabilities[activeRunId]?.checks?.[ctx.checkId] || "pending";
+  return {
+    id: `cap_${ctx.capabilityId}_${ctx.checkId}`,
+    title: ctx.label || (check ? `${cap.name}: ${check.name}` : "Capability check"),
+    status: st === "fail" ? "fixing" : st === "pass" ? "resolved" : "monitoring",
+    trigger: { type: "capability_check", source: "factory capability catalog", effective_date: "", legal_ref: "" },
+    impact: { programs: ["synthetic"], citizen_harm: st === "fail" ? "wrong_decision" : "none", affected_cases_count: 0 },
+    timeline: [
+      {
+        at: new Date().toISOString(),
+        actor: { type: "agent", id: "factory" },
+        action: check?.summary || "Sample capability check from demo run data.",
+        evidence_ref: "run-capabilities.json",
+      },
+    ],
+    root_cause: st === "fail" ? "Sample failure injected for judges (not production)." : "",
+    fix: { commit: DEMO_SOURCE_SHA, rules_changed: [], tests_added: [] },
+    findings: [check?.summary, cap?.summary].filter(Boolean),
+    verification: { gates: [], regression_cases_rerun: 0, rerun_mismatches: 0 },
+    remediation: { cases_to_reprocess: 0, notices_required: false, appeal_rights_notice: false },
+    improvement: "This drawer explains a per-capability automatic check on a synthetic factory run.",
+    classification: "vendor_internal",
+  };
+}
+
 function buildLogNarrative(ctx) {
+  if (ctx.capabilityId && ctx.checkId) return buildCapabilityNarrative(ctx);
   const taskId =
     ctx.taskId ||
     Object.keys(C()?.tasks || {}).find((t) => {
@@ -535,9 +571,79 @@ function openExplain(ctx) {
   window.MotionDashboard?._explain?.open(document.activeElement);
 }
 
+function capabilityStatusLabel(status) {
+  if (status === "pass") return "passed";
+  if (status === "fail") return "failed";
+  if (status === "pending") return "pending";
+  return "not run";
+}
+
+function catalogCapabilities() {
+  return capabilityCatalog?.capabilities || [];
+}
+
+function renderCapabilitiesRun() {
+  const root = document.getElementById("capabilitiesRun");
+  const note = document.getElementById("capabilitiesSampleNote");
+  if (!root) return;
+  const runMeta = runCapabilities[activeRunId];
+  const ids = runMeta?.capability_ids || [];
+  if (note && runMeta?.sample_note) note.textContent = runMeta.sample_note;
+  if (!ids.length) {
+    root.innerHTML = "<p class=\"hint\">No capability picks recorded for this sample run.</p>";
+    return;
+  }
+  const index = Object.fromEntries(catalogCapabilities().map((c) => [c.id, c]));
+  root.innerHTML = "";
+  ids.forEach((capId) => {
+    const cap = index[capId];
+    const card = document.createElement("article");
+    card.className = "cap-run-card";
+    const st = cap?.status;
+    const statusNote =
+      st === "mock" ? "Mocked in demo" : st === "planned" ? "Planned capability" : st === "ready" ? "Ready hook" : "";
+    card.innerHTML = `<h4>${cap?.name || "Capability"}</h4>
+      <p class="cap-run-sum">${cap?.summary || ""}${statusNote ? ` <span class="pill pending">${statusNote}</span>` : ""}</p>`;
+    (cap?.checks || []).forEach((ch) => {
+      const stKey = runMeta.checks?.[ch.id] || "pending";
+      const row = document.createElement("div");
+      row.className = "cap-check-row";
+      const pill = document.createElement("span");
+      pill.className = `pill ${stKey === "pass" ? "pass" : stKey === "fail" ? "fail" : "pending"}`;
+      pill.textContent = capabilityStatusLabel(stKey);
+      const text = document.createElement("p");
+      text.textContent = ch.summary || ch.name || "Check";
+      row.appendChild(pill);
+      row.appendChild(text);
+      if (stKey === "fail" || stKey === "pass") {
+        row.appendChild(
+          explainButton({
+            runId: activeRunId,
+            capabilityId: capId,
+            checkId: ch.id,
+            label: `${cap?.name || "Capability"}: ${ch.name}`,
+          })
+        );
+      }
+      card.appendChild(row);
+    });
+    root.appendChild(card);
+  });
+}
+
 function buildPaletteExtras() {
-  if (!accountabilityIndex) return [];
   const out = [];
+  const runMeta = runCapabilities[activeRunId];
+  if (runMeta?.capability_ids?.length) {
+    const index = Object.fromEntries(catalogCapabilities().map((c) => [c.id, c]));
+    runMeta.capability_ids.forEach((capId) => {
+      const cap = index[capId];
+      (cap?.checks || []).forEach((ch) => {
+        out.push([`Explain: ${cap?.name || "cap"} — ${ch.name}`, `explain-cap-${capId}-${ch.id}`, ""]);
+      });
+    });
+  }
+  if (!accountabilityIndex) return out;
   accountabilityIndex.incidents.forEach((m) => {
     const rec = accountabilityRecords[m.id];
     const label = m.palette_label || `Explain: ${rec?.title?.slice(0, 52) || "incident"}`;
@@ -939,7 +1045,27 @@ function handlePaletteCommand(cmd) {
     setView("logs");
     setLogFilter("repair");
   }
-  else if (cmd === "run-once-only") setActiveRun("run_once_only_benefits");
+  else if (cmd === "run-ward-office") setActiveRun("run_ward_office_procedures");
+  else if (cmd.startsWith("explain-cap-")) {
+    const rest = cmd.slice("explain-cap-".length);
+    let cap = null;
+    let checkId = "";
+    for (const candidate of catalogCapabilities()) {
+      const prefix = `${candidate.id}-`;
+      if (rest.startsWith(prefix)) {
+        cap = candidate;
+        checkId = rest.slice(prefix.length);
+        break;
+      }
+    }
+    const check = cap?.checks?.find((c) => c.id === checkId);
+    openExplain({
+      runId: activeRunId,
+      capabilityId: cap?.id,
+      checkId,
+      label: check && cap ? `${cap.name}: ${check.name}` : "Capability check",
+    });
+  } else if (cmd === "run-once-only") setActiveRun("run_once_only_benefits");
   else if (cmd === "run-certificate") setActiveRun("run_certificate_request");
   else if (cmd === "run-accountability") setActiveRun("run_accountability_incidents");
   else if (cmd.startsWith("seed-")) {
@@ -1028,6 +1154,8 @@ function render(events) {
   renderPromotion(slice);
   renderFactoryStages(slice);
   renderCompactTimeline(slice);
+  renderCapabilitiesRun();
+  window.MotionDashboard?._palette?.setExtras(buildPaletteExtras());
   renderComparePanel();
   if (pipelineOpen) renderPipelineActivity(slice);
   renderGates(slice);
@@ -1111,13 +1239,26 @@ async function boot() {
     });
   }
 
-  const [bRes, jRes, m1, m2, accIdx] = await Promise.all([
+  const [bRes, jRes, m1, m2, accIdx, runCapRes] = await Promise.all([
     fetch("./data/gov_baseline.json"),
     fetch("./data/journey.json"),
     fetch("./data/once-only-app.gov-manifest.json"),
     fetch("./data/certificate-app.gov-manifest.json"),
     fetch("./data/accountability/index.json"),
+    fetch("./data/run-capabilities.json"),
   ]);
+  runCapabilities = await runCapRes.json();
+  for (const url of ["../capabilities/catalog.json", "./data/capabilities-catalog.json"]) {
+    try {
+      const r = await fetch(url, { cache: "no-store" });
+      if (r.ok) {
+        capabilityCatalog = await r.json();
+        break;
+      }
+    } catch (_e) {
+      /* try next */
+    }
+  }
   baseline = await bRes.json();
   journeyData = await jRes.json();
   manifestByRun.run_once_only_benefits = await m1.json();

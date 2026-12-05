@@ -134,6 +134,29 @@ li + li { margin-top: 4px; }
 .sphere-wrap p { margin: 0 0 8px; font-size: 11px; font-family: var(--mono); color: #9ca3af; }
 .sphere-canvas { width: 100%; height: 120px; display: block; color: #e5e5e5; }
 .sphere-fallback { margin: 0; font-size: 13px; color: #e5e5e5; }
+.cap-hint { margin-top: 0; }
+.cap-grid { display: grid; grid-template-columns: 1fr; gap: 10px; margin-top: 8px; }
+@media (min-width: 520px) { .cap-grid { grid-template-columns: 1fr 1fr; } }
+.cap-card {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px;
+  align-items: start;
+  padding: 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--raised);
+  cursor: pointer;
+  min-height: 44px;
+}
+.cap-card:has(input:checked) { border-color: var(--accent); background: #eff6ff; }
+.cap-card input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--accent); }
+.cap-card strong { display: block; font-size: 14px; font-weight: 600; }
+.cap-card p { margin: 4px 0 0; font-size: 12px; color: var(--secondary); line-height: 1.4; }
+.cap-status { display: inline-block; font-size: 11px; color: var(--muted); margin-top: 6px; }
+.cap-checks { margin: 8px 0 0; padding-left: 1.1em; font-size: 12px; color: var(--secondary); }
+.cap-checks li { margin-top: 2px; }
+.cap-preview h3 { font-size: 12px; font-weight: 600; color: var(--muted); margin: 20px 0 6px; }
 .cp-island {
   position: relative;
   width: 148px;

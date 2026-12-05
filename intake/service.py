@@ -13,6 +13,13 @@ import threading
 import time
 from typing import Protocol
 
+from .capabilities import (
+    append_capabilities_to_body,
+    capabilities_digest,
+    catalog_for_client,
+    load_catalog,
+    normalize_capability_ids,
+)
 from .errors import IntakeError
 from .formatter import Formatted, marker_for, render_issue_body
 from .github_client import IssueRef
@@ -44,8 +51,11 @@ class IntakeService:
         self._scope = scope  # 作成先を表す文字列（識別子の一部になる。ブラウザへは返さない）
         self._agent_slots = threading.BoundedSemaphore(max_parallel_agents)
 
+    def catalog(self) -> dict:
+        return catalog_for_client(load_catalog())
+
     # --- 1. 整形 -----------------------------------------------------------
-    def prepare(self, text: object, public_ok: object) -> dict:
+    def prepare(self, text: object, public_ok: object, capabilities: object = None) -> dict:
         if public_ok is not True:
             raise IntakeError("not_public", "公開してよい内容であることを確認し、チェックを入れてください。")
         if not isinstance(text, str):
@@ -62,22 +72,29 @@ class IntakeService:
                 "資格情報らしき文字列（" + "・".join(kinds) + "）が含まれているため受け付けません。"
                 "公開可能な開発要求だけを入力してください。",
             )
-        request_id = request_id_for(self._scope, normalized)
+        catalog = load_catalog()
+        cap_ids = normalize_capability_ids(capabilities, catalog)
+        cap_key = capabilities_digest(cap_ids)
+        request_id = request_id_for(self._scope, normalized, cap_key)
         with self._store.lock(request_id):
             record = self._store.get(request_id)
             reused = record is not None
             if record is None:
                 with self._agent_slots:
                     formatted = self._formatter.format(normalized)
-                record = {"status": "formatted", "formatted": formatted.to_dict()}
+                record = {
+                    "status": "formatted",
+                    "formatted": formatted.to_dict(),
+                    "capabilities": list(cap_ids),
+                }
                 self._store.put(request_id, record)
-        return self._view(request_id, record, reused)
+        return self._view(request_id, record, reused, catalog)
 
     # --- 1回の送信で Issue まで（通常運転） -----------------------------------
-    def submit(self, text: object, public_ok: object) -> dict:
+    def submit(self, text: object, public_ok: object, capabilities: object = None) -> dict:
         """整形と Issue 作成を続けて行う。公開可の確認・資格情報の検査・重複防止は
         prepare / create と同じものを通る（下書きを確かめたいときは prepare だけを使う）。"""
-        view = self.prepare(text, public_ok)
+        view = self.prepare(text, public_ok, capabilities)
         return view if view["issue"] else self.create(view["request_id"])
 
     # --- 2. Issue 作成 -----------------------------------------------------
@@ -91,6 +108,9 @@ class IntakeService:
             if record["status"] == "created":
                 return self._view(request_id, record, reused=True)
             formatted = Formatted.from_dict(record["formatted"])
+            catalog = load_catalog()
+            cap_ids = tuple(record.get("capabilities") or ())
+            body = append_capabilities_to_body(render_issue_body(formatted, request_id), cap_ids, catalog)
             marker = marker_for(request_id)
             issue = None
             if record["status"] == "creating":
@@ -103,20 +123,28 @@ class IntakeService:
                 record = dict(record, status="creating", creating_since=record.get("creating_since") or time.time())
                 self._store.put(request_id, record)
                 # 本文はサーバに保存した整形結果から組み立てる（ブラウザから本文は受け取らない）。
-                issue = self._client.create_issue(formatted.title, render_issue_body(formatted, request_id))
+                issue = self._client.create_issue(formatted.title, body)
             record = dict(record, status="created", issue=issue.to_dict())
             self._store.put(request_id, record)
-        return self._view(request_id, record, reused=recovered)
+        catalog = load_catalog()
+        return self._view(request_id, record, reused=recovered, catalog=catalog)
 
-    def _view(self, request_id: str, record: dict, reused: bool) -> dict:
+    def _issue_body(self, formatted: Formatted, request_id: str, record: dict, catalog: dict) -> str:
+        cap_ids = tuple(record.get("capabilities") or ())
+        return append_capabilities_to_body(render_issue_body(formatted, request_id), cap_ids, catalog)
+
+    def _view(self, request_id: str, record: dict, reused: bool, catalog: dict | None = None) -> dict:
         formatted = Formatted.from_dict(record["formatted"])
+        catalog = catalog or load_catalog()
+        cap_ids = list(record.get("capabilities") or [])
         view = {
             "request_id": request_id,
             "status": "created" if record["status"] == "created" else "formatted",
             "duplicate": reused,
             "title": formatted.title,
             "sections": {"goal": list(formatted.goal), "spec": list(formatted.spec), "done": list(formatted.done)},
-            "body": render_issue_body(formatted, request_id),
+            "capabilities": cap_ids,
+            "body": self._issue_body(formatted, request_id, record, catalog),
             "issue": None,
         }
         if record["status"] == "created":

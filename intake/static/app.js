@@ -2,23 +2,114 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const SAMPLE = "住民票の交付申請に必要な持ち物を一覧で見たい";
+  const WARD_CAPS = [
+    "identity-link",
+    "resident-prefill",
+    "address-change-sync",
+    "consent-ledger",
+    "citizen-agent-mcp",
+    "e-signature",
+  ];
+  const WARD_TEXT =
+    "Ward-office procedures app: residents stop handwriting the same forms and waiting at counters. " +
+    "Verified data should flow across procedures and after a move. A resident's personal assistant " +
+    "should be able to file through guarded MCP tools when the ward enables it.";
   const TEMPLATES = {
     "tpl-static": "引っ越しの手続きに必要な書類と窓口を案内するページがほしい",
     "tpl-form": "粗大ごみの収集を申し込めるフォームがほしい",
     "tpl-dashboard": "申請の処理状況を一覧で確認したい",
     "tpl-sample": SAMPLE,
+    "tpl-ward": WARD_TEXT,
   };
 
   let requestId = null;
   let created = false;
   let busy = false;
   let motion = null;
+  let catalog = { capabilities: [] };
 
   const show = (el, on) => { el.hidden = !on; };
   const fill = (ul, items) => {
     ul.replaceChildren(...items.map((t) => { const li = document.createElement("li"); li.textContent = t; return li; }));
   };
   const setError = (msg) => { $("error").textContent = msg || ""; show($("error"), !!msg); };
+
+  function statusLabel(status) {
+    if (status === "mock") return "Mocked in demo";
+    if (status === "planned") return "Planned";
+    return "Ready";
+  }
+
+  function selectedCapabilityIds() {
+    return [...document.querySelectorAll("#capList input[type=checkbox]:checked")].map((el) => el.value);
+  }
+
+  function setSelectedCapabilities(ids) {
+    const want = new Set(ids || []);
+    document.querySelectorAll("#capList input[type=checkbox]").forEach((el) => {
+      el.checked = want.has(el.value);
+    });
+    updateChecksPreview();
+  }
+
+  function updateChecksPreview() {
+    const preview = $("capChecksPreview");
+    const ids = selectedCapabilityIds();
+    if (!ids.length) {
+      show(preview, false);
+      preview.textContent = "";
+      return;
+    }
+    const lines = [];
+    ids.forEach((id) => {
+      const cap = catalog.capabilities.find((c) => c.id === id);
+      if (!cap) return;
+      (cap.checks || []).forEach((ch) => {
+        lines.push(`${cap.name}: ${ch.name}`);
+      });
+    });
+    preview.textContent = lines.length
+      ? `Automatic checks for this request: ${lines.join("; ")}.`
+      : "";
+    show(preview, !!lines.length);
+  }
+
+  function renderCatalog(data) {
+    catalog = data || { capabilities: [] };
+    const root = $("capList");
+    root.replaceChildren();
+    catalog.capabilities.forEach((cap) => {
+      const label = document.createElement("label");
+      label.className = "cap-card";
+      const checks = (cap.checks || [])
+        .map((ch) => `<li>${ch.name}</li>`)
+        .join("");
+      label.innerHTML = `
+        <input type="checkbox" value="${cap.id}" />
+        <span>
+          <strong>${cap.name}</strong>
+          <p>${cap.summary}</p>
+          <span class="cap-status">${statusLabel(cap.status)}</span>
+          ${checks ? `<ul class="cap-checks">${checks}</ul>` : ""}
+        </span>`;
+      label.querySelector("input").addEventListener("change", () => {
+        requestId = null;
+        created = false;
+        sync();
+        updateChecksPreview();
+      });
+      root.appendChild(label);
+    });
+    updateChecksPreview();
+  }
+
+  function payloadBase() {
+    return {
+      text: $("text").value,
+      public_ok: $("public_ok").checked,
+      capabilities: selectedCapabilityIds(),
+    };
+  }
 
   function setBusy(on, label) {
     busy = on;
@@ -65,7 +156,6 @@
     const issue = data.issue;
     const link = $("result_link");
     const ok = !issue.dry_run && /^https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/issues\/\d+$/.test(issue.url || "");
-    // 作成後に出すのは状態と Issue へのリンクだけ。
     if (issue.dry_run) $("result_text").textContent = "ドライラン完了・GitHubには未送信";
     else $("result_text").textContent = data.duplicate ? "作成済み" : "作成しました";
     if (ok) { link.href = issue.url; link.textContent = "Issue #" + issue.number; }
@@ -78,6 +168,22 @@
     $("result").focus();
   }
 
+  function showCapabilityPreview(ids) {
+    const wrap = $("p_capabilities");
+    const ul = $("p_cap_list");
+    if (!ids || !ids.length) {
+      show(wrap, false);
+      ul.replaceChildren();
+      return;
+    }
+    const items = ids.map((id) => {
+      const cap = catalog.capabilities.find((c) => c.id === id);
+      return cap ? `${cap.name} (${statusLabel(cap.status)})` : id;
+    });
+    fill(ul, items);
+    show(wrap, true);
+  }
+
   function showDraft(data) {
     requestId = data.request_id;
     created = false;
@@ -85,6 +191,8 @@
     fill($("p_goal"), data.sections.goal);
     fill($("p_spec"), data.sections.spec);
     fill($("p_done"), data.sections.done);
+    if (data.capabilities) setSelectedCapabilities(data.capabilities);
+    showCapabilityPreview(data.capabilities || []);
     if (motion && motion._island) motion._island.set("pass", "下書き");
     sync();
     if (data.issue) return showResult(data);
@@ -106,15 +214,18 @@
     }
   }
 
-  function applyTemplate(text) {
+  function applyTemplate(text, caps) {
     $("text").value = text;
     $("text").dispatchEvent(new Event("input"));
+    if (caps) setSelectedCapabilities(caps);
     $("text").focus();
   }
 
   function onCommand(cmd) {
+    if (cmd === "tpl-ward") return applyTemplate(WARD_TEXT, WARD_CAPS);
     if (TEMPLATES[cmd]) return applyTemplate(TEMPLATES[cmd]);
     if (cmd === "jump-request") return $("text").focus();
+    if (cmd === "jump-capabilities") return $("capPicker").scrollIntoView({ behavior: "smooth", block: "start" });
     if (cmd === "jump-preview" && requestId) return $("preview").scrollIntoView({ behavior: "smooth", block: "start" });
     if (cmd === "action-draft" && !$("format").disabled) return $("format").click();
   }
@@ -127,6 +238,7 @@
   }
 
   $("sample").addEventListener("click", () => applyTemplate(SAMPLE));
+  $("wardExample").addEventListener("click", () => applyTemplate(WARD_TEXT, WARD_CAPS));
   $("text").addEventListener("input", () => {
     $("count").textContent = $("text").value.length + " / 4000";
     requestId = null;
@@ -137,12 +249,12 @@
   });
   $("public_ok").addEventListener("change", sync);
   $("submit").addEventListener("click", () => run("整形して Issue を作成しています…", async () => {
-    showDraft(await post("/api/submit", { text: $("text").value, public_ok: $("public_ok").checked }));
+    showDraft(await post("/api/submit", payloadBase()));
   }));
   $("format").addEventListener("click", () => run("整形しています…", async () => {
-    const text = $("text").value;
-    const data = await post("/api/format", { text, public_ok: $("public_ok").checked });
-    if ($("text").value === text && $("public_ok").checked) showDraft(data);
+    const payload = payloadBase();
+    const data = await post("/api/format", payload);
+    if ($("text").value === payload.text && $("public_ok").checked) showDraft(data);
   }));
   $("create").addEventListener("click", () => run("Issue を作成しています…", async () => {
     const id = requestId;
@@ -152,6 +264,11 @@
   }));
 
   fetch("/api/status").then((r) => r.json()).then((s) => { show($("mode"), !!s.dry_run); }).catch(() => {});
+  fetch("/api/capabilities")
+    .then((r) => r.json())
+    .then((data) => renderCatalog(data))
+    .catch(() => renderCatalog({ capabilities: [] }));
+
   if (window.MotionIntake) {
     motion = window.MotionIntake;
     motion.initIntake({
@@ -162,6 +279,10 @@
       onAttachFile,
       onCommand,
     });
+    motion._palette?.setExtras([
+      ["Ward-office procedures app", "tpl-ward", "W"],
+      ["Government capabilities", "jump-capabilities", ""],
+    ]);
   }
   sync();
 })();

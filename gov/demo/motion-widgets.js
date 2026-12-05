@@ -377,6 +377,7 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
         </div>
       </div>`;
     const CMDS = [
+      ["Run: ward-office procedures (sample)", "run-ward-office", "0"],
       ["Run: once-only benefits", "run-once-only", "1"],
       ["Run: certificate request", "run-certificate", "2"],
       ["Run: FY2027 policy incident", "run-accountability", "3"],

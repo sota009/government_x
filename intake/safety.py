@@ -37,9 +37,12 @@ def normalize_request(text: str) -> str:
     return "\n".join(out).strip()
 
 
-def request_id_for(scope: str, normalized_text: str) -> str:
+def request_id_for(scope: str, normalized_text: str, capabilities_key: str = "") -> str:
     """作成先と要求本文から決まる識別子。再試行・並行送信の重複防止の鍵。"""
-    digest = hashlib.sha256((scope + "\n" + normalized_text).encode("utf-8")).hexdigest()
+    material = scope + "\n" + normalized_text
+    if capabilities_key:
+        material += "\ncapabilities:" + capabilities_key
+    digest = hashlib.sha256(material.encode("utf-8")).hexdigest()
     return digest[:24]
 
 

@@ -66,6 +66,11 @@ def make_handler(service: IntakeService, dry_run: bool, log: Callable[[str], Non
             if path == "/api/status":
                 # 作成先のリポジトリ名やトークンは返さない。モードだけ。
                 return self._json(200, {"dry_run": dry_run})
+            if path == "/api/capabilities":
+                try:
+                    return self._json(200, service.catalog())
+                except IntakeError as exc:
+                    return self._error(exc.status, exc.code, exc.message)
             entry = STATIC_FILES.get(path)
             if entry is None:
                 return self._error(404, "not_found", "ページが見つかりません。")
@@ -98,9 +103,9 @@ def make_handler(service: IntakeService, dry_run: bool, log: Callable[[str], Non
             path = self.path.split("?", 1)[0]
             try:
                 if path == "/api/format":
-                    result = service.prepare(data.get("text"), data.get("public_ok"))
+                    result = service.prepare(data.get("text"), data.get("public_ok"), data.get("capabilities"))
                 elif path == "/api/submit":
-                    result = service.submit(data.get("text"), data.get("public_ok"))
+                    result = service.submit(data.get("text"), data.get("public_ok"), data.get("capabilities"))
                 elif path == "/api/issues":
                     result = service.create(data.get("request_id"))
                 else:

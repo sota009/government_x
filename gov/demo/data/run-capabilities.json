@@ -1,0 +1,47 @@
+{
+  "run_ward_office_procedures": {
+    "sample_note": "Synthetic factory run only — no live ward app is deployed.",
+    "capability_ids": [
+      "identity-link",
+      "resident-prefill",
+      "address-change-sync",
+      "consent-ledger",
+      "citizen-agent-mcp",
+      "e-signature"
+    ],
+    "checks": {
+      "id-session": "pass",
+      "id-audit": "pass",
+      "prefill-consent": "pass",
+      "prefill-accuracy": "pass",
+      "addr-propagation": "pass",
+      "addr-stale-block": "fail",
+      "consent-scope": "pass",
+      "consent-revoke": "pass",
+      "mcp-scope": "pass",
+      "mcp-human-submit": "pass",
+      "esign-binding": "pending",
+      "esign-replay": "pending"
+    }
+  },
+  "run_once_only_benefits": {
+    "capability_ids": ["consent-ledger", "citizen-agent-mcp", "eligibility-rules"],
+    "checks": {
+      "consent-scope": "pass",
+      "consent-revoke": "pass",
+      "mcp-scope": "pass",
+      "mcp-human-submit": "fail",
+      "rule-oracle": "pass"
+    }
+  },
+  "run_certificate_request": {
+    "capability_ids": ["resident-prefill", "e-signature", "notifications"],
+    "checks": {
+      "prefill-consent": "pass",
+      "prefill-accuracy": "pass",
+      "esign-binding": "pass",
+      "esign-replay": "pass",
+      "notify-opt-in": "pass"
+    }
+  }
+}
