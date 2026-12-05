@@ -869,6 +869,16 @@ class VerifyReleaseTest(TempDirTest):
         self.assertTrue(verdict["verified"])
         self.assertEqual(verdict["prs"], [11, 12])
 
+    def test_notification_uses_actual_behavioral_failure_verdict(self):
+        from factory_notifications.release import failed_prs
+
+        self.world.sites["example-dev"]["/form.html"] = b"missing the required text"
+        verdict = self.verify([11, 12])
+        self.assertEqual(failed_prs(verdict, M12, (11, 12)), (12,))
+        self.assertEqual(failed_prs(self.verify([11, 12], token=None), M12, (11, 12)), ())
+        self.world.sites["example-dev"]["/demo-version.json"] = json.dumps({"sha": M11}).encode()
+        self.assertEqual(failed_prs(self.verify([11, 12]), M12, (11, 12)), ())
+
     def test_never_verified_without_pull_requests_token_or_matching_version(self):
         self.assertFalse(self.verify([])["verified"])
         verdict = self.verify([11, 12], token=None)
@@ -1210,6 +1220,8 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("needs.dev.outputs.verify_outcome == 'failure'", dev)
         self.assertIn("name: notification-verdict-${{ github.run_attempt }}", dev)
         self.assertIn("name: notification-verdict-${{ github.run_attempt }}", self.jobs["dev"])
+        self.assertIn("if: always() && steps.verify.outcome == 'failure'", self.jobs["dev"])
+        self.assertNotIn("env.MODE", self.jobs["dev"])
         self.assertIn("FACTORY_NOTIFICATION_KIND: dev_verification_failed", dev)
         self.assertIn("needs: [candidate, production]", production)
         self.assertIn("needs.production.result == 'success'", production)
