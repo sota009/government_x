@@ -39,16 +39,32 @@ check "g7_purpose bad"  1 False g7_purpose_limitation --target $TD/g7/bad
 check "g8_agent good"   0 True  g8_agent_interface --target $TD/g8/good
 check "g8_agent bad"    1 False g8_agent_interface --target $TD/g8/bad
 
-# run_all on G6-G8 sample profile (exit 0 on all-pass target)
-run_all_out=$(python3 run_all.py --profile $TD/gov_baseline.yaml --target $TD/g6/good)
-run_all_code=$?
-if [[ $run_all_code != 0 ]]; then
-  echo "FAIL  run_all g6 good (exit=$run_all_code)"
+pip install -q jsonschema pyyaml 2>/dev/null || true
+python3 validate_test_manifests.py || failures=$((failures + 1))
+
+# run_all against real profile: must emit G6 pass for g6/good (other gates may fail on minimal target)
+run_all_out=$(python3 run_all.py --profile ../../profile/gov_baseline.yaml --target "$TD/g6/good")
+g6_status=$(printf '%s\n' "$run_all_out" | python3 -c '
+import json, sys
+for line in sys.stdin:
+    if not line.strip():
+        continue
+    o = json.loads(line)
+    if o.get("gate") == "G6":
+        print(o.get("status", ""))
+        break
+else:
+    print("missing")
+' 2>/dev/null)
+if [[ $g6_status == pass ]]; then
+  echo "PASS  run_all real profile G6 on g6/good  (status=$g6_status)"
+else
+  echo "FAIL  run_all real profile G6 on g6/good  (status=$g6_status)"
   echo "      $run_all_out"
   failures=$((failures + 1))
-else
-  echo "PASS  run_all g6 good (exit=0)"
 fi
+
+python3 check_reuse_integration.py || failures=$((failures + 1))
 
 echo
 if [[ $failures == 0 ]]; then

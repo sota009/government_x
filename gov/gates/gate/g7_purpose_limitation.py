@@ -55,14 +55,15 @@ def run(args):
             continue
         ts = parse_ts(event.get("ts"))
         procedure = event.get("procedure")
+        active_purpose = event.get("purpose")
         cid = event.get("consent_id")
         fields = event.get("fields") or []
 
         if ts is None:
             findings.append(Finding(path, n, "bad_timestamp", "data_used missing ts"))
             continue
-        if not procedure:
-            findings.append(Finding(path, n, "missing_procedure", "data_used missing procedure"))
+        if not active_purpose:
+            findings.append(Finding(path, n, "missing_purpose", "data_used missing purpose"))
             continue
         if not cid:
             findings.append(Finding(path, n, "missing_consent_id", "data_used missing consent_id"))
@@ -73,14 +74,15 @@ def run(args):
             findings.append(Finding(path, n, "unknown_consent", f"consent_id '{cid}' not in manifest"))
             continue
 
-        purpose = spec.get("purpose")
-        if purpose != procedure:
+        consent_purpose = spec.get("purpose")
+        if consent_purpose != active_purpose:
             findings.append(
                 Finding(
                     path,
                     n,
                     "cross_purpose_use",
-                    f"data used for procedure '{procedure}' but consent purpose is '{purpose}'",
+                    f"data used for purpose '{active_purpose}' but consent purpose is '{consent_purpose}'"
+                    + (f" (procedure={procedure!r})" if procedure else ""),
                 )
             )
 

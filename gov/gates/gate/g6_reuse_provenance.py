@@ -66,7 +66,10 @@ def run(args):
             )
             continue
 
-        max_age = int(spec.get("reuse_max_age_days") or DEFAULT_REUSE_MAX_AGE_DAYS) if spec else DEFAULT_REUSE_MAX_AGE_DAYS
+        if spec and spec.get("retention_days") is not None:
+            max_age = int(spec["retention_days"])
+        else:
+            max_age = DEFAULT_REUSE_MAX_AGE_DAYS
         age_days = (event_ts - verified_at).total_seconds() / 86400
         if age_days > max_age:
             findings.append(

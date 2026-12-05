@@ -7,8 +7,7 @@
       "pii_class": "none",
       "source": "citizen",
       "provenance_required": true,
-      "reuse_max_age_days": 30,
-      "retention_days": 365,
+      "retention_days": 30,
       "reuse_allowed_for": ["snap_eligibility", "certificate_reissue"]
     }
   ],

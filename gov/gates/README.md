@@ -26,7 +26,11 @@ Run all gates from a profile (JSONL `gate_result` events):
 python3 gov/gates/run_all.py --profile gov/profile/gov_baseline.yaml --target <app_dir>
 ```
 
-`gov/gates/testdata/gov_baseline.yaml` is a local stub when the shared profile is absent.
+`run_all.py` reads `requirements[].gate` from `gov/profile/gov_baseline.yaml` (PyYAML optional; regex fallback).
+
+G7 expects each `data_used` log line to include `purpose` matching `consents[].purpose` in the manifest (procedure is optional context).
+
+Reuse journey integration: `python3 gov/gates/check_reuse_integration.py` materializes `gov/fixtures/reuse/*.yaml` and checks G3/G6/G7/G8.
 
 Run all good and bad samples. The script exits 0 only when every check behaves as expected.
 

@@ -7,12 +7,20 @@
       "pii_class": "none",
       "source": "citizen",
       "provenance_required": true,
-      "reuse_max_age_days": 90,
-      "retention_days": 365,
+      "retention_days": 90,
       "reuse_allowed_for": ["snap_eligibility", "certificate_reissue"]
     }
   ],
-  "consents": [],
+  "consents": [
+    {
+      "id": "consent_stub",
+      "purpose": "snap_eligibility",
+      "fields": ["household_size"],
+      "scope": "procedure:snap_eligibility",
+      "expires_days": 90,
+      "revocable": true
+    }
+  ],
   "audit": {"events": ["field_reused"], "sink": "logs/", "excludes_pii": true},
   "agent_interface": {"protocol": "mcp", "tools": []},
   "accessibility": {"wcag": "2.1-AA"},

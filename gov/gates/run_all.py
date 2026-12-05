@@ -16,6 +16,11 @@ from gate.result import Finding, GateResult  # noqa: E402
 
 PROFILE_GATE_RE = re.compile(r"^\s*gate:\s*(G\d+)\s*$", re.MULTILINE)
 
+try:
+    import yaml
+except ImportError:
+    yaml = None  # type: ignore
+
 PROFILE_TO_CLI = {
     "G1": "g1_pii",
     "G2": "g2_oracle",
@@ -37,6 +42,22 @@ def gates_from_profile(path: Path) -> list[str]:
     if not path.is_file():
         return DEFAULT_ORDER
     text = path.read_text(encoding="utf-8")
+    if yaml is not None:
+        try:
+            doc = yaml.safe_load(text)
+        except Exception:
+            doc = None
+        if isinstance(doc, dict):
+            gates: list[str] = []
+            for req in doc.get("requirements") or []:
+                if not isinstance(req, dict):
+                    continue
+                g = req.get("gate")
+                if g is None or g == "null":
+                    continue
+                gates.append(str(g))
+            if gates:
+                return gates
     found = PROFILE_GATE_RE.findall(text)
     return found if found else DEFAULT_ORDER
 
