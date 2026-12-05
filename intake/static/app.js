@@ -16,15 +16,17 @@
   };
   const setError = (msg) => { $("error").textContent = msg || ""; show($("error"), !!msg); };
 
-  // 主色のボタンは常に1つ: 下書きが無ければ「下書きを作る」、あれば「Issueを作成」。
+  // 主色のボタンは常に1つ: 下書きが無ければ「送信して Issue を作成」、あれば「Issueを作成」。
   function sync() {
     const hasDraft = !!requestId;
-    $("format").disabled = busy || !$("public_ok").checked || !$("text").value.trim();
-    $("format").classList.toggle("primary", !hasDraft);
+    const blocked = busy || !$("public_ok").checked || !$("text").value.trim();
+    $("submit").disabled = blocked;
+    $("submit").classList.toggle("primary", !hasDraft);
+    $("format").disabled = blocked;
     $("create").classList.toggle("primary", hasDraft && !created);
     $("create").disabled = busy || !$("public_ok").checked;   // チェックを外したら作成できない
-    show($("create").parentElement, !created);
-    show($("preview"), hasDraft);
+    // 作成後は状態とリンクだけを出す。整形した内容を見せるのは、下書きを確かめている間だけ。
+    show($("preview"), hasDraft && !created);
     show($("result"), hasDraft && created);
   }
 
@@ -45,13 +47,13 @@
     return data;
   }
 
-  function showResult(data, existed) {
+  function showResult(data) {
     const issue = data.issue;
     const link = $("result_link");
     // サーバが検査済みの GitHub の URL だけをリンクにする。
     const ok = !issue.dry_run && /^https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/issues\/\d+$/.test(issue.url || "");
     if (issue.dry_run) $("result_text").textContent = "ドライラン完了・GitHubには未送信";
-    else $("result_text").textContent = existed ? "作成済み" : "作成しました";
+    else $("result_text").textContent = "作成しました";
     if (ok) { link.href = issue.url; link.textContent = "Issue #" + issue.number; }
     show(link, ok);
     created = true;
@@ -67,7 +69,7 @@
     fill($("p_spec"), data.sections.spec);
     fill($("p_done"), data.sections.done);
     sync();
-    if (data.issue) return showResult(data, true);
+    if (data.issue) return showResult(data);
     $("p_title").focus();
     $("preview").scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -89,6 +91,10 @@
     requestId = null; created = false; setError(""); sync();
   });
   $("public_ok").addEventListener("change", sync);
+  // 通常運転: 1 回の送信で整形から Issue 作成まで進む。作成済みなので、待つ間に入力が変わっていても結果は出す。
+  $("submit").addEventListener("click", () => run("整形して Issue を作成中…", async () => {
+    showDraft(await post("/api/submit", { text: $("text").value, public_ok: $("public_ok").checked }));
+  }));
   $("format").addEventListener("click", () => run("整形中…", async () => {
     const text = $("text").value;
     const data = await post("/api/format", { text, public_ok: $("public_ok").checked });
@@ -99,7 +105,7 @@
     const id = requestId;
     if (!id || !$("public_ok").checked) return;
     const data = await post("/api/issues", { request_id: id });
-    if (requestId === id) showResult(data, data.duplicate);
+    if (requestId === id) showResult(data);
   }));
 
   fetch("/api/status").then((r) => r.json()).then((s) => { show($("mode"), !!s.dry_run); }).catch(() => {});

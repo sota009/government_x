@@ -98,6 +98,8 @@ def make_handler(service: IntakeService, dry_run: bool, log: Callable[[str], Non
             try:
                 if path == "/api/format":
                     result = service.prepare(data.get("text"), data.get("public_ok"))
+                elif path == "/api/submit":
+                    result = service.submit(data.get("text"), data.get("public_ok"))
                 elif path == "/api/issues":
                     result = service.create(data.get("request_id"))
                 else:

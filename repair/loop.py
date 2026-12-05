@@ -38,6 +38,7 @@ from .signals import (
     CI_CHECK,
     HANDOFF_MARKER,
     ci_status,
+    known_heads,
     parse_attempts,
     parse_check_results,
     parse_fix_marker,
@@ -228,7 +229,7 @@ class Repairer:
             "sha": marker["sha"],
             "origin": marker["origin"],
             "attempts": len({n for n, _, _ in attempts}),
-            "known": {marker["sha"]} | {to for _, _, to in attempts if to},
+            "known": known_heads(marker["sha"], bodies),
             "handed_off": any(HANDOFF_MARKER in b for b in bodies),
             "bodies": bodies,
         }

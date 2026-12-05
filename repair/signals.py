@@ -21,6 +21,7 @@ _REVIEW_HEAD = re.compile(r"^factory-review:\s*(changes-requested|approved)$")
 _REVIEW_SHA = re.compile(rf"^sha:\s*({_SHA})$")
 _FIX = re.compile(rf"<!-- factory-repair pr=(\d+) sha=({_SHA}) origin=(\d+) -->")
 _ATTEMPT = re.compile(rf"<!-- factory-repair-attempt n=(\d+) from=({_SHA}) to=({_SHA}|none) -->")
+_SYNC = re.compile(rf"<!-- factory-repair-sync from=({_SHA}) to=({_SHA}) -->")
 HANDOFF_MARKER = "<!-- factory-repair-handoff -->"
 
 
@@ -158,3 +159,18 @@ def parse_attempts(bodies):
         for m in _ATTEMPT.finditer(body or ""):
             out.append((int(m.group(1)), m.group(2), None if m.group(3) == "none" else m.group(3)))
     return out
+
+
+def sync_marker(from_sha, to_sha):
+    """Recorded on the fix issue when the base branch is merged into the PR
+    branch (factory/), so that the new head is not taken for a replaced one."""
+    return f"<!-- factory-repair-sync from={from_sha} to={to_sha} -->"
+
+
+def known_heads(first_sha, bodies):
+    """Head SHAs our own comments on the fix issue account for, in order."""
+    known = {first_sha}
+    for body in bodies:
+        known |= {to for _, _, to in parse_attempts([body]) if to}
+        known |= {to for frm, to in _SYNC.findall(body or "") if frm in known}
+    return known
