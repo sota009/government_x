@@ -109,7 +109,7 @@ def main() -> int:
         if page.locator("h1").inner_text().strip() != "アプリへの要求":
             errors.append("heading is not アプリへの要求")
         page.locator("#submit").click()  # the same request again: no second issue, and it says so
-        page.wait_for_function("document.getElementById('result_text').textContent === '作成済み'", timeout=8000)
+        page.locator("#result_text").filter(has_text="作成済み").wait_for(timeout=8000)  # the page's CSP forbids eval
         if len(client.issues) != 1:
             errors.append(f"expected exactly one created issue, got {len(client.issues)}")
         page.keyboard.press("Control+k")
