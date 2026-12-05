@@ -32,20 +32,26 @@ python3 -m factory status --repo sota009/government_x           # 稼働中か�
 
 ## リリース（開発環境での検証から本番まで）
 
-`main` の CI が成功すると、前回の本番版より後に `app/` を変えた PR をすべて集め、開発環境に配備して PR ごとに検証し、全件成功なら同じ SHA・同じ成果物を本番に配備します。PR 番号の入力、実行ボタン、タグは要りません。判定と設定は [deploy/README.md](deploy/README.md) にあります。
+`main` の CI が成功すると、前回の本番版より後に `app/` を変えた PR をすべて集め、開発環境に配備して PR ごとに検証し、全件成功なら同じ SHA・同じ成果物を本番に配備します。PR 番号の入力、実行ボタン、タグ付けは要りません。判定と設定は [deploy/README.md](deploy/README.md) にあります。
+
+開発環境での検証の失敗と本番配備の完了は、Slack に通知します。通知は知らせるだけで、合否には関わりません（[factory_notifications/README.md](factory_notifications/README.md)）。
 
 ## 状況（2026-12-05 時点）
 
-| 範囲 | 状況 |
+1 件の要求が、人の操作なしで入口から本番まで通りました。
+
+1. ローカルの受付の 1 回送信で Issue #42 を作成。
+2. PR #45 が自動で作られ、GitHub Actions と Codex が同じ SHA で合格して自動マージ、#42 をクローズ。
+3. `main` の CI が成功した回の [release 47489375223](https://github.com/sota009/government_x/actions/runs/47489375223) が PR #45 を集め、開発環境で検証して、同じ SHA・同じ成果物を本番に配備。
+
+| まだ通していないもの | 状況 |
 |---|---|
-| 受付の 1 回送信から、実装 PR、GitHub Actions の検査、Codex の独立レビュー、自動マージ、Issue のクローズまで | 1 件の要求が人の操作なしで通った（Issue #42 → PR #45） |
-| 開発環境への配備、検証、本番配備 | 初回のリリースで確認済み。対象は既存の PR #15（[release 47487578718](https://github.com/sota009/government_x/actions/runs/47487578718)） |
-| PR #45 の開発環境での検証と本番配備 | 未確認。マージ後の回は `main` が先へ進んでいたため引き継ぎになり、配備していない |
-| 不合格になった PR の自動の修復 | `main` にある。自動で始まる修復は、実際の GitHub ではまだ通していない |
-| 障害の自動復旧と、確かめた学びを次の生成・検査へ戻す仕組み | PR #35（#32）が未マージ |
+| 不合格になった PR の自動の修復 | `main` にある。PR #45 は 1 回目で合格したので、自動で始まる修復は実際の GitHub では通していない |
+| 複数の PR が同時に対象になるリリース | 未確認 |
+| 障害の自動復旧と、確かめた学びを次の生成・検査へ戻す仕組み | PR #35（#32）が未マージ。実際の障害からの復旧は未検証 |
 | GitHub の Issue フォームの入口 | 起票のみ（#37）。MVP のあと |
 
-1 件の要求が入口から本番まで通った証跡は、まだありません。証跡と、まだ確かめていないことは [docs/factory-design.md](docs/factory-design.md) の「実装状況」にまとめています。
+証跡と経過は [docs/factory-design.md](docs/factory-design.md) の「実装状況」にまとめています。
 
 ## Issue の分類
 
@@ -56,7 +62,7 @@ python3 -m factory status --repo sota009/government_x           # 稼働中か�
 | `target:app` | 生成するアプリの機能・変更・修復 |
 | `target:factory` | ファクトリー本体の開発・運用・基盤 |
 
-受付が作る Issue への自動付与は Issue #44 で実装中です。
+受付が作る Issue への自動付与は Issue #44 で進めています（2026-12-05 時点）。
 
 ## PR の自動レビュー
 
