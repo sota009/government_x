@@ -193,6 +193,35 @@ class AppFaultTest(AgentCase, unittest.TestCase):
         self.assertEqual(self.incident(1)["status"], "resolved")
         self.assertEqual(self.gh.writes, [("issue", 100), ("close", 100)])
 
+    def test_superseded_incident_is_still_resolved_and_its_issue_closed(self):
+        self.fail_ci(1)
+        self.cycle()
+        self.gh.add_run(2, path=CHECKS, event="push", status="in_progress", conclusion=None, sha="b" * 40)
+        self.cycle()  # seen while the newer run is still going
+        self.assertEqual((self.incident(1)["status"], self.incident(1)["issue"]), ("superseded", 100))
+        self.gh.finish(2, "success")
+        self.cycle()
+        self.cycle()
+        self.assertEqual(self.incident(1)["status"], "resolved")
+        self.assertEqual(self.gh.writes, [("issue", 100), ("close", 100)])
+
+    def test_superseded_incident_acts_again_when_the_newer_run_disappears(self):
+        self.fail_ci(1)
+        self.gh.add_run(2, path=CHECKS, event="push", status="in_progress", conclusion=None, sha="b" * 40)
+        self.cycle()
+        self.assertEqual((self.incident(1)["status"], self.gh.writes), ("superseded", []))
+        self.gh.finish(2, "cancelled")  # cancelled runs decide nothing
+        self.cycle()
+        self.assertEqual((self.incident(1)["status"], self.gh.writes), ("repair-requested", [("issue", 100)]))
+
+    def test_superseded_by_a_newer_failure_stays_without_action(self):
+        self.gh.add_run(1, log=NET_LOG)
+        self.gh.add_run(2, log=NET_LOG, sha="b" * 40, attempt=3)
+        self.now = T0 + 100_000
+        for _ in range(3):
+            self.cycle()
+        self.assertEqual((self.incident(1)["status"], self.gh.writes), ("superseded", []))
+
     def test_recurrence_after_repair_is_bounded(self):
         for run_id in (1, 2, 3):
             self.fail_ci(run_id, sha=str(run_id) * 40)

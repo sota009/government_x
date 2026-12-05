@@ -1,5 +1,7 @@
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -45,6 +47,31 @@ class SelectionTest(unittest.TestCase):
             {"check": "ci-site", "rule": "x" * 60, "path": "app/index.html"},
         ]
         self.assertEqual(lesson_ids(findings, [15, 0, -3, True, "7", 10 ** 9]), [EMAIL, "release-check:15"])
+
+
+class ReleaseLoaderTest(unittest.TestCase):
+    """deploy/release.py is loaded by path. In a new interpreter nothing else has
+    imported it, which is how the agent and the runner really start."""
+
+    CODE = (
+        "import sys\n"
+        "from resilience.lessons import RELEASE_MODULE, release_module\n"
+        "assert RELEASE_MODULE not in sys.modules\n"
+        "release = release_module()\n"
+        "assert sys.modules[RELEASE_MODULE] is release and release_module() is release\n"
+        "target = release.load_target({'DEV_PAGES_PROJECT': 'demo-dev', 'DEV_URL': 'https://demo-dev.pages.dev'}, 'dev')\n"
+        "assert type(target).__module__ == RELEASE_MODULE, type(target).__module__\n"
+        "from resilience import health\n"
+        "print(health.probe({}), release.load_checks.__name__, target.host)\n"
+    )
+
+    def test_fresh_process_can_load_and_use_the_release_script(self):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        env = dict(os.environ, PYTHONPATH=root, PYTHONDONTWRITEBYTECODE="1")
+        proc = subprocess.run([sys.executable, "-c", self.CODE], cwd=root, env=env, capture_output=True,
+                              text=True, timeout=60)
+        self.assertEqual((proc.returncode, proc.stdout.strip(), proc.stderr[-500:]),
+                         (0, "[] load_checks demo-dev.pages.dev", ""))
 
 
 class StoreTest(TreeCase):

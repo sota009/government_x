@@ -42,6 +42,8 @@ RELEASE, CI = ".github/workflows/release.yml", ".github/workflows/pr-checks.yml"
 # triggered it is checked by the release itself. CI counts only as the push build of main.
 TRUSTED_EVENTS = {RELEASE: ("workflow_run", "schedule", "workflow_dispatch", "push"), CI: ("push",)}
 DEV_ONLY_EVENTS = ("push",)  # before the automatic release, a merge only reached dev
+# Closed for reporting. Only "resolved" is the end: a superseded incident takes no action,
+# but it is looked at again, so a later success still resolves it and closes its issue.
 FINAL = ("resolved", "superseded")
 MAX_FAILED_JOBS = 3
 MAX_FINDINGS = 12
@@ -235,7 +237,7 @@ class Agent:
         for index, run in enumerate(stream):
             incident = self.state.incidents.get(f"run:{run['id']}")
             if run["status"] != "completed":
-                if incident and incident.get("status") not in FINAL:
+                if incident and incident.get("status") != "resolved":
                     self._set(incident, "retrying")
                 blocked = True
                 continue
@@ -249,7 +251,7 @@ class Agent:
                         waiting = (run, idle) if got == 0 else False
                     if got == 2 and not dev_only and self.last_release is None:
                         self.last_release = {"sha": run["head_sha"], "url": run.get("url", "")}
-                if incident and incident.get("status") not in FINAL:
+                if incident and incident.get("status") != "resolved":
                     self._resolve(incident, run)  # its own re-run went through
                 greens.append((got, run))
                 blocked = blocked or got > 0
@@ -297,7 +299,7 @@ class Agent:
 
     def _failed_run(self, run, incident, newest, blocked, greens):
         if incident and incident.get("attempt") == run["run_attempt"]:
-            if incident.get("status") in FINAL:
+            if incident.get("status") == "resolved":
                 return
         else:
             if self.budget <= 0:

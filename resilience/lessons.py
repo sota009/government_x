@@ -28,6 +28,7 @@ import importlib.util
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 from .acceptance import clean_checks
@@ -227,18 +228,29 @@ def _site_findings(root):
 
 
 _RELEASE = []
+RELEASE_MODULE = "factory_release"
 
 
 def release_module():
-    """deploy/release.py of the factory's own tree, loaded once (it is a script, not a package)."""
+    """deploy/release.py of the factory's own tree, loaded once.
+
+    It is loaded by its path, not by `import`: deploy/ is a script directory, and a
+    name looked up on sys.path could be answered by another file. The module is
+    registered in sys.modules before it runs, as the import system does, because
+    its dataclasses look their own module up there while the classes are created.
+    """
     if not _RELEASE:
         path = Path(__file__).resolve().parent.parent / "deploy" / "release.py"
         module = None
-        if path.is_file():
-            spec = importlib.util.spec_from_file_location("factory_release", path)
-            if spec and spec.loader:
-                module = importlib.util.module_from_spec(spec)
+        spec = importlib.util.spec_from_file_location(RELEASE_MODULE, path) if path.is_file() else None
+        if spec and spec.loader:
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[RELEASE_MODULE] = module
+            try:
                 spec.loader.exec_module(module)
+            except BaseException:
+                sys.modules.pop(RELEASE_MODULE, None)
+                raise
         _RELEASE.append(module)
     return _RELEASE[0]
 
