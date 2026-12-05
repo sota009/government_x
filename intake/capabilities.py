@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Mapping, Sequence
 
 from .errors import IntakeError
+from .routing import render_procedures
 
 CAPABILITIES_HEADING = "## Government capabilities"
 MARKER_PREFIX = "intake-capabilities-v1:"
@@ -187,7 +188,7 @@ def _status_label(status: str) -> str:
     return "ready"
 
 
-def render_capabilities_section(ids: Sequence[str], catalog: Mapping) -> str:
+def render_capabilities_section(ids: Sequence[str], catalog: Mapping, procedures: Sequence[str] = ()) -> str:
     if not ids:
         return ""
     index = capability_index(catalog)
@@ -210,11 +211,12 @@ def render_capabilities_section(ids: Sequence[str], catalog: Mapping) -> str:
             csum = check.get("summary") or ""
             lines.append(f"  - Automatic check: {cname} — {csum}")
         lines.append("")
+    lines += render_procedures(procedures)
     return "\n".join(lines).rstrip() + "\n"
 
 
-def append_capabilities_to_body(body: str, ids: Sequence[str], catalog: Mapping) -> str:
-    section = render_capabilities_section(ids, catalog)
+def append_capabilities_to_body(body: str, ids: Sequence[str], catalog: Mapping, procedures: Sequence[str] = ()) -> str:
+    section = render_capabilities_section(ids, catalog, procedures)
     if not section:
         return body
     marker_line = next((line for line in body.splitlines() if "intake-request-id:" in line), None)

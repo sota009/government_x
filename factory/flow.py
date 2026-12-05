@@ -63,7 +63,8 @@ class Settings:
 
 
 # What the intake refuses for good: the same text would be refused again, so the issue is told once and left.
-FORM_REFUSALS = ("too_short", "too_long", "secret_detected", "bad_capabilities", "bad_characters", "bad_request")
+FORM_REFUSALS = ("too_short", "too_long", "secret_detected", "bad_capabilities", "bad_characters", "bad_request",
+                 "agent_api_unclear", "agent_api_unsupported")
 
 
 @dataclass

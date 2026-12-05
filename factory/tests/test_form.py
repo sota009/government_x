@@ -5,10 +5,11 @@ import os
 import re
 import shutil
 
-from factory.tests.helpers import ME, REPO, FlowCase, Formatter, form_body, source_body
+from factory.tests.helpers import FORMATTED, ME, REPO, FlowCase, Formatter, form_body, source_body
 
 from deploy.release import issue_checks
 from intake.capabilities import capability_index, load_catalog, parse_capability_ids_from_body
+from intake.formatter import validate_formatted
 from intake.issue_form import FORM_FIELD_ID, FORM_LABEL, FORM_LABELS, FORM_TITLE
 from runner.github import GitHubError
 
@@ -93,6 +94,84 @@ class RequestToPullRequestTest(FormCase):
         self.tick()
         self.assertEqual(self.formatter.calls, [text])
         self.assertNotIn("Government capabilities", self.hub.issues[n]["body"])
+
+
+# The first production request, as typed into the one field: prose only, no `Capabilities:` line.
+PLAID = (
+    "「公的支援制度のための Plaid」を作ってください。市民が Muse 等のパーソナルAIに「転入したい」「出産に関する手続きをしたい」と言うと、"
+    "そのAIがサービスのAPIから必要な手続きを調べ、本人の確認後に架空データを模擬窓口に提出し、受付番号と結果を同じAIに返せるようにしてください。"
+    "架空の住民データを永続保存し、次の手続きでは本人が同意した項目だけを再利用できるようにしてください。"
+    "別の住民にはデータが見えず、同じ申請を再送しても受付は1件です。実証は転入と出産の2手続きに限定します。"
+)
+PLAID_SHORT = (
+    "公的支援制度のための Plaid。Muse 等のパーソナルAIからAPIを使って転入と出産を模擬窓口に申請し結果を返す。"
+    "架空データを永続保存し、本人の同意範囲で再利用する"
+)
+API_MARKER = re.compile(r"^<!-- intake-capabilities-v1:([^\s<>]{0,1600}) -->[ \t]*$", re.M)  # what #52's runner reads
+
+
+class Deciding(Formatter):
+    """The formatter with its typed `agent_api` answer (enumerated values, checked by the real validator)."""
+
+    def __init__(self, decision, procedures=()):
+        super().__init__()
+        self.answer = {"decision": decision, "procedures": list(procedures)}
+
+    def format(self, request_text):
+        self.calls.append(request_text)
+        return validate_formatted(dict(FORMATTED, verify=["夏祭りのご案内"], agent_api=self.answer),
+                                  need_verify=True, need_routing=True)
+
+
+class ProseRouteTest(FormCase):
+    """#52: the form takes only what to build. Prose that asks for the personal-agent API selects the
+    route at specification time; nothing else does, and an API request is never quietly made a page."""
+
+    def test_the_actual_request_selects_the_api_route_for_each_allowed_requester(self):
+        self.formatter = Deciding("build", ["move-in", "childbirth"])
+        for user, text in ((ME, PLAID), (OTHER, PLAID), (ME, PLAID_SHORT), (OTHER, PLAID_SHORT)):
+            with self.subTest(user=user, text=text[:12]):
+                n = self.request(user, text)
+                self.assertNotIn("Capabilities:", self.hub.issues[n]["body"])
+                self.assertEqual(self.tick()[("issue", n)], "normalized")
+                issue = self.hub.issues[n]
+                self.assertEqual((issue["user"], issue["labels"], issue["state"]), (user, FORM, "OPEN"))
+                self.assertEqual(API_MARKER.findall(issue["body"]), ["citizen-agent-mcp"])
+                self.assertEqual(issue["body"].count("intake-capabilities-v1:"), 1)
+                self.assertEqual(parse_capability_ids_from_body(issue["body"]), ("citizen-agent-mcp",))
+                self.assertIn("<!-- intake-agent-procedures-v1:move-in,childbirth -->\n", issue["body"])
+                self.assertEqual(self.formatter.calls[-1], text)
+                self.assertIn("> " + text, self.records(n)[0]["body"])  # the request as submitted is on record
+
+    def test_a_page_only_request_keeps_zero_capabilities(self):
+        self.formatter = Deciding("none")
+        for user, text in ((ME, "転入と出産の手続きに必要な持ち物を一覧にするページを作ってほしい。窓口の場所も載せる。"),
+                           (OTHER, "MCPとは何かを住民に説明するページを作ってほしい。パーソナルAIがAPIで転入を申請する仕組みを図で紹介する。")):
+            n = self.request(user, text)
+            self.assertEqual(self.tick()[("issue", n)], "normalized")
+            body = self.hub.issues[n]["body"]
+            self.assertEqual(parse_capability_ids_from_body(body), ())
+            self.assertNotIn("Government capabilities", body)
+            self.assertNotIn("intake-agent-procedures", body)
+
+    def test_an_api_request_that_cannot_be_settled_is_told_once_and_never_becomes_a_page(self):
+        cases = (
+            (Deciding("none"), PLAID, "reason=form-agent-api-unclear"),  # the two readings disagree
+            (Deciding("build", ["move-in"]), PLAID, "reason=form-agent-api-unclear"),  # a requested procedure dropped
+            (Deciding("build", ["move-in"]), "パーソナルAIからAPIを使って婚姻届を申請できるようにしてください。", "reason=form-agent-api-unsupported"),
+        )
+        for formatter, text, reason in cases:
+            with self.subTest(reason=reason, text=text[:12]):
+                self.formatter = formatter
+                n = self.request(OTHER, text)
+                self.assertEqual(self.tick()[("issue", n)], "parked")
+                self.assertEqual(self.hub.issues[n]["body"], form_body(text))  # not rewritten into a spec
+                self.assertEqual(self.tick()[("issue", n)], "parked")  # after a restart too: told once, no PR
+                (comment,) = self.records(n, reason)
+                self.assertIn("画面だけの要求として進めることはしません", comment["body"])
+                self.assertEqual(self.hub.issues[n]["body"], form_body(text))
+                self.assertIsNone(self.pr_of(n))
+        self.assertEqual(self.model.calls, [])
 
 
 class RoutingTest(FormCase):
