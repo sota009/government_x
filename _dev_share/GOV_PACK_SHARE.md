@@ -3,7 +3,7 @@
 > このファイルとフォルダ `_dev_share/` は開発中の参照用です。**提出前に削除**してください。
 > 提出物・README・デモ・ファクトリーのプロンプトからは参照しないこと。
 
-最終更新: 2026-12-05 13:45 JST（聡汰側 / Dev Lead が随時更新）
+最終更新: 2026-12-05 13:42 JST（聡汰側 / Dev Lead が随時更新）
 
 ---
 
@@ -40,7 +40,7 @@ python3 -m gov.adapter normalize --target <dir> --out /tmp/canonical [--config a
 Python から使う場合：`from gov.adapter import inject, check`。イベントの出力は `gov/adapter/events.py`（標準出力、JSONL、webhook）。
 manifest の場所（ビルド結果の JSON の中に埋め込まれていても可）、ログの形（JSONL、JSON、プレーンテキスト）、フィールド名の対応は `adapter.yaml` に書くだけで済む。何も指定しなければ、上の 2. と同じ配置として扱う。
 フックの例は `gov/adapter/examples/core_hook.py`、詳細は `gov/adapter/README.md`。
-確認済み：形の違う架空のコア出力3種類（`gov/adapter/testdata/shape_{a,b,c}`）で、G1 の pass と fail が一致した。ほかのゲートは3種類での比較はまだしていない。
+確認済み：形の違う架空のコア出力3種類（`gov/adapter/testdata/shape_{a,b,c}`）すべてで、G1〜G4 と G6〜G9 の判定が一致した（良い例では全部 pass、悪い例では全部 fail）。`gov/adapter/run_tests.sh` でこの一致を検査している。
 
 ## 3. ゲート（行政向けの検査）
 
@@ -83,7 +83,9 @@ manifest の場所（ビルド結果の JSON の中に埋め込まれていて�
 ## 6. デモとダッシュボード
 
 - `cd gov/demo && python3 -m http.server 8765` → http://127.0.0.1:8765/dashboard.html
-- ファクトリー製品の型（実行の一覧、計画から公開までの流れ、作業ボード、ログ）に、行政向けの画面を足している：規制の対応表、市民の手続きの流れ図、同意の記録と MCP 窓口、manifest の表示、監査に出せる証拠パック。「説明責任」の画面あり：インシデントの一覧と詳細、対応の段階、誰が何をしたかの時系列、委託会社の内部・行政・一般公開の切り替え、相手ごとの書き出し（JSON と HTML）。F7 は G9 を通過していないので公開版がブロックされる。スクリーンショットは `gov/demo/screenshots/accountability-*.png`。
+- ファクトリー製品の型（実行の一覧、計画から公開までの流れ、作業ボード、ログ）に、行政向けの画面を足している：規制の対応表、市民の手続きの流れ図、同意の記録と MCP 窓口、manifest の表示、監査に出せる証拠パック。
+- 説明責任の専用ページは作らない。失敗や修復が出たゲート、実行、ログ、対応表のマスから「Explain」を押すと、その場でパネルが開く（何が起きたか、今の状態、誰が何をしたか、どう良くなったか、根拠のリンク）。委託会社の内部・行政・一般公開の切り替えと書き出しもパネルの中にある。⌘K（Control+K）で検索して、説明に直接飛べる（例："FY2027"）。スクリーンショットは `gov/demo/screenshots/{dashboard-overview,explain-panel-*,explain-public-blocked-f7,command-palette-fy2027}.png`。
+- UI の文言はすべて英語。Motion の部品を使い、文言には unslop をかける。
 - 台本は `gov/demo/script.md`（約2分）、ピッチは `gov/demo/pitch.md`。
 - Motion（DesignBookmark Pro）の部品を使用。有料の中身そのものはリポジトリに入れていない。
 
@@ -98,6 +100,8 @@ manifest の場所（ビルド結果の JSON の中に埋め込まれていて�
 
 | 時刻 (JST) | 内容 | 状態 |
 |---|---|---|
+| 13:41 | ダッシュボードの作り直し：専用ページをやめて、その場で開く Explain パネルと ⌘K にした。UI を英語に統一（`b534908`） | ✅ |
+| 13:39 | 変換の層のテストを広げ、全ゲート（G1〜G4、G6〜G9）が3種類の出力で同じ判定になることを確認（`eb2e1a9`） | ✅ |
 | 13:37 | `gov/adapter/`：どんなコアにも挿せる入口（inject / check / normalize / events）と、3種類の架空のコア出力でのテスト（`ea2d77c`, `fdb22f8`） | ✅ |
 | 13:36 | G9 と伏せ字のツールを、正式なスキーマと公開範囲のルールだけで動くように統一（`0c9ef19`） | ✅ |
 | 13:35 | ダッシュボードに説明責任の画面を追加、F6 と F7 のデモを含む（`d716ba8`） | ✅ |
