@@ -1,3 +1,5 @@
-# Tools used only by the ci-static job. Pinned; nothing here ships with the product.
+# Pinned; nothing here ships with the product. ruff and mypy are the tools of the ci-static job.
 ruff==0.17.6
 mypy==2.4.1
+# The government pack (gov/adapter) reads YAML: ci-gov and the tests that run it need it. Its one pin is in that file.
+-r requirements-unit.txt

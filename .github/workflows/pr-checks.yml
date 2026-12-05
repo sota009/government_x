@@ -88,11 +88,53 @@ jobs:
           python-version: "3.x"
       - run: python3 -m runner.gov_output_ui --app app --required
 
+  # The government pack's gates on app/ of exactly the commit under review (gov_gate/check.py).
+  # For a factory pull request (head factory/issue-N) the capabilities issue N selected must be declared
+  # and pass; the issue is read with the job's read-only token and only its capability marker is used.
+  ci-gov:
+    name: ci-gov
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+      - run: python3 -m pip install --quiet --disable-pip-version-check -r ci/requirements-unit.txt
+      - name: Read the issue this pull request implements
+        if: github.event_name == 'pull_request' && startsWith(github.head_ref, 'factory/issue-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          number="${HEAD_REF#factory/issue-}"
+          case "$number" in
+            ''|*[!0-9]*) echo "::error::head ref is not factory/issue-<number>"; exit 1 ;;
+          esac
+          gh api "repos/${GITHUB_REPOSITORY}/issues/${number}" --jq '.body // ""' > "${RUNNER_TEMP}/gov-issue-body.md"
+          echo "GOVGATE_ISSUE_BODY_FILE=${RUNNER_TEMP}/gov-issue-body.md" >> "${GITHUB_ENV}"
+      - name: python3 -m ci.checks gov
+        env:
+          GOVGATE_REPORT: ${{ runner.temp }}/gov-gate-report.json
+        run: python3 -m ci.checks gov
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: gov-gate-report
+          path: ${{ runner.temp }}/gov-gate-report.json
+          if-no-files-found: ignore
+
   # The one check to look at: green only if every check above succeeded.
   factory-ci:
     name: factory-ci
     if: always()
-    needs: [ci-static, ci-unit, ci-e2e, ci-site, ci-gov-ui]
+    needs: [ci-static, ci-unit, ci-e2e, ci-site, ci-gov, ci-gov-ui]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -106,7 +148,7 @@ jobs:
           bad = {name: job["result"] for name, job in needs.items() if job["result"] != "success"}
           for name, job in sorted(needs.items()):
               print(f"{name}: {job['result']}")
-          if bad or len(needs) != 5:
+          if bad or len(needs) != 6:
               print("::error::not all checks succeeded: " + json.dumps(bad, sort_keys=True))
               sys.exit(1)
           PY

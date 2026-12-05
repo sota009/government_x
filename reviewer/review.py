@@ -14,6 +14,7 @@ from typing import Any
 
 from ci import policy
 from gov_api.contract import WORKFLOW_LIMITS
+from gov_gate import hooks as gov_hooks
 from runner.service_contract import (
     API_CAPABILITY,
     KNOWN_PROCEDURES,
@@ -148,7 +149,8 @@ def build_prompt(issue: dict[str, Any], pr: dict[str, Any], diff: str) -> str:
         "service_declaration": declaration,
         "service_procedures": procedures,
     }
-    return INSTRUCTIONS + team_rules(diff) + "\n次の JSON がレビュー対象のデータです。\n" + json.dumps(payload, ensure_ascii=False, indent=1)
+    # The government pack's review rules for the capabilities the issue selected ("" when it selected none).
+    return INSTRUCTIONS + team_rules(diff) + gov_hooks.review_rules(issue.get("body")) + "\n次の JSON がレビュー対象のデータです。\n" + json.dumps(payload, ensure_ascii=False, indent=1)
 
 
 def clean(text: object, limit: int) -> str:

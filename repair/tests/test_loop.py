@@ -1,6 +1,7 @@
 import json
 import unittest
 
+from gov_gate.tests.helpers import declare
 from repair.tests.helpers import BRANCH, BROKEN_LINK, ME, RepairCase, StubGenerator, git, output, page, runs
 
 from runner.errors import ClaimConflict, PreconditionError
@@ -142,7 +143,7 @@ class ApiDeclarationTest(RepairCase):
 
     def test_selected_api_is_repaired_with_its_declaration_and_the_fixed_rules(self):
         self.gh.issues[12]["body"] += self.SELECTED
-        gen = StubGenerator(self.with_service())
+        gen = StubGenerator(declare(self.with_service(), ("citizen-agent-mcp",)))  # with its manifest (gov_gate)
         result = self.repairer(gen).run()
         self.assertEqual(result["status"], "repaired")
         self.assertEqual(git(self.bare, "show", f"{self.head_now()}:app/service.json"), self.SERVICE["content"])

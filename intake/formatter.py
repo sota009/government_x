@@ -178,7 +178,8 @@ def build_agent_env(environ: Mapping[str, str], passthrough: Sequence[str] = ())
     return env
 
 
-def build_agent_argv(claude_bin: str, model: str = "") -> list[str]:
+def build_agent_argv(claude_bin: str, model: str = "", rules: str = "") -> list[str]:
+    """`rules`: 運用側の信頼できる追加の規則（選ばれた行政機能の仕様化の規則）。要求文はここへ入れない。"""
     argv = [
         claude_bin,
         "-p",
@@ -188,7 +189,7 @@ def build_agent_argv(claude_bin: str, model: str = "") -> list[str]:
         "--disable-slash-commands",  # スキル・コマンドなし
         "--no-session-persistence",
         "--permission-mode", "dontAsk",
-        "--system-prompt", SYSTEM_PROMPT,
+        "--system-prompt", SYSTEM_PROMPT + (f"\n追加の規則（運用側が指定。上の規則が優先）:\n{rules.strip()}\n" if rules.strip() else ""),
         "--json-schema", json.dumps(OUTPUT_SCHEMA, ensure_ascii=False),
         "--output-format", "json",
     ]
@@ -220,7 +221,10 @@ class ClaudeFormatter:
     environ: Mapping[str, str] = field(default_factory=lambda: os.environ)
 
     def format(self, request_text: str) -> Formatted:
-        argv = build_agent_argv(self.claude_bin, self.model)
+        return self.format_with_rules(request_text, "")
+
+    def format_with_rules(self, request_text: str, rules: str) -> Formatted:
+        argv = build_agent_argv(self.claude_bin, self.model, rules)
         env = build_agent_env(self.environ, self.env_passthrough)
         try:
             with tempfile.TemporaryDirectory(prefix="intake-agent-") as workdir:

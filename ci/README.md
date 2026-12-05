@@ -51,8 +51,9 @@ ruff・mypy が入っていない、または版が `requirements-ci.txt` と違
 | `ci-unit` | `<部品>/tests` を unittest で全部実行。`intake` `runner` `repair` `deploy` `ci` は、ディレクトリがあるのに `tests/` がない、またはテストが 0 件なら失敗 | `python3 -m ci.checks unit` |
 | `ci-e2e` | `e2e/` の代表 1 件。要求文 → intake の Issue 本文 → runner の解析・生成物の書き込み・固定検査 → 公開可否の検査（モデルと GitHub は固定の架空データに差し替え） | `python3 -m ci.checks e2e` |
 | `ci-site` | `app/` を公開してよいか：リンク切れ、`app/` の外への参照、外部スクリプト、資格情報、実在しそうな個人情報、開発機のパス、公開してはいけないファイル | `python3 -m ci.checks site` |
+| `ci-gov` | 行政機能（[gov_gate/README.md](../gov_gate/README.md)）。`app/gov-manifest.json` の宣言を行政パックの契約と照合し、動作のゲートには、このクローンの `gov_api/` を `app/service.json` の宣言で実行して得た監査記録を渡す。観測できない機能は不合格。行政機能を使わないアプリは注記つきで成功 | `python3 -m ci.checks gov` |
 | `ci-gov-ui` | `app/gov-manifest.json` が行政機能を挙げているとき、そのコミットの画面をランナーの Chrome で開き、1 回操作して結果が出ることを確かめる。挙げていなければ対象外で成功。ブラウザがない・起動しないときは失敗 | `python3 -m runner.gov_output_ui --app app --required`（ブラウザが要る。`ci.checks all` には含まれない） |
-| `factory-ci` | 上の 5 つがすべて成功したときだけ成功。**マージや配備の判断にはこれを見る** | `python3 -m ci.checks all` と、上の `ci-gov-ui` のコマンド |
+| `factory-ci` | 上の 6 つがすべて成功したときだけ成功。**マージや配備の判断にはこれを見る** | `python3 -m ci.checks all` と、上の `ci-gov-ui` のコマンド |
 
 リポジトリの直下で、`.venv/bin/python`（上の準備で作ったもの）で実行します。終了コードは 0 が成功、1 が指摘あり。
 `python3 -m ci.checks app` は、ファイルを読むだけの部分（資格情報・開発メモへの参照・規約ファイルの整合と、`ci-site`）だけを実行します。
@@ -77,7 +78,7 @@ ruff・mypy が入っていない、または版が `requirements-ci.txt` と違
 - 候補がこのリポジトリのとき、`ci.checks all` は変更の対象によらず必須です。ruff・mypy がその Python にない・版が違うときは
   不合格にして、準備のコマンドを示します。`factory` サービスは、その状態では起動しません（`--dry-run` を除く）。
   サービスは `.venv/bin/python -m factory install --repo <owner/name>` のように、準備した `.venv` の Python で登録・起動します。
-- `ci.checks all` は、終了コードが 0 で、かつ 4 つの検査それぞれの結果が `pass`・指摘 0 件・`NOT RUN` の注記なしのときだけ合格です。
+- `ci.checks all` は、終了コードが 0 で、かつ 5 つの検査それぞれの結果が `pass`・指摘 0 件・`NOT RUN` の注記なしのときだけ合格です。
   結果が欠けている・読めない場合は不合格です。
 - 判定に使う結果は、`ci.checks all --report <ファイル>` が最後に 1 回だけ書く報告ファイルから読みます。標準出力からは読みません
   （検査の単体テストは、失敗例の `CHECK_RESULT` を標準出力に出すため）。ファイルは `gate.py` とその子プロセスだけが知る一時ディレクトリに

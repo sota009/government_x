@@ -23,6 +23,8 @@ import tempfile
 from dataclasses import dataclass
 from typing import IO, Optional
 
+from gov_gate import hooks as gov_hooks
+
 from . import render
 from .checks import verify_candidate
 from .errors import (
@@ -262,8 +264,11 @@ class Runner:
             raise PreconditionError(f"Issue にラベル {cfg.require_label} がありません")
         spec = parse_issue_body(issue["body"])
         api = api_route(issue["body"])
+        gov = gov_hooks.route(issue["body"])
         me = self.gh.viewer_login()
         self._display(issue, spec, me)
+        if gov:
+            self.log("  行政機能: " + ", ".join(gov) + "（app/gov-manifest.json の宣言と ci-gov の検査が必須）")
         if api:
             self.log("  行政手続き API: 選択あり（app/service.json の宣言が必須"
                      + (f"、手続き: {', '.join(api.procedures)}）" if api.procedures else "）"))
@@ -379,9 +384,11 @@ class Runner:
         lessons = _lessons(cfg)
         learned = lessons.instructions(root) if lessons else ""
         api = api_route(issue["body"])
+        gov = gov_hooks.route(issue["body"])
+        gov_base = gov_hooks.base_manifest(root)
         system, user = build_prompts(
             cfg.issue_number, issue["title"], spec, snapshot,
-            "\n".join(t.strip() for t in (cfg.extra_instructions, learned, route_rules(api)) if t.strip()),
+            "\n".join(t.strip() for t in (cfg.extra_instructions, gov_hooks.stage_rules("build", gov, api), learned, route_rules(api)) if t.strip()),
         )
         self.log(f"生成中: {getattr(self.generator, 'name', 'generator')}")
         output = self.generator.generate(system, user)
@@ -396,6 +403,8 @@ class Runner:
         )
         # The declaration decides whether an API is shipped: required when the issue selected it, untouchable otherwise.
         findings = [*findings, *declaration_findings(os.path.join(root, APP_DIR), api, [p for p, _ in plan])]
+        # The government pack's gates for what the issue selected and what app/ declares (the same check as ci-gov).
+        findings = list(dict.fromkeys([*findings, *gov_hooks.findings(root, gov, api, base_manifest=gov_base)]))
         if findings:
             raise FactoryFailure(
                 "test", f"ローカル固定テストに {len(findings)} 件の指摘があります", findings,
