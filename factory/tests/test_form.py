@@ -82,7 +82,9 @@ class RequestToPullRequestTest(FormCase):
         self.assertEqual(self.tick(), {("issue", n): "pr_opened"})
         self.assertEqual(parse_capability_ids_from_body(self.hub.get_issue(n)["body"]), ("citizen-agent-mcp", "consent-ledger"))
         # the selected API reached the generation: the app carries the declaration the release deploys from
-        self.assertEqual(self.hub.get_pr(self.pr_of(n))["files"], ["app/issue-%d.html" % n, "app/service.json"])
+        # and so did the government pack's rules: the app declares the selected capabilities for ci-gov
+        self.assertEqual(self.hub.get_pr(self.pr_of(n))["files"],
+                         ["app/gov-manifest.json", "app/issue-%d.html" % n, "app/service.json"])
 
     def test_static_page_is_not_accepted_for_a_request_that_selected_the_api(self):
         self.model.static_only = True

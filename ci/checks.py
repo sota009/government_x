@@ -1,6 +1,7 @@
-"""Entry point: python3 -m ci.checks {static|unit|e2e|site|all|app} [--root DIR]
+"""Entry point: python3 -m ci.checks {static|unit|e2e|site|gov|all|app} [--root DIR]
 
-`all` is the four checks GitHub Actions runs. `app` is the subset that only reads
+`all` is the five checks GitHub Actions runs. `gov` is the government pack's gates on app/
+(gov_gate/check.py); it passes with a note when app/ declares no government capability. `app` is the subset that only reads
 files (repository hygiene and the publishability of app/): what the factory runs
 on every candidate, and not a substitute for `all`.
 
@@ -13,6 +14,8 @@ import argparse
 import sys
 from pathlib import Path
 
+from gov_gate import check as gov_check
+
 from . import site_check, static_check, suites
 from .common import report, repo_root
 
@@ -21,8 +24,9 @@ CHECKS = {
     "unit": ("ci-unit", suites.run_unit),
     "e2e": ("ci-e2e", suites.run_e2e),
     "site": ("ci-site", site_check.run),
+    "gov": (gov_check.CHECK, gov_check.run),
 }
-APP_CHECKS = (("ci-hygiene", static_check.run_hygiene), ("ci-site", site_check.run))
+APP_CHECKS = (("ci-hygiene", static_check.run_hygiene), ("ci-site", site_check.run), (gov_check.CHECK, gov_check.run))
 
 
 def main(argv: list[str] | None = None) -> int:

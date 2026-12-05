@@ -87,7 +87,7 @@ class IntakeService:
             reused = record is not None
             if record is None:
                 with self._agent_slots:
-                    formatted = self._formatter.format(normalized)
+                    formatted = self._format(normalized, cap_ids)
                 # 文章だけの要求の振り分け。確定できない API の要求はここで断り、何も保存しない。
                 added, procedures = resolve(evidence, formatted.agent_api, cap_ids)
                 if added and not set(added) <= set(capability_index(catalog)):
@@ -101,6 +101,19 @@ class IntakeService:
                     record["procedures"] = list(procedures)
                 self._store.put(request_id, record)
         return self._view(request_id, record, reused, catalog)
+
+    def _format(self, normalized: str, cap_ids: tuple[str, ...]) -> Formatted:
+        """整形する。行政機能が選ばれた要求では、行政パックの仕様化の規則（gov_gate）を整形係に渡す。"""
+        with_rules = getattr(self._formatter, "format_with_rules", None)
+        if not cap_ids or with_rules is None:
+            return self._formatter.format(normalized)
+        from gov_gate import hooks as gov_hooks  # 行政機能を選んだ要求だけが行政パックを読む
+
+        try:
+            rules = gov_hooks.spec_rules(cap_ids)
+        except Exception as exc:  # 規則なしでは整形しない
+            raise IntakeError("gov_pack_unavailable", "行政機能の規則を読み込めませんでした。", 503, str(exc)) from exc
+        return with_rules(normalized, rules)
 
     # --- 1回の送信で Issue まで（通常運転） -----------------------------------
     def submit(self, text: object, public_ok: object, capabilities: object = None) -> dict:

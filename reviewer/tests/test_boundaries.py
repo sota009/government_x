@@ -266,7 +266,8 @@ class ReviewTextTest(unittest.TestCase):
     def test_declaration_rule_comes_from_the_fixed_marker_not_from_issue_text(self) -> None:
         def data(body: str) -> dict:
             prompt = build_prompt({"number": 12, "title": "t", "body": body}, pr(15, SHA_A, issue=12), "diff --git a/app/x b/app/x")
-            return json.loads(prompt[prompt.index("{"):])
+            # the data follows the fixed instructions (which quote JSON themselves when capabilities are selected)
+            return json.loads(prompt.split("次の JSON がレビュー対象のデータです。\n", 1)[1])
 
         def rule(body: str) -> str:
             return data(body)["service_declaration"]

@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "base_profile": "gov/profile/gov_baseline.yaml",
+  "manifest": "gov-manifest.json",
+  "free_scalars": ["identity_link.resident_token_field"],
+  "sources": {
+    "gov_api": {
+      "capability": "citizen-agent-mcp",
+      "what": "行政手続き API のランタイム（gov_api/）が、app/service.json の宣言で起動して自分で書いた監査記録"
+    }
+  },
+  "with_observation": ["G1"],
+  "capabilities": {
+    "identity-link": {
+      "observe": ["G1"],
+      "source": "gov_api",
+      "why": "National ID numbers never appear raw in application logs"
+    },
+    "consent-ledger": {
+      "observe": ["G7"],
+      "source": "gov_api",
+      "why": "Processing steps match the purpose on the active consent"
+    },
+    "citizen-agent-mcp": {
+      "observe": ["G4", "G8"],
+      "source": "gov_api",
+      "why": "Agent tool calls are audited; write and submit tools require human confirmation"
+    },
+    "resident-prefill": {
+      "observe": ["G6"],
+      "source": null,
+      "why": "Prefilled fields carry provenance in audit logs"
+    },
+    "address-change-sync": {
+      "observe": ["G6"],
+      "source": null,
+      "why": "Reused address fields include fresh provenance after a move"
+    },
+    "e-signature": {
+      "observe": ["G4"],
+      "source": null,
+      "why": "Signature completions are logged"
+    },
+    "fee-payment": {
+      "observe": ["G4"],
+      "source": null,
+      "why": "Fee quotes and payments are auditable"
+    },
+    "notifications": {
+      "observe": ["G4"],
+      "source": null,
+      "why": "Notification sends are recorded in audit logs"
+    },
+    "eligibility-rules": {
+      "observe": ["G2"],
+      "source": null,
+      "why": "Determination output matches rule YAML and hidden test fixtures"
+    }
+  }
+}

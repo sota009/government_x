@@ -58,13 +58,13 @@ DEVELOP_BLOCK = """
 - Never log PII or raw income (G1). Structured audit for fetch/determination/agent calls (G4).
 - MCP write tools require human confirmation in code and in logs (G8).
 - On policy/gate incidents, write **accountability/** records per contract schema.
-- Commit to the **dev git branch**; before merging to production, CI MUST pass `python3 -m gov.adapter promote-check --repo <path> --ref <dev-branch> --base <prod-branch>`.
+- Deliver through the factory's pull request to `main`. The required check `ci-gov` (`python3 -m ci.checks gov`) runs these gates on the exact pull request commit; after the merge the release flow verifies the development environment and promotes the same artifact to production. There is no separate dev git branch.
 """.strip()
 
 REVIEW_CHECKLIST = """
 ## REVIEW stage — gate checklist (answer pass/fail with evidence)
 
-For each item, answer **pass** or **fail** and cite file path, log line, or dev URL probe.
+For each item, answer **pass** or **fail** and cite file path or record.
 
 | Gate | Question |
 | --- | --- |
@@ -77,13 +77,13 @@ For each item, answer **pass** or **fail** and cite file path, log line, or dev 
 | G8 | Manifest tools match runtime; write tools require confirmation; dry-run submit without confirm is rejected? |
 | G9 | Accountability records validate; published redacted views do not leak? |
 
-Re-run `python3 -m gov.adapter check --target <dir>` or `check --url <dev>` and attach output.
+The evidence is the diff and the `ci-gov` result of this head commit (`python3 -m ci.checks gov`); do not rely on a deployed URL.
 """.strip()
 
 REPAIR_BLOCK = """
 ## REPAIR framing (develop loop)
 
-You are fixing gate failures from the last `check` or `promote-check`. Apply markdown findings, re-run until clean, then request promotion again.
+You are fixing gate failures that `ci-gov` reported for this pull request. Resolve the findings in the same pull request; the same check runs again on the new head commit.
 """.strip()
 
 

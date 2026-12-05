@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 
 from gov_api import contract
+from gov_gate.tests.helpers import declare
 from intake import capabilities as intake_capabilities
 
 from runner import service_contract as sc
@@ -274,6 +275,12 @@ class PipelineRouteTest(TempDirMixin, unittest.TestCase):
         self.log = []
 
     def run_issue(self, body, output):
+        try:
+            selected = sc.selected_capabilities(body)
+        except sc.ContractError:
+            selected = ()
+        if selected:  # an issue that selected capabilities also gets their manifest (gov_gate), like the declaration
+            output = declare(output, selected)
         self.gh = offline(make_issue(body=body))
         self.gen = StubGenerator(output)
         return Runner(self.cfg, self.gh, self.gen, log=self.log.append).run()
@@ -284,8 +291,10 @@ class PipelineRouteTest(TempDirMixin, unittest.TestCase):
         self.assertEqual(ctx.exception.phase, "test")
         self.assertIsNone(remote_sha(self.bare, BRANCH))  # claim released, nothing pushed
         self.assertEqual((self.gh.prs, load_state(self.cfg)["phase"]), ({}, "released"))
-        # nothing else is wrong; the shared pre-publish gate (ci/site_check.py) reports a malformed file as well
-        self.assertTrue(all("service-contract" in f for f in ctx.exception.findings), ctx.exception.findings)
+        # nothing else is wrong; the shared pre-publish gate (ci/site_check.py) reports a malformed file as well,
+        # and ci-gov says that the capabilities of the issue cannot be observed without a valid declaration
+        self.assertTrue(all("service-contract" in f or "ci-gov/not-observed" in f or "ci-gov/observation" in f
+                            for f in ctx.exception.findings), ctx.exception.findings)
         return next(f for f in ctx.exception.findings if "[service-contract]" in f)
 
     API_BODY = ISSUE_BODY + "\n" + MARKER.format("consent-ledger," + sc.API_CAPABILITY) + "\n"
@@ -314,13 +323,20 @@ class PipelineRouteTest(TempDirMixin, unittest.TestCase):
                 self.refused(self.API_BODY, with_service(text))
 
     def test_an_issue_that_did_not_select_the_api_cannot_switch_it_on(self):
-        for body in (ISSUE_BODY, ISSUE_BODY + "\n" + MARKER.format("consent-ledger") + "\n",
-                     ISSUE_BODY + "\nCapabilities: citizen-agent-mcp\n"):
+        for body in (ISSUE_BODY, ISSUE_BODY + "\nCapabilities: citizen-agent-mcp\n"):
             with self.subTest(body=body[-50:]):
                 finding = self.refused(body, with_service())
                 self.assertIn("選択していない", finding)
         system, _ = self.gen.calls[0]
         self.assertIn("作成も変更もしない", system)
+
+    def test_a_capability_that_needs_the_api_is_refused_without_it_before_anything_is_claimed(self):
+        """consent-ledger is judged on what the API runtime records (gov_gate): alone it could never pass."""
+        with self.assertRaises(IssueFormatError) as ctx:
+            self.run_issue(ISSUE_BODY + "\n" + MARKER.format("consent-ledger") + "\n", with_service())
+        self.assertIn(sc.API_CAPABILITY, str(ctx.exception))
+        self.assertEqual((self.gen.calls, self.gh.comments, self.gh.issue["assignees"]), ([], [], []))
+        self.assertIsNone(remote_sha(self.bare, BRANCH))
 
     def test_declaration_must_offer_exactly_the_procedures_the_request_names(self):
         both = self.API_BODY + PROCEDURES.format("move-in,childbirth") + "\n"

@@ -25,6 +25,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Optional
 
+from gov_gate import hooks as gov_hooks
 from runner.checks import verify_candidate
 from runner.errors import ClaimConflict, FactoryFailure, PreconditionError, RunnerError
 from runner.generator import build_prompts
@@ -105,11 +106,12 @@ def _stderr(message):
     print(message, file=sys.stderr, flush=True)
 
 
-def build_repair_prompts(fix_issue, spec, origin, trigger, app_files, api=False):
+def build_repair_prompts(fix_issue, spec, origin, trigger, app_files, api=False, gov_rules=""):
     """Runner's system prompt plus trusted repair rules; all issue, log and
     review text goes into the JSON payload as data. `api`: the original issue
-    selected the government API, so the same declaration rule applies."""
-    system, _ = build_prompts(fix_issue["number"], fix_issue["title"], spec, [], REPAIR_RULES + route_rules(api))
+    selected the government API, so the same declaration rule applies. `gov_rules`:
+    the government pack's repair instructions for the capabilities it selected."""
+    system, _ = build_prompts(fix_issue["number"], fix_issue["title"], spec, [], REPAIR_RULES + gov_rules + route_rules(api))
     payload = {
         "issue": {"number": fix_issue["number"], "title": fix_issue["title"], **spec.to_dict()},
         "original_issue": {
@@ -448,9 +450,11 @@ class Repairer:
         origin = self.gh.get_issue(pr["origin_issue"])
         try:  # the route is the original request's; a repair can neither add nor drop it
             api = api_route(origin["body"])
+            gov = gov_hooks.route(origin["body"])  # likewise the original request's, not the fix issue's
         except RunnerError as exc:
             raise FactoryFailure("contract", str(exc)) from None
-        system, user = build_repair_prompts(fix["issue"], spec, origin, trigger, read_app_snapshot(root), api)
+        system, user = build_repair_prompts(fix["issue"], spec, origin, trigger, read_app_snapshot(root), api,
+                                            gov_hooks.stage_rules("repair", gov, api))
         self.log(f"生成中: {getattr(self.generator, 'name', 'generator')}")
         output = self.generator.generate(system, user)
 
@@ -460,6 +464,7 @@ class Repairer:
         # The whole PR change counts, not only this attempt: the guard has shown it stays inside app/.
         findings, _, not_run = verify_candidate(root, sorted({*pr["files"], *(p for p, _ in plan)}), node=cfg.node)
         findings = [*findings, *declaration_findings(os.path.join(root, APP_DIR), api, [p for p, _ in plan])]
+        findings = [*findings, *gov_hooks.findings(root, gov, api)]  # the same check ci-gov runs on the new head
         if findings:
             raise FactoryFailure("test", f"ローカル固定テストに {len(findings)} 件の指摘があります", findings)
         for item in not_run:
