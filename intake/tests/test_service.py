@@ -172,6 +172,52 @@ class CreateTest(ServiceTestBase):
         self.assertNotEqual(a["issue"]["number"], b["issue"]["number"])
 
 
+class SubmitTest(ServiceTestBase):
+    """通常運転: 1 回の送信で Issue まで進む。"""
+
+    def test_one_call_formats_and_creates(self):
+        view = self.service.submit(SAMPLE_REQUEST, True)
+        self.assertEqual((view["status"], view["issue"]["number"], view["duplicate"]), ("created", 1, False))
+        self.assertIn(f"<!-- intake-request-id: {view['request_id']} -->", self.client.issues[0]["body"])
+
+    def test_resubmission_after_restart_returns_the_same_issue(self):
+        first = self.service.submit(SAMPLE_REQUEST, True)
+        again = self.new_service().submit(" " + SAMPLE_REQUEST + "\r\n", True)
+        self.assertEqual((again["issue"], again["duplicate"]), (first["issue"], True))
+        self.assertEqual((self.client.create_calls, len(self.formatter.calls)), (1, 1))
+
+    def test_lost_response_is_recovered_not_created_twice(self):
+        self.client.fail_after_create = 1
+        with self.assertRaises(IntakeError):
+            self.service.submit(SAMPLE_REQUEST, True)
+        view = self.service.submit(SAMPLE_REQUEST, True)
+        self.assertEqual((view["issue"]["number"], self.client.create_calls, len(self.client.issues)), (1, 1, 1))
+
+    def test_submission_after_an_explicit_draft_uses_that_draft(self):
+        draft = self.service.prepare(SAMPLE_REQUEST, True)
+        view = self.service.submit(SAMPLE_REQUEST, True)
+        self.assertEqual((view["request_id"], len(self.formatter.calls)), (draft["request_id"], 1))
+
+    def test_checks_run_before_anything_is_created(self):
+        for text, ok, code in ((SAMPLE_REQUEST, False, "not_public"),
+                               (SAMPLE_REQUEST + " " + FAKE_TOKEN, True, "secret_detected"), ("短い", True, "too_short")):
+            with self.assertRaises(IntakeError) as ctx:
+                self.service.submit(text, ok)
+            self.assertEqual(ctx.exception.code, code)
+        self.assertEqual((self.client.create_calls, self.formatter.calls), (0, []))
+
+    def test_parallel_submissions_make_one_issue(self):
+        self.formatter.delay = self.client.delay = 0.05
+        views = []
+        threads = [threading.Thread(target=lambda: views.append(self.service.submit(SAMPLE_REQUEST, True)))
+                   for _ in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(10)
+        self.assertEqual(({v["issue"]["number"] for v in views}, self.client.create_calls), ({1}, 1))
+
+
 class ConcurrencyTest(ServiceTestBase):
     def run_parallel(self, fn, count=8):
         results, errors = [], []

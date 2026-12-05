@@ -29,6 +29,7 @@ textarea {
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
 .bar.meta { margin-top: 6px; font-size: .8rem; color: var(--muted); }
 .bar.end { justify-content: flex-end; margin-top: 28px; }
+.bar.meta.end { margin-top: 6px; }
 .check { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
 .check input { width: 18px; height: 18px; margin: 0; accent-color: var(--ink); }
 button { font: inherit; cursor: pointer; border-radius: 8px; min-height: 44px; padding: 8px 20px; color: var(--ink); background: transparent; border: 1px solid var(--line); }

@@ -73,6 +73,13 @@ class IntakeService:
                 self._store.put(request_id, record)
         return self._view(request_id, record, reused)
 
+    # --- 1回の送信で Issue まで（通常運転） -----------------------------------
+    def submit(self, text: object, public_ok: object) -> dict:
+        """整形と Issue 作成を続けて行う。公開可の確認・資格情報の検査・重複防止は
+        prepare / create と同じものを通る（下書きを確かめたいときは prepare だけを使う）。"""
+        view = self.prepare(text, public_ok)
+        return view if view["issue"] else self.create(view["request_id"])
+
     # --- 2. Issue 作成 -----------------------------------------------------
     def create(self, request_id: object) -> dict:
         if not isinstance(request_id, str) or not is_request_id(request_id):

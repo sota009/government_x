@@ -20,7 +20,10 @@
   </div>
   <div class="bar">
     <label class="check"><input type="checkbox" id="public_ok"> 公開してよい内容です</label>
-    <button type="button" id="format" class="primary" disabled>下書きを作る</button>
+    <button type="button" id="submit" class="primary" disabled>送信して Issue を作成</button>
+  </div>
+  <div class="bar meta end">
+    <button type="button" id="format" class="quiet" disabled>先に下書きを確かめる</button>
   </div>
 
   <p id="state" class="state" role="status" aria-live="polite"></p>
@@ -34,11 +37,12 @@
     <div class="bar end">
       <button type="button" id="create">Issueを作成</button>
     </div>
-    <p id="result" class="result" tabindex="-1" hidden>
-      <span id="result_text"></span>
-      <a id="result_link" target="_blank" rel="noopener noreferrer" hidden></a>
-    </p>
   </article>
+
+  <p id="result" class="result" tabindex="-1" hidden>
+    <span id="result_text"></span>
+    <a id="result_link" target="_blank" rel="noopener noreferrer" hidden></a>
+  </p>
 </main>
 <script src="/static/app.js"></script>
 </body>
