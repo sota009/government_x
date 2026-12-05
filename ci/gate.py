@@ -53,7 +53,10 @@ REQUIRED_CHECKS = [name for name, _ in CHECKS.values()]
 _DEPTH_ENV = "FACTORY_GATE_ACTIVE"
 # The code that judges a candidate before a push: the checks, and the runner's fixed tests that call the gate.
 REVISION_SOURCES = ("ci", "runner/checks.py", "runner/service_contract.py")
-_ENV_PASS = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "TERM")
+_ENV_PASS = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "TERM",
+             # The operator's choice of browser for runner/gov_output_ui.py: a path, not a credential. The child's HOME
+             # is empty, so a browser in the user's cache is only reachable through this.
+             "GOV_OUTPUT_UI_BROWSER")
 
 
 @dataclass
