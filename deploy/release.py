@@ -67,13 +67,6 @@ ALLOWED_EXTENSIONS = frozenset(
     ".html .css .js .mjs .json .svg .png .jpg .jpeg .gif .webp .avif .ico "
     ".txt .woff .woff2 .webmanifest".split()
 )
-FACTORY_ALLOWED_EXTENSIONS = ALLOWED_EXTENSIONS | frozenset({".jsonl", ".webm"})
-FACTORY_SRC = Path("gov/demo")
-DEFAULT_FACTORY_PROJECT = "clearpath-factory"
-DEFAULT_FACTORY_URL = f"https://{DEFAULT_FACTORY_PROJECT}.pages.dev"
-FACTORY_VARS = ("FACTORY_DEMO_PAGES_PROJECT", "FACTORY_DEMO_URL")
-FACTORY_REQUIRED_VARS = ("CLOUDFLARE_ACCOUNT_ID",)
-_DEV_SHARE_SEGMENT = "_dev_" + "share"
 # Pages control files change routing, headers or run server-side code. The
 # site is plain static assets, so none of them is accepted from app/.
 FORBIDDEN_NAMES = frozenset(
@@ -870,147 +863,6 @@ def tree_digest(site: Path) -> str:
     return digest.hexdigest()
 
 
-def check_factory_tree(src: Path) -> list[str]:
-    """Return deployable files under gov/demo, or raise GuardError."""
-    if src.is_symlink() or not src.is_dir():
-        raise GuardError(f"{src} must be a real directory")
-    if not (src / "dashboard.html").is_file():
-        raise GuardError(f"{src}/dashboard.html is required")
-    if not (src / "index.html").is_file():
-        raise GuardError(f"{src}/index.html is required")
-    files, problems = [], []
-    for root, dirs, names in os.walk(src, followlinks=False):
-        root_path = Path(root)
-        for name in sorted(dirs + names):
-            path = root_path / name
-            rel = path.relative_to(src).as_posix()
-            if _DEV_SHARE_SEGMENT in rel.split("/"):
-                problems.append(f"{rel}: must not be published")
-            elif path.is_symlink():
-                problems.append(f"{rel}: symlinks are not allowed")
-            elif name.startswith("."):
-                problems.append(f"{rel}: dotfiles are not deployed")
-            elif name.lower() in FORBIDDEN_NAMES:
-                problems.append(f"{rel}: Pages control file or reserved name, static assets only")
-            elif path.is_dir():
-                continue
-            elif not path.is_file():
-                problems.append(f"{rel}: not a regular file")
-            elif path.suffix.lower() not in FACTORY_ALLOWED_EXTENSIONS:
-                continue
-            elif path.stat().st_size > MAX_FILE_BYTES:
-                problems.append(f"{rel}: larger than {MAX_FILE_BYTES} bytes")
-            else:
-                files.append(rel)
-        dirs[:] = [
-            d for d in dirs
-            if not (root_path / d).is_symlink()
-            and not d.startswith(".")
-            and d.lower() not in FORBIDDEN_NAMES
-            and _DEV_SHARE_SEGMENT not in (root_path / d).relative_to(src).as_posix().split("/")
-        ]
-    if len(files) > MAX_FILES:
-        problems.append(f"more than {MAX_FILES} files")
-    if problems:
-        raise GuardError("factory demo is not deployable:\n  " + "\n  ".join(sorted(problems)))
-    return sorted(files)
-
-
-def stage_factory(src: Path, dest: Path, sha: str) -> str:
-    """Copy gov/demo static assets to dest and return the site digest."""
-    if not SHA.match(sha):
-        raise GuardError("sha must be a full 40-character commit id")
-    files = check_factory_tree(src)
-    if dest.exists() and any(dest.iterdir()):
-        raise GuardError(f"{dest} must be empty")
-    for rel in files:
-        target = dest / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src / rel, target, follow_symlinks=False)
-    (dest / VERSION_FILE).write_text(json.dumps({"sha": sha}) + "\n", encoding="utf-8")
-    validate_factory_artifact(dest)
-    return tree_digest(dest)
-
-
-def factory_project_name(env: Mapping[str, str]) -> str:
-    project = (env.get("FACTORY_DEMO_PAGES_PROJECT") or "").strip() or DEFAULT_FACTORY_PROJECT
-    if not PROJECT_NAME.match(project):
-        raise GuardError("FACTORY_DEMO_PAGES_PROJECT must be a Pages project name (a-z, 0-9, -)")
-    return project
-
-
-def factory_site_url(env: Mapping[str, str]) -> str:
-    url = (env.get("FACTORY_DEMO_URL") or "").strip() or DEFAULT_FACTORY_URL
-    validate_site_url(url)
-    return url
-
-
-def missing_factory_deploy_vars(env: Mapping[str, str]) -> list[str]:
-    return [var for var in FACTORY_REQUIRED_VARS if not env.get(var, "").strip()]
-
-
-def load_factory_target(env: Mapping[str, str]) -> Target:
-    """Validate factory Pages settings (public site; Access not used)."""
-    missing = missing_factory_deploy_vars(env)
-    if missing:
-        raise GuardError("repository variables not set: " + ", ".join(missing))
-    if not ACCOUNT_ID.match(env.get("CLOUDFLARE_ACCOUNT_ID", "")):
-        raise GuardError("CLOUDFLARE_ACCOUNT_ID must be the 32-character hex account id")
-    return Target("factory", factory_project_name(env), factory_site_url(env))
-
-
-def validate_factory_artifact(site: Path) -> None:
-    """Ensure the staged factory site has no dev tooling or obvious secrets."""
-    forbidden_text = ("BEGIN PRIVATE KEY", "CLOUDFLARE_API_TOKEN", "CF_ACCESS_CLIENT_SECRET")
-    for path in sorted(site.rglob("*"), key=lambda p: p.relative_to(site).as_posix()):
-        if path.is_symlink():
-            raise GuardError("the staged factory site must not contain symlinks")
-        if not path.is_file():
-            continue
-        rel = path.relative_to(site).as_posix()
-        if _DEV_SHARE_SEGMENT in rel.split("/"):
-            raise GuardError(f"staged factory site must not include {_DEV_SHARE_SEGMENT}: {rel}")
-        if path.suffix.lower() == ".py":
-            raise GuardError(f"staged factory site must not include Python sources: {rel}")
-        if path.name.startswith("."):
-            raise GuardError(f"staged factory site has a forbidden file: {rel}")
-        if path.name.lower() in FORBIDDEN_NAMES and path.name != VERSION_FILE:
-            raise GuardError(f"staged factory site has a forbidden file: {rel}")
-        if path.suffix.lower() not in FACTORY_ALLOWED_EXTENSIONS and path.name != VERSION_FILE:
-            continue
-        if path.stat().st_size > MAX_BODY_BYTES:
-            continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            continue
-        for needle in forbidden_text:
-            if needle in text:
-                raise GuardError(f"staged factory site must not contain {needle!r} ({rel})")
-
-
-def factory_plan(env: Mapping[str, str], event: str, demo_dir: Path) -> tuple[str, list[str]]:
-    """Return (mode, reasons) for the gov/demo Pages release."""
-    if event not in (*AUTOMATIC_EVENTS, "workflow_dispatch"):
-        raise GuardError(f"unsupported event: {event}")
-    if event == "workflow_run" and (problem := trigger_problem(env)):
-        return "skipped", [problem]
-    reasons = []
-    if not (demo_dir / "index.html").is_file():
-        reasons.append(f"{demo_dir}/index.html does not exist yet")
-    if not (demo_dir / "dashboard.html").is_file():
-        reasons.append(f"{demo_dir}/dashboard.html does not exist yet")
-    missing = missing_factory_deploy_vars(env)
-    if missing:
-        reasons.append("repository variables not set: " + ", ".join(missing))
-    if reasons:
-        if event in AUTOMATIC_EVENTS:
-            return "waiting", reasons
-        raise GuardError("a factory release was requested but is not possible yet: " + "; ".join(reasons))
-    load_factory_target(env)
-    return "release", []
-
-
 def stage(src: Path, dest: Path, sha: str) -> str:
     """Copy app/ to dest, add the version file, return the site digest."""
     if not SHA.match(sha):
@@ -1093,33 +945,6 @@ def probe_protected(url: str, team_domain: str, attempts: int = 1, delay: float 
             )
         detail = f"HTTP {status}, not a redirect to {team_domain}"
     raise GuardError(f"could not confirm Cloudflare Access on {url}: {detail}")
-
-
-def probe_public_http(url: str, path: str, team_domain: str = "", attempts: int = 6, delay: float = 10.0,
-                      expected: int = 200, fetch: Fetch = http_get, sleep: Sleep = time.sleep) -> None:
-    """Require a plain HTTP success without a Cloudflare Access login redirect."""
-    if not CHECK_PATH.match(path):
-        raise GuardError(f"refusing to request {path!r}")
-    host = site_host(url)
-    full = f"https://{host}{path}"
-    team = team_domain.lower().strip()
-    detail = "no attempt made"
-    for attempt in range(attempts):
-        if attempt:
-            sleep(delay)
-        try:
-            status, location, _ = fetch(full)
-        except (urllib.error.URLError, OSError) as error:
-            detail = f"request failed: {type(error).__name__}"
-            continue
-        if team and status in (301, 302, 303, 307, 308):
-            target = urllib.parse.urlsplit(location)
-            if target.hostname and target.hostname.lower() == team:
-                raise GuardError(f"{full} redirects to Cloudflare Access; the factory site must stay public")
-        if status == expected:
-            return
-        detail = f"HTTP {status}"
-    raise GuardError(f"{full} must answer HTTP {expected} without login (last: {detail})")
 
 
 @dataclass(frozen=True)
@@ -1218,50 +1043,6 @@ def run_wrangler(target: Target, site: Path, sha: str, env: Mapping[str, str]) -
 
 
 Wrangler = Callable[[Target, Path, str, Mapping[str, str]], str]
-
-
-def ensure_pages_project(project: str, env: Mapping[str, str]) -> None:
-    """Create the Pages project if it is missing (idempotent)."""
-    if not PROJECT_NAME.match(project):
-        raise GuardError("project name is invalid")
-    child = {k: v for k, v in env.items() if not k.startswith("CF_ACCESS_")}
-    child.update(WRANGLER_SEND_METRICS="false", CI="true")
-    if not child.get("CLOUDFLARE_API_TOKEN"):
-        raise GuardError("secret CLOUDFLARE_API_TOKEN is not set")
-    with tempfile.TemporaryDirectory() as empty:
-        proc = subprocess.run(
-            ["npx", "--yes", WRANGLER, "pages", "project", "create", project, "--production-branch", "main"],
-            cwd=empty, env=child, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-        )
-    print(proc.stdout)
-    if proc.returncode == 0:
-        return
-    lowered = proc.stdout.lower()
-    if "already exists" in lowered or "already been taken" in lowered or "8000007" in proc.stdout:
-        return
-    raise GuardError(f"wrangler pages project create failed (exit {proc.returncode})")
-
-
-def deploy_factory_site(env: Mapping[str, str], site: Path, sha: str, digest: str,
-                        wrangler: Wrangler = run_wrangler, fetch: Fetch = http_get,
-                        sleep: Sleep = time.sleep) -> dict[str, str]:
-    """Deploy the staged gov/demo site to the factory Pages project."""
-    if not SHA.match(sha):
-        raise GuardError("sha must be a full 40-character commit id")
-    target = load_factory_target(env)
-    team = (env.get("CF_ACCESS_TEAM_DOMAIN") or "").strip()
-    verify_site(site, sha, digest)
-    validate_factory_artifact(site)
-    if not env.get("CLOUDFLARE_API_TOKEN"):
-        raise GuardError("secret CLOUDFLARE_API_TOKEN is not set")
-    ensure_pages_project(target.project, env)
-    log = wrangler(target, site, sha, env)
-    unique = deployment_url(log, target.url)
-    for check_url in (target.url, unique):
-        probe_public_http(check_url, "/", team_domain=team, fetch=fetch, sleep=sleep)
-        probe_public_http(check_url, "/dashboard.html", team_domain=team, fetch=fetch, sleep=sleep)
-    return {"environment": "factory", "project": target.project, "url": target.url,
-            "deployment_url": unique, "sha": sha, "digest": digest, "content": "public"}
 
 
 def deploy_site(env: Mapping[str, str], name: str, site: Path, sha: str, digest: str,
@@ -1824,33 +1605,6 @@ def cmd_plan(args: argparse.Namespace) -> None:
         report_idle(mode, reasons)
 
 
-def cmd_factory_plan(args: argparse.Namespace) -> None:
-    mode, reasons = factory_plan(os.environ, args.event, Path(args.demo))
-    emit_output(mode=mode)
-    if reasons:
-        report_idle(mode, reasons)
-
-
-def cmd_stage_factory(args: argparse.Namespace) -> None:
-    dest = Path(args.dest)
-    digest = stage_factory(Path(args.src), dest, args.sha)
-    emit_output(digest=digest)
-
-
-def cmd_deploy_factory(args: argparse.Namespace) -> None:
-    site = Path(args.site)
-    result = deploy_factory_site(os.environ, site, args.sha, args.digest,
-                                 wrangler=run_wrangler, fetch=http_get, sleep=time.sleep)
-    emit_output(url=result["url"], deployment_url=result["deployment_url"])
-    summarize(
-        f"### Factory dashboard deployed\n\n"
-        f"| Site | {result['url']} |\n"
-        f"| Deployment | {result['deployment_url']} |\n"
-        f"| Commit | `{result['sha']}` |\n"
-        f"| Public HTTP check | {result['content']} |\n"
-    )
-
-
 def cmd_candidate(args: argparse.Namespace) -> None:
     try:
         info = check_release_candidate(Repo(args.repo, Path.cwd()), args.sha, required_check(os.environ),
@@ -2043,23 +1797,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--api-digest", default="", help="digest of the API bundle ('' for a static site)")
     p.add_argument("--api-result", default="", help="proof written by `api --env dev`")
     p.set_defaults(func=cmd_verify)
-
-    p = sub.add_parser("factory-plan")
-    p.add_argument("--event", required=True)
-    p.add_argument("--demo", default=str(FACTORY_SRC))
-    p.set_defaults(func=cmd_factory_plan)
-
-    p = sub.add_parser("stage-factory")
-    p.add_argument("--src", default=str(FACTORY_SRC))
-    p.add_argument("--dest", required=True)
-    p.add_argument("--sha", required=True)
-    p.set_defaults(func=cmd_stage_factory)
-
-    p = sub.add_parser("deploy-factory")
-    p.add_argument("--site", required=True)
-    p.add_argument("--sha", required=True)
-    p.add_argument("--digest", required=True)
-    p.set_defaults(func=cmd_deploy_factory)
     return parser
 
 
