@@ -1404,7 +1404,7 @@ class FactoryPublicDeployTest(unittest.TestCase):
             rl.probe_public_http(CONFIG["DEV_URL"], "/", fetch=lambda _u: (302, f"https://{CONFIG['CF_ACCESS_TEAM_DOMAIN']}/", b""),
                                  team_domain=CONFIG["CF_ACCESS_TEAM_DOMAIN"])
 
-    def test_repo_demo_tree_stages_without_dev_share_or_python(self):
+    def test_repo_demo_tree_excludes_dev_notes_paths_and_python(self):
         demo = ROOT / "gov" / "demo"
         if not (demo / "dashboard.html").is_file():
             self.skipTest("gov/demo not in this checkout")
