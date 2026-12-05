@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>開発要求の受付デモ</title>
+<title>転入・出産の模擬受付</title>
 <style>
   body {
     margin: 0;
@@ -21,11 +21,52 @@
     font-size: 1.75rem;
     margin: 0 0 1rem;
   }
+  .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+  button {
+    min-width: 7rem;
+    min-height: 2.75rem;
+    padding: 0.5rem 1.25rem;
+    font: inherit;
+    font-weight: 600;
+    color: #ffffff;
+    background: #0b4f9c;
+    border: 2px solid #0b4f9c;
+    border-radius: 0.375rem;
+    cursor: pointer;
+  }
+  button:hover {
+    background: #083a73;
+    border-color: #083a73;
+  }
+  button:focus-visible {
+    outline: 3px solid #b35900;
+    outline-offset: 2px;
+  }
+  button[aria-pressed="true"] {
+    color: #0b4f9c;
+    background: #ffffff;
+  }
+  #result {
+    min-height: 1.7em;
+    margin: 1.25rem 0 0;
+    font-size: 1.125rem;
+    font-weight: 600;
+  }
 </style>
 </head>
 <body>
 <main>
-  <h1>開発要求の受付デモ</h1>
+  <h1>転入・出産の模擬受付</h1>
+  <div class="buttons">
+    <button type="button" data-message="転入を受け付けました" aria-pressed="false">転入</button>
+    <button type="button" data-message="出産を受け付けました" aria-pressed="false">出産</button>
+  </div>
+  <p id="result" role="status" aria-live="polite"></p>
 </main>
+<script src="app.js"></script>
 </body>
 </html>

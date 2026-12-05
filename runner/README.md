@@ -79,7 +79,8 @@ python3 -m runner release --repo sota009/government_x --issue 12
 | `<!-- intake-capabilities-v1:citizen-agent-mcp -->`（ほかの ID と並んでよい） | API を選択。受付フォーム（#37）の最終行 `Capabilities: citizen-agent-mcp`、または受付が要求文から判定した結果 |
 | `<!-- intake-agent-procedures-v1:move-in,childbirth -->` | 要求が求める手続き。あるときは宣言の `procedures` がちょうどこれと一致すること |
 
-- 選択されているとき：モデルへの固定の指示に宣言の書き方を加え、出力に `app/service.json`（`{"version": 1, "procedures": [...]}`、ID は `move-in` と `childbirth`）がなければ、ローカル固定テストの指摘として失敗にし、PR を作りません（CI 失敗後の修正ループ `repair/` も同じ検査を通します）。形が違う、手続きが足りない・多い場合も同じです。静的な画面だけで要求を満たしたことにはしません。
+- 選択されているとき：モデルへの固定の指示に宣言の書き方を加え、出力に `app/service.json`（version 2：`procedures` と、手続きごとの `workflows`。ID は `move-in` と `childbirth`）がなければ、ローカル固定テストの指摘として失敗にし、PR を作りません（CI 失敗後の修正ループ `repair/` も同じ検査を通します）。形が違う、手続きが足りない・多い場合も同じです。静的な画面だけで要求を満たしたことにはしません。
+- 新しく生成する宣言は version 2 に限ります。`workflows` には手続きごとに、アプリが決める名前（`title`）、再利用する住民情報の範囲（`reuse`）、受理後に保存する項目（`persist`）を書きます。書ける範囲と項目は `gov_api/contract.py` の `WORKFLOW_LIMITS` から指示に入れます。手続きの ID を並べただけの version 1 は、生成・修復では指摘になります（以前のアプリが持つ version 1 は、リリースでは引き続き配備できます）。
 - 選択されていないとき：`app/service.json` の作成・変更は指摘になります。アプリが自分で API を有効にすることはできません。
 - 行が定型でない（行の途中にある、2回ある、未知の ID など）ときは、着手前に Issue の形式エラーで止まります。
 - 宣言の形の検証は `gov_api/contract.py` の1か所です。`runner/service_contract.py` はそれを呼び、経路の読み取りとファイルとしての検査（バイト数、UTF-8、通常ファイル）だけを足します。修正ループ（`repair/`）、レビュー担当への入力（`reviewer/`）、CI（`ci/site_check.py`）、リリース（`deploy/release.py`）も同じモジュールを使います。

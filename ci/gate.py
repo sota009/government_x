@@ -14,7 +14,11 @@ model output or the candidate chooses which checks run or how.
 Step 2 is mandatory for a candidate of this repository, whatever it changes:
 without the pinned ruff/mypy the gate fails and names the bootstrap command,
 and a run only counts when every one of its checks reports `pass` with nothing
-left out. A candidate is this repository when it carries any of the marker
+left out. The verdict is read from the report file that the child writes
+(`--report`, in a directory only the gate and that child know), never from its
+standard output: the tests it runs print results of their own there, failing
+examples included. A report that is missing, unreadable, or names a check
+twice or not at all is a failure. A candidate is this repository when it carries any of the marker
 files or shares this checkout's first commit, so removing one file cannot turn
 the full run off. Only a tree that is genuinely something else (the small
 repositories used by tests and offline demonstrations) gets step 1 alone, and
@@ -27,6 +31,7 @@ another full run from inside one: that is a failure, not a skip.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -46,6 +51,8 @@ FULL_TIMEOUT = 1800
 REQUIRED_CHECKS = [name for name, _ in CHECKS.values()]
 # Set only by this module for its child process; it can make a nested gate fail, never pass.
 _DEPTH_ENV = "FACTORY_GATE_ACTIVE"
+# The code that judges a candidate before a push: the checks, and the runner's fixed tests that call the gate.
+REVISION_SOURCES = ("ci", "runner/checks.py", "runner/service_contract.py")
 _ENV_PASS = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "TERM",
              # The operator's choice of browser for runner/gov_output_ui.py: a path, not a credential. The child's HOME
              # is empty, so a browser in the user's cache is only reachable through this.
@@ -64,6 +71,30 @@ class GateResult:
         return not self.findings
 
 
+def revision(root: Path | None = None) -> str:
+    """Fingerprint of the local checks in this checkout ("" when they cannot be read).
+
+    It changes when any file that decides a local verdict changes (tests and documents excluded).
+    The factory uses it to tell a verdict of an earlier version of the checks from one of this version."""
+    root = repo_root() if root is None else root
+    digest = hashlib.sha256()
+    try:
+        files = []
+        for source in REVISION_SOURCES:
+            path = root / source
+            found = [path] if path.is_file() else [
+                f for f in path.rglob("*") if f.is_file() and f.suffix != ".md"
+                and not {"tests", "__pycache__"} & set(f.relative_to(path).parts)]
+            if not found:
+                return ""
+            files += found
+        for f in sorted(files):
+            digest.update(f.relative_to(root).as_posix().encode() + b"\0" + f.read_bytes() + b"\0")
+    except OSError:
+        return ""
+    return digest.hexdigest()[:12]
+
+
 def child_env(home: str, environ: dict[str, str] | None = None) -> dict[str, str]:
     """Environment for the full run: no tokens, no user configuration."""
     source = os.environ if environ is None else environ
@@ -73,36 +104,43 @@ def child_env(home: str, environ: dict[str, str] | None = None) -> dict[str, str
     return env
 
 
-def parse_results(stdout: str) -> list[dict[str, Any]]:
-    """The CHECK_RESULT objects that ci.checks printed, in order."""
-    results = []
-    for line in stdout.splitlines():
-        if not line.startswith("CHECK_RESULT "):
-            continue
-        try:
-            data = json.loads(line[len("CHECK_RESULT "):])
-        except ValueError:
-            continue
-        if isinstance(data, dict) and isinstance(data.get("check"), str):
-            results.append(data)
-    return results
+def parse_report(text: str) -> list[dict[str, Any]] | None:
+    """The results in the report file of one `ci.checks all`, or None when it is not such a report."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or data.get("type") != "check_report" or not isinstance(data.get("results"), list):
+        return None
+    if not all(isinstance(r, dict) and isinstance(r.get("check"), str) for r in data["results"]):
+        return None
+    return list(data["results"])
 
 
-def judge_full(code: int, stdout: str) -> list[str]:
-    """Findings of one full run; empty only when every required check demonstrably passed."""
-    results = parse_results(stdout)
+def judge_full(code: int, report: str) -> list[str]:
+    """Findings of one full run; empty only when every required check demonstrably passed.
+
+    `report` is the content of the report file. Each required check must be in it exactly once:
+    a second entry for a check is refused rather than letting either one decide."""
+    results = parse_report(report)
+    if results is None:
+        return [f"[error] gate/full-check {FULL_CHECK} の結果を読めません（終了コード {code}）"]
     out = []
     for data in results:
         for f in data.get("findings") or []:
             if isinstance(f, dict) and f.get("level") == "error":
                 out.append(Finding(str(f.get("check")), str(f.get("rule")), str(f.get("message")),
                                    str(f.get("path") or ""), int(f.get("line") or 0)).render())
-    by_name = {data["check"]: data for data in results}
-    for name in REQUIRED_CHECKS:
-        data = by_name.get(name)
-        if data is None:
-            out.append(f"[error] gate/full-check {name} の結果がありません")
+    names = [data["check"] for data in results]
+    for name in dict.fromkeys(names):
+        if name not in REQUIRED_CHECKS:
+            out.append(f"[error] gate/full-check {name} は必須の検査ではありません")
+    for name in dict.fromkeys(REQUIRED_CHECKS):
+        if names.count(name) != REQUIRED_CHECKS.count(name):
+            out.append(f"[error] gate/full-check {name} の結果が {names.count(name)} 件あります"
+                       if name in names else f"[error] gate/full-check {name} の結果がありません")
             continue
+        data = results[names.index(name)]
         if data.get("status") != "pass" or data.get("errors") != 0:
             out.append(f"[error] gate/full-check {name} は合格していません（status={data.get('status')}）")
         for note in data.get("notes") or []:
@@ -114,16 +152,24 @@ def judge_full(code: int, stdout: str) -> list[str]:
 
 
 def run_full(root: Path) -> tuple[int, str]:
-    """(exit code, stdout) of the full check against `root`, run from this checkout."""
-    with tempfile.TemporaryDirectory(prefix="factory-gate-home-") as home:
+    """(exit code, report) of the full check against `root`, run from this checkout.
+
+    The report is the file the child wrote; "" when it wrote none. Its directory is not the child's
+    HOME or working directory and is in no environment variable, so the tests it starts are not told it."""
+    with tempfile.TemporaryDirectory(prefix="factory-gate-home-") as home, \
+            tempfile.TemporaryDirectory(prefix="factory-gate-report-") as out:
+        report = Path(out) / "report.json"
         try:
             proc = subprocess.run(
-                [sys.executable, "-m", "ci.checks", "all", "--root", str(root)],
+                [sys.executable, "-m", "ci.checks", "all", "--root", str(root), "--report", str(report)],
                 cwd=repo_root(), env=child_env(home), capture_output=True, text=True, timeout=FULL_TIMEOUT,
             )
         except subprocess.TimeoutExpired:
             return 124, ""
-    return proc.returncode, proc.stdout
+        try:
+            return proc.returncode, report.read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            return proc.returncode, ""
 
 
 def _git(cwd: Path, *args: str) -> tuple[int, str]:

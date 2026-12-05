@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,25 +14,40 @@ from ci import gate, policy, site_check, static_check
 from ci.common import FACTORY_MARKERS
 
 REPO = Path(policy.__file__).resolve().parent.parent
+RUN_FULL = gate.run_full  # the real one; GateTest replaces gate.run_full
 PAGE = ('<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>demo</title></head>'
         "<body><p>{}</p></body></html>")
 
 
 def full_output(failing: str = "", drop: str = "", status: dict[str, str] | None = None,
-                notes: dict[str, list[str]] | None = None) -> str:
-    """What `ci.checks all` prints: one result line per check."""
-    out = ""
-    for name in ("ci-static", "ci-unit", "ci-e2e", "ci-site"):
+                notes: dict[str, list[str]] | None = None, extra: list[str] | None = None) -> str:
+    """What `ci.checks all --report` writes: one result per check (`extra` adds further entries by name)."""
+    results = []
+    for name in ["ci-static", "ci-unit", "ci-e2e", "ci-site", *(extra or [])]:
         if name == drop:
             continue
         bad = name == failing
         findings = [{"check": name, "rule": "suite-failed", "path": "runner/tests", "line": 0,
                      "level": "error", "message": "unittest exit 1"}] if bad else []
-        out += "CHECK_RESULT " + json.dumps({
+        results.append({
             "type": "check_result", "check": name, "status": (status or {}).get(name, "fail" if bad else "pass"),
             "errors": len(findings), "warnings": 0, "findings": findings, "notes": (notes or {}).get(name, []),
-        }) + "\n"
-    return out
+        })
+    return json.dumps({"type": "check_report", "results": results})
+
+
+# A test of a fixture tree that prints, as the tests of the checks do, the result of a failing example.
+NESTED_FAILURE = {"type": "check_result", "check": "ci-site", "status": "fail", "errors": 1, "warnings": 0, "notes": [],
+                  "findings": [{"check": "ci-site", "rule": "nested-example", "path": "app/service.json", "line": 0,
+                                "level": "error", "message": "printed by a test"}]}
+NESTED_TEST = """import unittest
+
+
+class T(unittest.TestCase):
+    def test_prints_a_failing_example(self):
+        print({line!r})
+        print("::error file=app/service.json::printed by a test")
+"""
 
 
 class TempTree(unittest.TestCase):
@@ -165,6 +181,11 @@ class GateTest(TempTree):
         unproven = {
             "no output": "",
             "unreadable": "CHECK_RESULT not json\n",
+            "results on standard output only": "".join(
+                "CHECK_RESULT " + json.dumps(r) + "\n" for r in json.loads(full_output())["results"]),
+            "not a report": json.dumps({"results": json.loads(full_output())["results"]}),
+            "a check reported twice": full_output(extra=["ci-unit"]),
+            "a check nobody asked for": full_output(extra=["ci-other"]),
             "one check missing": full_output(drop="ci-unit"),
             "status not pass": full_output(status={"ci-e2e": "fail"}),
             "status unknown": full_output(status={"ci-static": "skipped"}),
@@ -175,6 +196,48 @@ class GateTest(TempTree):
             result = gate.run(self.root, ["app/index.html"])
             self.assertFalse(result.ok, label)
             self.assertNotIn("ci-unit", result.ran, label)
+
+    def test_second_result_for_a_check_cannot_replace_or_hide_the_first(self) -> None:
+        self.factory_tree()
+        for order in (["ci-unit"], []):  # the failing entry first, then last
+            results = json.loads(full_output(failing="ci-unit", extra=order))["results"]
+            if not order:
+                results.insert(0, dict(results[0], check="ci-unit"))
+            self.full.return_value = (0, json.dumps({"type": "check_report", "results": results}))
+            found = gate.run(self.root, ["app/index.html"]).findings
+            self.assertIn("[error] ci-unit/suite-failed runner/tests unittest exit 1", found)
+            self.assertIn("[error] gate/full-check ci-unit の結果が 2 件あります", found)
+
+    def test_results_printed_by_the_tests_are_not_results_of_the_run(self) -> None:
+        """Regression (run 99372c18b0fa): failing examples printed by unit tests were read as the candidate's."""
+        line = "CHECK_RESULT " + json.dumps(NESTED_FAILURE)
+        self.write("ci/tests/test_nested.py", NESTED_TEST.format(line=line))
+        self.write("e2e/test_nested.py", NESTED_TEST.format(line=line))
+        proc = subprocess.run(
+            [sys.executable, "-m", "ci.checks", "unit", "--root", str(self.root)], cwd=REPO, capture_output=True, text=True, env=gate.child_env(str(self.root)))
+        marked = [ln for ln in proc.stdout.splitlines() if "CHECK_RESULT " in ln or ln.startswith("::")]
+        self.assertEqual(len(marked), 1, proc.stdout)  # the one result of ci-unit itself
+        self.assertEqual(json.loads(marked[0].split(" ", 1)[1])["status"], "pass")
+        self.assertIn("    | CHECK_RESULT[nested] ", proc.stdout)  # still in the log, for diagnosis
+
+        code, report = RUN_FULL(self.root)
+        results = {r["check"]: r for r in json.loads(report)["results"]}
+        self.assertEqual(sorted(results), sorted(gate.REQUIRED_CHECKS))
+        self.assertEqual((results["ci-unit"]["status"], results["ci-e2e"]["status"]), ("pass", "pass"))
+        self.assertEqual(results["ci-unit"]["notes"][-1], "total: 1 tests in 1 suites")
+        # What is left is only what is really true of this tree: it has no pipeline for the end-to-end case.
+        found = gate.judge_full(code, report)
+        self.assertEqual([f.split(":")[0] for f in found], ["[error] gate/not-run ci-e2e"], found)
+
+    def test_run_without_a_report_is_a_failure(self) -> None:
+        printed = "".join("CHECK_RESULT " + json.dumps(r) + "\n" for r in json.loads(full_output())["results"])
+        done = subprocess.CompletedProcess([], 0, stdout=printed, stderr="")
+        with mock.patch.object(gate.subprocess, "run", return_value=done) as run:
+            self.assertEqual(RUN_FULL(self.root), (0, ""))  # every check printed `pass`; nothing was reported
+        argv = run.call_args.args[0]
+        report = Path(argv[argv.index("--report") + 1])
+        self.assertNotIn(str(report.parent), json.dumps(run.call_args.kwargs["env"]))  # not handed on to the tests
+        self.assertEqual(gate.judge_full(0, ""), ["[error] gate/full-check ci.checks all の結果を読めません（終了コード 0）"])
 
     def test_missing_tools_block_every_candidate_of_this_repository(self) -> None:
         self.factory_tree()

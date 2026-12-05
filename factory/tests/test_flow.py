@@ -6,8 +6,10 @@ from factory.tests.helpers import ME, FlowCase, Model, git, page, remote_sha, so
 
 from repair.signals import HANDOFF_MARKER, fix_marker
 from runner.github import GitHubError
+from runner.render import failure_comment
 
 from factory import rules
+from factory.flow import State
 
 
 class HappyPathTest(FlowCase):
@@ -322,6 +324,15 @@ class RestartAndDuplicateTest(FlowCase):
                     pass
 
 
+class Refused(Model):
+    """Output the host writes and the local checks then refuse (an address that looks real)."""
+
+    def generate(self, system, user):
+        out = super().generate(system, user)
+        out["files"][0]["content"] = page("<p>連絡先 taro@gmail.com</p>")
+        return out
+
+
 class ExhaustedTest(FlowCase):
     """An item that cannot make progress is given up on once and never holds up the others."""
 
@@ -348,6 +359,81 @@ class ExhaustedTest(FlowCase):
 
         self.hub.issues[bad]["body"] = source_body(999)  # the request was corrected
         self.assertEqual(self.tick()[("issue", bad)], "pr_opened")
+
+    def retries(self, n):
+        return [c["body"].split("\n")[0] for c in self.hub.comments[n] if "factory-flow-gate-retry" in c["body"]]
+
+    def parks(self, n):
+        return [c["body"].split("\n")[0] for c in self.hub.comments[n] if "factory-flow-parked" in c["body"]]
+
+    def refused_by_the_local_checks(self):
+        """An issue given up on because the local checks refused both attempts (the runner's phase `test`)."""
+        self.model = Refused()
+        n = self.hub.add_issue()
+        self.assertEqual(self.tick(), {("issue", n): "retry"})
+        self.clock.sleep(600)
+        self.assertEqual(self.tick(), {("issue", n): "parked"})
+        self.assertEqual(self.parks(n), [rules.park_marker(n, rules.digest(self.hub.issues[n]["body"]), "1" * 12)])
+        return n
+
+    def test_refusal_by_the_local_checks_is_tried_again_once_per_revision_of_the_checks(self):
+        n = self.refused_by_the_local_checks()
+        writes = list(self.hub.writes)
+        for state in ("flow", "after-restart"):  # the same checks would say the same: nothing is reopened
+            self.clock.sleep(7200)
+            self.assertEqual(self.tick(state=state), {("issue", n): "parked"})
+        self.assertEqual((self.hub.writes, len(self.model.calls)), (writes, 2))
+
+        self.gate_revision = "2" * 12  # the service now runs other checks
+        self.assertEqual(self.tick(dry_run=True), {("issue", n): "would-retry"})
+        self.assertEqual(self.hub.writes, writes)
+        self.assertEqual(self.tick(), {("issue", n): "retry"})  # a full round again, counted from 1
+        self.clock.sleep(600)
+        self.assertEqual(self.tick(), {("issue", n): "parked"})
+        key = rules.digest(self.hub.issues[n]["body"])
+        self.assertEqual(self.retries(n), [rules.gate_retry_marker(n, key, "2" * 12)])
+        self.assertEqual(self.parks(n)[-1], rules.park_marker(n, key, "2" * 12))
+        writes, calls = list(self.hub.writes), len(self.model.calls)
+        for revision in ("2" * 12, "1" * 12, ""):  # both were tried; an unreadable revision reopens nothing
+            self.gate_revision = revision
+            for state in ("flow", "after-restart", "third-machine"):
+                self.clock.sleep(7200)
+                self.assertEqual(self.tick(state=state), {("issue", n): "parked"}, (revision, state))
+        self.assertEqual((self.hub.writes, len(self.model.calls)), (writes, calls))
+
+        self.gate_revision, self.model = "3" * 12, Model()
+        self.assertEqual(self.tick(), {("issue", n): "pr_opened"})
+        self.assertEqual(len(self.retries(n)), 2)
+
+    def test_give_up_recorded_before_revisions_is_reopened_only_for_a_refusal_by_the_checks(self):
+        """Run 99372c18b0fa: both attempts were refused by a defect of the checks, and the issue was left parked."""
+        for phase, expected in (("test", "pr_opened"), ("validate", "parked"), ("generate", "parked")):
+            for state in ("kept", "lost"):
+                with self.subTest(phase=phase, state=state):
+                    n = self.hub.add_issue()
+                    key = rules.digest(self.hub.issues[n]["body"])
+                    branch = f"factory/issue-{n}"
+                    for run in ("a", "b"):
+                        self.hub._comment(n, failure_comment(branch, run, phase, "x", ["[error] y"], True), ME)
+                    self.hub._comment(n, rules.park_marker(n, key) + "\n🤖 factory: 止めました。", ME)
+                    name = f"{phase}-{state}"
+                    if state == "kept":  # the state file as the earlier service left it
+                        earlier = State(os.path.join(self.tmp, name))
+                        earlier.entry("issue", n, key).update(parked="runner-exhausted", fails=2, checked=True)
+                        earlier.save()
+                    self.assertEqual(self.tick(state=name)[("issue", n)], expected)
+                    self.assertEqual(len(self.retries(n)), expected == "pr_opened")
+                    self.hub.issues[n]["state"] = "CLOSED"
+
+    def test_reopening_needs_the_operators_own_record(self):
+        n = self.hub.add_issue()
+        key = rules.digest(self.hub.issues[n]["body"])
+        self.hub._comment(n, failure_comment(f"factory/issue-{n}", "a", "generate", "x", [], True), ME)
+        self.hub._comment(n, failure_comment(f"factory/issue-{n}", "b", "test", "x", [], True), "sota009")
+        self.hub._comment(n, rules.park_marker(n, key), ME)
+        self.hub._comment(n, rules.gate_retry_marker(n, key, "1" * 12), "sota009")  # nobody else can announce one
+        self.assertEqual(self.tick(), {("issue", n): "parked"})
+        self.assertEqual((self.model.calls, self.retries(n)), ([], [rules.gate_retry_marker(n, key, "1" * 12)]))
 
     def test_repair_limit_hands_off_once_and_then_stays_quiet(self):
         stuck, fine = self.hub.add_issue(), self.hub.add_issue()
