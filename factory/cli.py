@@ -18,6 +18,8 @@ import signal
 import sys
 import time
 
+from intake.formatter import ClaudeFormatter
+from intake.issue_form import form_service
 from reviewer.cli import DEFAULT_LOGIN, detect_repo
 from reviewer.errors import PreconditionError as AccountError
 from runner.cli import _default_state_dir as runner_state_dir
@@ -87,7 +89,12 @@ def coordinator(args, state, dry_run):
         lessons_file=lessons_file(args.repo),
     )
     generator = ClaudeGenerator(args.claude_bin, args.model or None, args.timeout)
-    return Coordinator(cfg, FlowGh(args.repo, args.login), generator, state, log=log)
+    # Requests from the issue form are turned into specs by the intake's own checks and formatter (tools off,
+    # no GitHub credentials in its environment). Built per issue, on first use: a dry run never gets here.
+    formatter = ClaudeFormatter(claude_bin=args.claude_bin, model=args.model)
+    return Coordinator(cfg, FlowGh(args.repo, args.login), generator, state, log=log,
+                       form_intake=lambda number: form_service(
+                           formatter, os.path.join(state.dir, "form-intake"), args.repo, number))
 
 
 def require_tools(args):

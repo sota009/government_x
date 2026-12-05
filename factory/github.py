@@ -3,6 +3,7 @@ runner's and the repair loop's client."""
 
 import os
 
+from intake.issue_form import FORM_LABELS
 from repair.github import RepairGh
 from reviewer.github import GhClient as AccountCheck
 
@@ -48,6 +49,15 @@ class FlowGh(RepairGh):
     def open_items(self, login):
         """Open issues and pull requests this account created."""
         return self._lines(f"issues?state=open&creator={login}&per_page=100", ".[] | " + _ITEM)
+
+    def open_form_items(self):
+        """Open issues carrying the labels the request form applies, whoever opened them."""
+        return self._lines(f"issues?state=open&labels={','.join(FORM_LABELS)}&per_page=100", ".[] | " + _ITEM)
+
+    def edit_issue(self, number, title, body):
+        """Replace an issue's title and body. The number, the creator and the labels stay as they are."""
+        self._run(["api", "--method", "PATCH", f"repos/{self.repo}/issues/{int(number)}", "--silent",
+                   "-f", f"title={title}", "-F", "body=@-"], stdin=body)
 
     def open_prs(self, base):
         return self._lines(f"pulls?state=open&base={base}&sort=created&direction=asc&per_page=100", ".[] | " + _PR)

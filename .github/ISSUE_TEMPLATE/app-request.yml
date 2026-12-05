@@ -1,0 +1,14 @@
+# 開発要求の正式な入口（#37）。この形で作られた Issue を factory/ が見つけて仕様化し、実装へ進める。
+# 欄の id・見出し・ラベルは intake/issue_form.py と対になっている。変えるときは両方を変える。
+name: 開発要求
+description: 作ってほしいものを書いて送信します。
+title: "[開発要求]"
+labels: ["target:app", "intake:request"]
+body:
+  - type: textarea
+    id: request
+    attributes:
+      label: 何を作ってほしいか
+      description: 公開されます。資格情報や個人情報は書かないでください。
+    validations:
+      required: true

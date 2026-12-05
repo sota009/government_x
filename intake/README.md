@@ -3,6 +3,9 @@
 作りたいものを日本語で書くと、Claude Code が「達成したいこと」「仕様・制約」「完了条件」に整形し、
 内容を画面で確かめてから GitHub Issue にします。実装はその Issue から始まります。
 
+- 正式な入口は GitHub の Issue フォーム「開発要求」です
+  （[New issue → 開発要求](https://github.com/sota009/government_x/issues/new?template=app-request.yml)）。
+  このローカルの画面は従来どおり使えます。フォームの要求も、このパッケージの検査と整形を通って仕様になります（下の「GitHub の Issue フォーム」）
 - 手元の PC だけで動くローカル専用の画面です（`127.0.0.1` 固定）。外部公開・配備は対象外です。
 - Python 3 の標準ライブラリだけで動きます。整形には手元の Claude Code（`claude` コマンド）を使います。
 
@@ -88,6 +91,30 @@ GitHub の設定を読むのはサーバだけです。作成先やトークン�
 - 受付の応答（`POST /api/issues`）は `issue.number`（番号）と `issue.url`（`https://github.com/<owner>/<name>/issues/<番号>`）を返します
 - 末尾のコメントは重複防止用の識別子です（表示されません）
 
+## GitHub の Issue フォーム（正式な入口）
+
+`.github/ISSUE_TEMPLATE/app-request.yml` の欄は、必須の「何を作ってほしいか」（id `request`）1 つです。
+題名の初期値は `[開発要求]`（そのまま送信できます）、ラベルは `target:app` と `intake:request` で、投稿者が選ぶものはありません。
+GitHub はこの欄を、次の本文の Issue にします。
+
+```markdown
+### 何を作ってほしいか
+
+（書かれた要求）
+```
+
+`issue_form.py` はこの形を照合して要求文を取り出します。常駐の [`factory/`](../factory/README.md) が、
+許可された作成者（`o-shina` / `sota009`）のフォームの Issue を見つけ、このパッケージの `IntakeService.prepare`
+（上限・資格情報らしき文字列の検査・整形・整形結果の保持）で仕様にして、**同じ Issue** の本文を置き換えます。
+新しい Issue は作りません。誰の要求か・どの Issue を対象にするかの判定は `factory/README.md` にあります。
+
+- 本文全体は 8,000 文字まで。改行とタブ以外の制御文字、双方向の制御文字を含む要求は受け付けません
+- 最後の行が `Capabilities: id1,id2` の形のとき（公開ページの画面が要求の末尾に足します）、その行は要求文から外し、
+  ID を機能カタログと照合して「Government capabilities」の節にします。カタログに無い ID があれば受け付けません。
+  行が無ければ機能は 0 件で、要求文だけで進みます。形が合わない行は要求文の一部です
+- 要求の識別子は「リポジトリ + Issue 番号 + 要求文 + 機能」から決まります。同じ文面でも別の Issue は別の要求です
+- フォームに「公開してよい」のチェックはありません（Issue は送信した時点で公開されています）。注意書きは欄の説明にあります
+
 ## 同じ要求を二重に Issue にしない仕組み
 
 - 要求の識別子は「作成先 + 表記ゆれを吸収した要求文」のハッシュ。同じ要求は同じ識別子になります
@@ -133,6 +160,7 @@ python3 -m unittest discover -s intake/tests -p 'test_*.py'
 | `service.py` | 受付の流れと重複防止 |
 | `formatter.py` | Claude Code の起動（整形のみ）と Issue 本文の組み立て |
 | `github_client.py` | Issue の作成と作成済みの確認（REST API / gh CLI / ドライラン） |
+| `issue_form.py` | GitHub の Issue フォームの本文の読み取り（形の照合、上限、`Capabilities:` の行） |
 | `store.py` | 状態の保存と要求ごとのロック |
 | `safety.py` | 要求文の正規化、識別子、資格情報らしき文字列の検査 |
 | `config.py` | サーバ側の設定の読み込み |

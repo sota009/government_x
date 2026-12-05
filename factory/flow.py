@@ -1,5 +1,6 @@
 """One pass over GitHub: move every factory item one step forward.
 
+  form request (#37)       -> the intake's checks and formatter turn the issue itself into a spec (same number)
   source issue, no PR      -> runner (claim, generate, checks, PR)
   factory PR, head H       -> factory-ci and the reviewer's verdict for H
       either one failed    -> repair (fix issue, same PR, new head)
@@ -25,6 +26,8 @@ import time
 from dataclasses import dataclass
 from functools import partial
 
+from intake.errors import IntakeError
+from intake.issue_form import parse_form_body
 from repair import render as repair_render
 from repair.loop import CiNotReady, HandoffNeeded, Repairer
 from repair.loop import Config as RepairConfig
@@ -54,6 +57,13 @@ class Settings:
     dry_run: bool = False  # read and decide, write nothing
     lessons_file: str = ""  # recurrence prevention learned by resilience/, handed to the runner when it takes one
     node: str = "auto"
+    # who may ask through the issue form; the creator GitHub recorded is the only thing compared with this
+    requesters: tuple = rules.REQUESTERS
+    max_form_attempts: int = 3
+
+
+# What the intake refuses for good: the same text would be refused again, so the issue is told once and left.
+FORM_REFUSALS = ("too_short", "too_long", "secret_detected", "bad_capabilities", "bad_characters", "bad_request")
 
 
 @dataclass
@@ -120,15 +130,27 @@ class State:
 
 
 class Coordinator:
-    def __init__(self, cfg, gh, generator, state, log=print, clock=time.time, sleep=time.sleep):
+    def __init__(self, cfg, gh, generator, state, log=print, clock=time.time, sleep=time.sleep, form_intake=None):
         self.cfg, self.gh, self.generator, self.state = cfg, gh, generator, state
         self.log, self.clock, self.sleep = log, clock, sleep
+        # issue number -> the intake service for that one form request (intake.issue_form.form_service).
+        # Only called when a request is actually turned into a spec: never in a dry run.
+        self.form_intake = form_intake
 
     # --- one pass ----------------------------------------------------------
     def tick(self):
         cfg, gh = self.cfg, self.gh
         issues = [i for i in gh.open_items(cfg.login) if not i.get("is_pr")]
-        sources = {i["number"]: i for i in issues if rules.source_kind(i, cfg.login)}
+        # The request form: found by its labels, whoever opened it; kept only for the allowed requesters.
+        forms = {i["number"]: i for i in gh.open_form_items() if rules.form_candidate(i, cfg.requesters)}
+        requests = {n: i for n, i in forms.items() if rules.form_request(i, cfg.requesters)}
+        sources = {i["number"]: i for i in issues
+                   if i["number"] not in requests and rules.source_kind(i, cfg.login)}
+        accepted = set()  # form issues whose spec the operator recorded: implemented like any source issue
+        for n, i in forms.items():
+            if n not in requests and n not in sources and self._form_accepted(i):
+                sources[n] = i
+                accepted.add(f"form:{n}")
         fixes = {}  # PR number -> its open fix issues
         for i in issues:
             marker = parse_fix_marker(i.get("body")) if i.get("user") == cfg.login else None
@@ -144,6 +166,7 @@ class Coordinator:
         steps = [("pr", pr["number"], partial(self._pr, pr, n, sorted(fixes.get(pr["number"], []))))
                  for n, pr in sorted(prs.items())]
         steps += [("issue", n, partial(self._issue, i)) for n, i in sorted(sources.items()) if n not in prs]
+        steps += [("issue", n, partial(self._form, i)) for n, i in sorted(requests.items())]
         still_open = {pr["number"] for pr in open_prs}
         steps += [("fix", n, partial(self._fixes_of_finished_pr, n, sorted(fixes[n])))
                   for n in sorted(fixes) if n not in still_open]
@@ -160,7 +183,7 @@ class Coordinator:
             outcomes.append(Outcome(kind, number, status, detail))
             self.log(outcomes[-1].line())
         if not cfg.dry_run:
-            self.state.save(keep={f"{kind}:{number}" for kind, number, _ in steps})
+            self.state.save(keep={f"{kind}:{number}" for kind, number, _ in steps} | accepted)
         return outcomes
 
     def _later(self, entry):
@@ -180,6 +203,73 @@ class Coordinator:
         c = self.cfg
         return Git(os.path.join(workroot, "repo"), c.remote_url, name, f"{name}@users.noreply.github.com",
                    c.use_gh_credentials)
+
+    # --- request from the issue form ---------------------------------------
+    def _form_accepted(self, issue):
+        """This form issue holds a spec, and the operator account recorded that it wrote it.
+
+        The marker in the body alone proves nothing (the requester can type one). What counts is the
+        operator's own comment naming the same id. Unreadable comments mean "not this pass", never "yes"."""
+        n, request_id = issue["number"], rules.accepted_request_id(issue, self.cfg.requesters)
+        if request_id is None:
+            return False
+        entry = self.state.entry("form", n, request_id)
+        if not entry.get("accepted"):
+            try:
+                comments = self.gh.issue_comments(n)
+            except Exception as exc:
+                self.log(f"issue #{n} の受付の記録を読めませんでした（次の巡回で見直します）: {type(exc).__name__}")
+                return False
+            entry["accepted"] = rules.has_marker(comments, self.cfg.login, rules.accept_marker(n, request_id))
+        return entry["accepted"]
+
+    def _form(self, issue):
+        """Turn one submitted request into a spec, in the issue it was submitted as.
+
+        Order of the two writes: first the operator's record (which request id this issue was accepted
+        under, with the request as submitted), then the new title and body. Stopping between them leaves
+        the request as it was and the next pass finishes it; the id depends only on the issue and its text,
+        so the record is written once. After the body is replaced the issue is a source issue, not a request."""
+        cfg, n, body = self.cfg, issue["number"], issue.get("body") or ""
+        key = rules.digest(body)
+        entry = self.state.entry("issue", n, key)
+        held = self._held(entry)
+        if held:
+            return held
+        comments = None
+        if not entry.get("checked"):  # after a restart, GitHub tells whether this text was already refused
+            entry["checked"] = True
+            comments = self.gh.issue_comments(n)
+            if rules.form_parked(comments, cfg.login, n, key):
+                entry["parked"] = "form-refused"
+                return "parked", entry["parked"]
+        if cfg.dry_run or self.form_intake is None:
+            return ("would-normalize" if cfg.dry_run else "skipped"), ""
+        try:
+            request = parse_form_body(body)
+            view = self.form_intake(n).prepare(request.text, True, list(request.capabilities))
+        except IntakeError as exc:
+            reason = exc.code if exc.code in FORM_REFUSALS else ""
+            if not reason:  # the formatter or the catalog did not answer: try again, a limited number of times
+                entry["fails"] = entry.get("fails", 0) + 1
+                if entry["fails"] < cfg.max_form_attempts:
+                    self._later(entry)
+                    return "retry", f"{entry['fails']}/{cfg.max_form_attempts} 回目の失敗: {exc.code}"
+                reason, exc = "formatter", IntakeError(exc.code, "整形を繰り返し試みましたが完了しませんでした。")
+            self.gh.comment(n, rules.form_park_comment(n, key, reason.replace("_", "-"), exc.message))
+            entry["parked"] = "form-refused"
+            return "parked", f"受け付けられない要求です: {exc.code}"
+        # The formatter took a while. Look again before writing: the text may have been edited, the issue closed,
+        # a form label removed or `target:factory` added. Any of these leaves the issue as it is.
+        now = self.gh.get_issue(n)
+        still = dict(issue, state=now["state"], body=now["body"], labels=now["labels"])
+        if (now["body"] or "").strip() != body.strip() or not rules.form_request(still, cfg.requesters):
+            return "changed", "整形のあいだに Issue が変わりました。次の巡回で見直します"
+        marker = rules.accept_marker(n, view["request_id"])
+        if not rules.has_marker(self.gh.issue_comments(n) if comments is None else comments, cfg.login, marker):
+            self.gh.comment(n, rules.accept_comment(n, view["request_id"], request.text))
+        self.gh.edit_issue(n, view["title"], view["body"])  # title and body only: labels and creator are not sent
+        return "normalized", view["request_id"]
 
     # --- source issue without an open factory PR ---------------------------
     def _issue(self, issue):

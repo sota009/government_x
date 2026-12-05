@@ -13,7 +13,9 @@ import subprocess
 import threading
 import unittest
 
-from intake.formatter import Formatted, render_issue_body
+from intake.errors import IntakeError
+from intake.formatter import Formatted, render_issue_body, validate_formatted
+from intake.issue_form import FORM_HEADING, FORM_LABELS, form_service
 from repair.tests.helpers import SITE_LOG, Clock, page, runs
 from reviewer.review import Review, render_comment
 from runner.github import GitHubError
@@ -21,7 +23,7 @@ from runner.tests.helpers import TempDirMixin, git, make_remote, remote_sha
 
 from factory.flow import Coordinator, Settings, State
 
-__all__ = ["ME", "REPO", "Hub", "FlowCase", "Model", "page", "git", "remote_sha"]
+__all__ = ["ME", "REPO", "Hub", "FlowCase", "Formatter", "Model", "form_body", "page", "git", "remote_sha"]
 
 ME = "o-shina"
 REPO = "demo/app"
@@ -39,6 +41,24 @@ def source_body(seed=1, kind="intake"):
         return body
     marker = f"<!-- factory-incident v=1 key={seed:012x} class=app workflow=pr-checks run=47481179133 sha={'c' * 40} -->"
     return marker + "\n" + body.rsplit("<!-- intake", 1)[0]  # what resilience/ files: its marker on the first line
+
+
+def form_body(text="架空の商店街の夏祭りを紹介するページを作ってほしい。日程と出店の一覧を載せる。"):
+    """What GitHub stores for the request form: the one field's heading, a blank line, the text."""
+    return f"{FORM_HEADING}\n\n{text}"
+
+
+class Formatter:
+    """Stands in for the intake's `claude -p` (tools off): a fixed spec, checked by the real validator."""
+
+    def __init__(self, fail=0):
+        self.calls, self.fail = [], fail
+
+    def format(self, request_text):
+        self.calls.append(request_text)
+        if len(self.calls) <= self.fail:
+            raise IntakeError("agent_failed", "整形に失敗しました。", 502)
+        return validate_formatted(dict(FORMATTED, verify=["夏祭りのご案内"]), need_verify=True)
 
 
 class Model:
@@ -73,10 +93,10 @@ class Hub:
         self.atomic = threading.Lock()  # GitHub applies one merge at a time
 
     # --- test set-up (not counted as writes) -------------------------------
-    def add_issue(self, body=None, user=None, title="夏祭りの紹介ページを作る", state="OPEN"):
+    def add_issue(self, body=None, user=None, title="夏祭りの紹介ページを作る", state="OPEN", labels=()):
         number, self.next = self.next, self.next + 1
         self.issues[number] = {"number": number, "title": title, "body": source_body(number) if body is None else body,
-                               "state": state, "assignees": [], "labels": [], "user": user or self.login,
+                               "state": state, "assignees": [], "labels": list(labels), "user": user or self.login,
                                "url": f"https://example.invalid/issues/{number}"}
         return number
 
@@ -204,6 +224,14 @@ class Hub:
                   if p["state"] == "OPEN" and p["author"] == login]
         return items
 
+    def open_form_items(self):
+        return [dict(i, state="open", is_pr=False) for i in self.issues.values()
+                if i["state"] == "OPEN" and all(name in (i.get("labels") or []) for name in FORM_LABELS)]
+
+    def edit_issue(self, number, title, body):
+        self.writes.append(("edit_issue", number))
+        self.issues[number].update(title=title, body=body)
+
     def open_prs(self, base):
         return [{"number": p["number"], "state": "open", "draft": p["draft"], "body": p["body"], "user": p["author"],
                  "base": {"ref": p["base"], "sha": remote_sha(self.bare, p["base"])},
@@ -243,6 +271,7 @@ class FlowCase(TempDirMixin, unittest.TestCase):
         self.bare = make_remote(self.tmp, {"README.md": "# demo\n", "ci/x.py": "X = 1\n", "app/index.html": page()})
         self.hub = Hub(self.bare)
         self.model = Model()
+        self.formatter = Formatter()
         self.clock = Clock()
         self.logs = []
 
@@ -250,8 +279,10 @@ class FlowCase(TempDirMixin, unittest.TestCase):
         """A new one each time = the service was restarted. Another `state` = another machine."""
         cfg = Settings(repo=REPO, login=ME, remote_url=self.bare,
                        runner_state_dir=os.path.join(self.tmp, state + "-runner"), node="", **over)
+        intake_dir = os.path.join(self.tmp, state, "form-intake")
         return Coordinator(cfg, self.hub, self.model, State(os.path.join(self.tmp, state)), log=self.logs.append,
-                           clock=self.clock, sleep=self.clock.sleep)
+                           clock=self.clock, sleep=self.clock.sleep,
+                           form_intake=lambda number: form_service(self.formatter, intake_dir, REPO, number))
 
     def tick(self, **over):
         return {(o.kind, o.number): o.status for o in self.coordinator(**over).tick()}
