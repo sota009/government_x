@@ -39,7 +39,9 @@ let allEvents = [];
 let activeRunId = "run_ward_office_procedures";
 let capabilityCatalog = null;
 let runCapabilities = {};
-let activeView = "overview";
+let activeView = "factory-hub";
+let pipelineController = null;
+let operationsData = null;
 let logFilter = "all";
 let baseline = null;
 let journeyData = null;
@@ -82,6 +84,61 @@ function parseLog(text) {
     events.push(event);
   });
   return events.sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
+}
+
+function eventExplainCtx(e) {
+  if (!e) return null;
+  return {
+    runId: e.run_id,
+    taskId: e.task_id,
+    gate: e.gate || undefined,
+    label: e.detail?.slice(0, 80),
+    eventTs: e.ts,
+  };
+}
+
+function renderOperations() {
+  const grid = document.getElementById("operationsGrid");
+  const incList = document.getElementById("operationsIncidents");
+  const note = document.getElementById("opsSampleNote");
+  if (!grid || !operationsData) return;
+  if (note && operationsData.sample_note) note.textContent = operationsData.sample_note;
+  grid.innerHTML = "";
+  (operationsData.apps || []).forEach((app) => {
+    const card = document.createElement("article");
+    card.className = "ops-card";
+    const healthCls = app.health === "healthy" ? "pass" : app.health === "degraded" ? "warn" : "fail";
+    card.innerHTML = `
+      <h4>${app.name}</h4>
+      <div class="ops-meta">
+        <span>Environment: ${app.environment}</span>
+        <span>Health: <span class="pill ${healthCls}">${app.health}</span></span>
+        <span>Last release: ${app.last_release_utc?.replace("T", " ").replace("Z", " UTC") || "—"}</span>
+        <span>Production checks: ${app.checks_passing} / ${app.checks_total} passing</span>
+        <span>Open incidents: ${app.open_incidents}</span>
+        <span>Uptime (30d): ${app.uptime_30d || "—"}</span>
+      </div>`;
+    grid.appendChild(card);
+  });
+  if (incList) {
+    incList.replaceChildren();
+    (operationsData.recent_incidents || []).forEach((inc) => {
+      const li = document.createElement("li");
+      const app = (operationsData.apps || []).find((a) => a.id === inc.app_id);
+      li.innerHTML = `<span class="pill pending">${inc.status}</span><div><strong>${inc.title}</strong>
+        <p>${app?.name || inc.app_id} · opened ${inc.opened_utc?.replace("T", " ").replace("Z", " UTC")}</p></div>`;
+      incList.appendChild(li);
+    });
+    if (!(operationsData.recent_incidents || []).length) {
+      incList.innerHTML = "<li><span class=\"pill pass\">none</span><div><p>No open incidents in sample data.</p></div></li>";
+    }
+  }
+}
+
+function syncPipelineReplay() {
+  if (!pipelineController) return;
+  const evs = runEvents();
+  pipelineController.setEvents(evs);
 }
 
 function runGateStates(events) {
@@ -1033,7 +1090,10 @@ function renderComparePanel() {
 }
 
 function handlePaletteCommand(cmd) {
-  if (cmd === "view-overview") setView("overview");
+  if (cmd === "view-factory-hub") setView("factory-hub");
+  else if (cmd === "view-develop") setView("develop");
+  else if (cmd === "view-operations") setView("operations");
+  else if (cmd === "view-overview") setView("overview");
   else if (cmd === "view-compliance") setView("compliance");
   else if (cmd === "view-journey") setView("journey");
   else if (cmd === "view-agent") setView("agent");
@@ -1155,6 +1215,7 @@ function render(events) {
   renderFactoryStages(slice);
   renderCompactTimeline(slice);
   renderCapabilitiesRun();
+  syncPipelineReplay();
   window.MotionDashboard?._palette?.setExtras(buildPaletteExtras());
   renderComparePanel();
   if (pipelineOpen) renderPipelineActivity(slice);
@@ -1190,6 +1251,9 @@ function showError(err, usedFallback) {
 async function boot() {
   document.querySelectorAll("#viewNav button").forEach((b) => {
     b.addEventListener("click", () => setView(b.dataset.view));
+  });
+  document.querySelectorAll("[data-goto-view]").forEach((b) => {
+    b.addEventListener("click", () => setView(b.dataset.gotoView));
   });
   document.querySelectorAll("[data-log-filter]").forEach((b) => {
     b.addEventListener("click", () => setLogFilter(b.dataset.logFilter));
@@ -1239,15 +1303,29 @@ async function boot() {
     });
   }
 
-  const [bRes, jRes, m1, m2, accIdx, runCapRes] = await Promise.all([
+  if (window.FactoryPipeline) {
+    const tz =
+      typeof Intl !== "undefined" && Intl.DateTimeFormat
+        ? Intl.DateTimeFormat().resolvedOptions().timeZone
+        : "local";
+    pipelineController = FactoryPipeline.init(document.getElementById("pipelineRoot"), {
+      onExplainEvent: (e) => openExplain(eventExplainCtx(e)),
+    });
+    pipelineController?.setTimezoneLabel(tz);
+  }
+
+  const [bRes, jRes, m1, m2, accIdx, runCapRes, opsRes] = await Promise.all([
     fetch("./data/gov_baseline.json"),
     fetch("./data/journey.json"),
     fetch("./data/once-only-app.gov-manifest.json"),
     fetch("./data/certificate-app.gov-manifest.json"),
     fetch("./data/accountability/index.json"),
     fetch("./data/run-capabilities.json"),
+    fetch("./data/operations.json"),
   ]);
   runCapabilities = await runCapRes.json();
+  operationsData = await opsRes.json();
+  renderOperations();
   for (const url of ["../capabilities/catalog.json", "./data/capabilities-catalog.json"]) {
     try {
       const r = await fetch(url, { cache: "no-store" });
