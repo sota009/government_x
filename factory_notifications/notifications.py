@@ -41,8 +41,8 @@ class Event:
             raise ValueError("invalid commit")
         if type(self.issues) is not tuple or type(self.prs) is not tuple:
             raise ValueError("issue and pull request numbers must be tuples")
-        if not self.issues and not self.prs:
-            raise ValueError("at least one issue or pull request is required")
+        if not self.prs or (self.kind is EventKind.RECOVERY_HANDOFF and not self.issues):
+            raise ValueError("a PR is required; recovery also requires an issue")
         if any(type(n) is not int or n <= 0 for n in (*self.issues, *self.prs)):
             raise ValueError("invalid issue or pull request number")
 
@@ -72,8 +72,22 @@ def _post(webhook: str, payload: bytes) -> None:
             raise OSError("webhook returned non-success")
 
 
+def _claim_sqlite(event: Event, ledger: Path) -> bool:
+    with closing(sqlite3.connect(ledger, timeout=5)) as db, db:
+        db.execute("CREATE TABLE IF NOT EXISTS sent (repository TEXT NOT NULL, run_id TEXT NOT NULL, "
+                   "kind TEXT NOT NULL, PRIMARY KEY (repository, run_id, kind))")
+        result = db.execute("INSERT OR IGNORE INTO sent VALUES (?, ?, ?)",
+                            (event.repository.lower(), event.run_id, event.kind.value))
+        return result.rowcount == 1
+
+
 def notify(event: Event, webhook: str, ledger: Path, *,
            post: Callable[[str, bytes], None] = _post) -> Delivery:
+    return notify_with_claim(event, webhook, lambda: _claim_sqlite(event, ledger), post=post)
+
+
+def notify_with_claim(event: Event, webhook: str, claim: Callable[[], bool], *,
+                      post: Callable[[str, bytes], None] = _post) -> Delivery:
     """Make one attempt per repository, run and kind using a durable shared ledger.
 
     Claim before posting: a crash or failure can lose the message but a retry
@@ -85,13 +99,7 @@ def notify(event: Event, webhook: str, ledger: Path, *,
                 or not re.fullmatch(r"/services/[A-Za-z0-9]+/[A-Za-z0-9]+/[A-Za-z0-9]+", url.path)
                 or url.query or url.fragment):
             return Delivery.UNAVAILABLE
-        with closing(sqlite3.connect(ledger, timeout=5)) as db, db:
-            db.execute("CREATE TABLE IF NOT EXISTS sent (repository TEXT NOT NULL, run_id TEXT NOT NULL, "
-                       "kind TEXT NOT NULL, PRIMARY KEY (repository, run_id, kind))")
-            result = db.execute("INSERT OR IGNORE INTO sent VALUES (?, ?, ?)",
-                                (event.repository.lower(), event.run_id, event.kind.value))
-            claimed = result.rowcount == 1
-        if not claimed:
+        if not claim():
             return Delivery.DUPLICATE
         payload = json.dumps({"text": event.message()}, ensure_ascii=False).encode("utf-8")
         post(webhook, payload)

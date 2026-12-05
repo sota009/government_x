@@ -1,44 +1,66 @@
 # Factory notifications
 
-This module is separate from application and general notifications. It defines
-`recovery_handoff`, `dev_verification_failed`, and `production_deployed`.
-Construct `Event` with the GitHub `owner/repo`, stable Actions run ID (not the
-attempt number), full lowercase commit SHA, and at least one relevant issue or
-PR number. Canonical issue/PR, run and commit links are constructed from these
-validated identifiers rather than accepting arbitrary URLs.
+Factory notifications are separate from application and general notifications.
+They use three event kinds: `recovery_handoff`, `dev_verification_failed`, and
+`production_deployed`. Every event requires a PR number. A recovery event also
+requires an issue number. Each event carries the repository, stable Actions run
+ID, and full commit SHA. The module constructs GitHub issue, PR, run, and commit
+links from validated identifiers.
 
-Call `notify(event, webhook, ledger)` with `FACTORY_SLACK_WEBHOOK_URL` as the
-webhook. Ignore its return value when deciding the repair, verification or
-release result. Guard event construction and the call itself so invalid input or
-an unexpected error cannot change the business result. Network timeout is five seconds. No Slack response from a
-person is awaited and the URL is never logged by this module.
+## Release notifications
 
-The SQLite ledger must reside on durable storage shared by all producers and
-reruns, with working SQLite locks. The `(repository, run_id, kind)` claim is
-atomic and committed before delivery. A failed attempt or crash will not retry.
-This is at-most-once attempt, not guaranteed delivery: it deliberately prefers
-a missed message over a duplicate. Retain the ledger for as long as reruns are
-possible. An unavailable ledger or invalid webhook fails closed. An ephemeral
-Actions runner path cannot deduplicate reruns and must not be used as a ledger.
+The release workflow has two isolated notification jobs. They run only for the
+main branch and have `contents: write`. Release and verification jobs retain
+their existing read-only permissions. The notification jobs use
+`FACTORY_SLACK_WEBHOOK_URL` and the job token. The secret must be configured at
+the repository level. A missing secret, denied permission, unavailable GitHub
+API, invalid input, or failed Slack request does not change the release result.
+No person is asked to reply.
 
-## Producer contract and current limitations
+A dev notification requires a failed verification step and a verdict for this
+commit and selected PR set, with an actual failed behavioral check. A dev deploy
+failure, missing check, missing verdict, setup failure, network failure without
+an HTTP response, or void verdict does not qualify. The notification job reads an attempt-specific verdict artifact, so
+a rerun cannot reuse an earlier attempt's failure. A production notification requires the production job to succeed after
+the existing verification gate. It includes every selected PR.
 
-* `recovery_handoff` means the recovery agent actually took over after the
-  repair limit. The current `repair` loop hands off to a human and must not
-  emit this event. PR #35 detects that human handoff and records lessons, but
-  its repair incident does not provide an Actions run ID or establish a recovery
-  agent takeover. Detection alone is not evidence for this event.
-* `dev_verification_failed` requires evidence that a selected PR's behavioral
-  check ran and failed on dev. Deploy and setup failures alone are not this
-  event. In both main and proposed PR #34, verdict `results` distinguish
-  `failed` from `undefined` and `not-run`. A changed dev target voids the
-  verdict and must not emit a behavioral failure event.
-* `production_deployed` requires successful production deployment after the
-  release verification gate, not an attempted deployment or dev deployment.
-  Include all relevant selected PRs.
+The workflow claims `refs/tags/factory-notifications/<run-id>/<kind>` through
+GitHub create-ref, pointing to the existing release commit. The name contains no
+secret. GitHub run IDs remain stable when a run is re-executed. Creating the same
+ref is atomic, so concurrent attempts and reruns cannot both claim it. A 409 or
+422 is treated as a duplicate only if a read confirms the exact ref and commit.
+Other errors fail closed. Tags are visible in the repository and accumulate.
+They do not create branches. Protect them from deletion or updates by other
+actors and retain them while reruns are possible. If another actor deletes a
+marker, a rerun can send a duplicate. A conflicting marker pointing to another
+commit suppresses delivery and is not treated as success. Repository rulesets
+can prevent the job token from creating tags; in that case notifications are
+unavailable. The token has repository-wide contents write during the two small
+notification jobs, not namespace-limited permission. These jobs use pinned
+GitHub actions and do not run the deployed app or Cloudflare tools.
 
-No producer is wired yet. The repository has no configured durable ledger
-shared across Actions jobs and reruns, and the recovery producer is not yet
-established. Wiring an ephemeral SQLite file would falsely claim rerun
-idempotence. Provision a suitable ledger and integrate the producers before
-expecting messages. The secret alone does not enable notifications.
+The claim is committed before Slack is called. This gives at-most-once attempts,
+not guaranteed delivery. A crash, timeout, or webhook failure after the claim
+can lose a message. The webhook call has a five-second timeout. Tag creation,
+Slack delivery, and recovery after a rerun still require verification in the
+actual repository after review and deployment. Tests use a simulated GitHub API.
+No refs or deployments were created by these tests.
+
+## Recovery contract
+
+`recovery_handoff` means a recovery agent actually took over after the repair
+limit. The current `repair` loop hands off to a human and must not emit it. At
+inspection, PR #35 detected that human handoff and recorded lessons but did not
+establish a recovery-agent takeover or an Actions run ID for the repair incident.
+No recovery producer is connected. A future producer must establish those facts,
+include both the repair issue and PR, use a stable real run identity, and isolate
+all validation and delivery failures from the repair outcome.
+
+## Local use
+
+`notify(event, webhook, ledger)` supports SQLite for producers that already
+have durable shared storage with SQLite locks. Its ledger must persist across
+all producers and reruns. An ephemeral Actions runner path is not sufficient.
+Callers must guard event construction and ignore delivery results so notification
+errors cannot alter the operation result. Both the SQLite and GitHub claim paths
+prefer a missed message over a duplicate.

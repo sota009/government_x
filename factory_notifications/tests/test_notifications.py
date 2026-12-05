@@ -65,7 +65,7 @@ class NotificationTests(unittest.TestCase):
                 Event(**data)
 
     def test_recovery_message_says_actual_takeover(self):
-        event = Event(EventKind.RECOVERY_HANDOFF, "org/repo", "42", SHA, issues=(28,))
+        event = Event(EventKind.RECOVERY_HANDOFF, "org/repo", "42", SHA, issues=(28,), prs=(31,))
         self.assertEqual(notify(event, WEBHOOK, self.ledger, post=self.post), Delivery.SENT)
         self.assertIn("Recovery agent took over after the repair limit", self.sent[0][1]["text"])
 
