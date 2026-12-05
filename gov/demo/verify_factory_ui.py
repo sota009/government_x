@@ -12,6 +12,12 @@ def main() -> int:
         page = browser.new_page(viewport={"width": 390, "height": 844})
         page.goto(URL, wait_until="networkidle")
         page.wait_for_selector("#content:not([hidden])", timeout=15000)
+        rail = page.locator("#appRail")
+        if not rail.is_visible():
+            page.locator("#railToggle").click()
+            page.wait_for_timeout(300)
+        page.evaluate("document.querySelector('[data-view=overview]')?.click()")
+        page.wait_for_timeout(300)
         page.wait_for_selector("#cpPalRes .cp-pal-head", timeout=15000)
         overflow = page.evaluate(
             """() => {

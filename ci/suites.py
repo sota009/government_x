@@ -1,6 +1,7 @@
 """Unit and end-to-end suite runners (unittest discovery, standard library only)."""
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
 import subprocess
@@ -8,6 +9,36 @@ import sys
 from pathlib import Path
 
 from .common import LINT_EXCLUDED_DIRS, Finding, quote_output
+
+def _need_unit_pip_install(root: Path) -> list[Path]:
+    needed: list[Path] = []
+    unit_req = root / "ci" / "requirements-unit.txt"
+    try:
+        import yaml  # noqa: F401
+    except ImportError:
+        if unit_req.is_file():
+            needed.append(unit_req)
+    if importlib.util.find_spec("ruff") is None or importlib.util.find_spec("mypy") is None:
+        static_req = root / "ci" / "requirements-ci.txt"
+        if static_req.is_file() and static_req not in needed:
+            needed.append(static_req)
+    return needed
+
+
+def _ensure_unit_requirements(root: Path) -> list[str]:
+    """Install CI requirement files needed by ward pipeline tests (PyYAML, ruff, mypy)."""
+    reqs = _need_unit_pip_install(root)
+    if not reqs:
+        return []
+    cmd = [sys.executable, "-m", "pip", "install", "--quiet", "--disable-pip-version-check"]
+    for path in reqs:
+        cmd += ["-r", str(path)]
+    proc = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=180)
+    if proc.returncode != 0:
+        tail = (proc.stderr or proc.stdout or "").strip()[-500:]
+        names = ", ".join(p.name for p in reqs)
+        return [f"pip install ({names}) failed: {tail or proc.returncode}"]
+    return []
 
 # A component directory that exists must ship tests; this ratchets as tracks land.
 COMPONENTS = ("intake", "runner", "repair", "reviewer", "deploy", "ci")
@@ -70,6 +101,8 @@ def run_unit(root: Path) -> tuple[list[Finding], list[str]]:
     check = "ci-unit"
     findings: list[Finding] = []
     notes: list[str] = []
+    for msg in _ensure_unit_requirements(root):
+        findings.append(Finding(check, "unit-deps", msg, "ci/requirements-unit.txt"))
     dirs = discover_test_dirs(root)
     for comp in COMPONENTS:
         if (root / comp).is_dir() and f"{comp}/tests" not in dirs:

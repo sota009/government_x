@@ -53,3 +53,43 @@ python3 -m unittest discover -s factory_portal/tests -t .
 
 フォームのスクリプトは Node 上でスタブの DOM を使って実行します（ブラウザも GitHub への通信も使いません）。
 Node が無い環境ではその分だけスキップされます。
+
+## ダッシュボードのスナップショット（`dashboard_data.js`）
+
+`/dashboard/` が表示する根拠を、閲覧者のブラウザではなく収集側が GitHub から読み、読み取り専用の JSON として置きます。
+状態の判定は持ちません。画面と同じ `static/dashboard.js` の `createTracker` を Node から動かし、その状態（`known`）をそのまま保存します。
+
+| ファイル | 内容 |
+| --- | --- |
+| `index.json` | `{version: 1, repo, generatedAt, refreshSeconds, requests}`（`requests` は `target:app` の Issue。最大 20 件） |
+| `issue-<n>.json` | `{version: 1, repo, issue, generatedAt, known}` |
+
+- `generatedAt` は書き込んだ時刻（エポックミリ秒）。`known` の各項目は、それを読んだ時刻 `at` を持ちます。
+- 読めなかった回は、前回のファイルを時刻ごと残します（一覧を読めなければ何も書き換えません）。新しく読めた事実が無い Issue も書き換えません。
+- Issue や PR の本文は保存しません。文字列・配列・深さに上限を掛け、`https://github.com/sota009/government_x/` 以外への URL は空にします。
+  トークンの形をした文字列を含むファイルは書きません（`verify` も拒否します）。
+- トークン（`GITHUB_TOKEN` または `GH_TOKEN`。無くても動きます）は `api.github.com` への GET にだけ付け、どこにも書きません。
+  ブラウザにトークンを入力させる経路はありません。
+
+```bash
+# 1 回だけ収集する（対象は公開リポジトリの target:app の Issue）
+node factory_portal/dashboard_data.js collect --out OUTPUT_DIRECTORY/dashboard-data
+# 手元のプレビューを更新し続ける（60 秒ごと。--issue で対象を絞れます）
+node factory_portal/dashboard_data.js collect --out OUTPUT_DIRECTORY/dashboard-data --every 60 [--issue 68]
+# ディレクトリが収集側の書くファイルだけでできていることを確かめる
+node factory_portal/dashboard_data.js verify OUTPUT_DIRECTORY/dashboard-data
+```
+
+`OUTPUT_DIRECTORY` は `python3 -m factory_portal build --out` の出力先です。配信中の静的サーバは止めずに、ファイルだけが入れ替わります。
+
+公開ポータルでは `.github/workflows/dashboard-data.yml` が同じ収集を main のコードで実行し、公開ブランチ `dashboard-data` に置きます
+（Issue の作成・編集・コメント、`pr-checks` と `release` の開始・完了、main への push、15 分ごと）。画面は次の URL から読みます。
+
+```
+https://raw.githubusercontent.com/sota009/government_x/dashboard-data/index.json
+https://raw.githubusercontent.com/sota009/government_x/dashboard-data/issue-<n>.json
+```
+
+サイトの配備（`factory-portal.yml`）とは別のワークフローで、Cloudflare の設定は使いません。PR のコードは実行せず、
+書き込み権限（`contents: write`）は、検証済みの JSON をブランチに置くジョブだけが持ちます。
+`static/dashboard.js` が main に無い間は、何も公開せず「waiting」で終わります。

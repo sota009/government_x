@@ -1,0 +1,23 @@
+{
+  "run_id": "run_ward_office_live",
+  "request": "gov/requests/ward-office-procedures.md",
+  "intake_request_id": "448b9ee809fe9e0957234940",
+  "capabilities": [
+    "identity-link",
+    "resident-prefill",
+    "address-change-sync",
+    "consent-ledger",
+    "citizen-agent-mcp",
+    "e-signature",
+    "notifications"
+  ],
+  "event_count": 42,
+  "capture": {
+    "design_loop": 8,
+    "parallel": 13,
+    "ci_loop": 36,
+    "overview": 13,
+    "session": 13,
+    "replay_max": 41
+  }
+}
