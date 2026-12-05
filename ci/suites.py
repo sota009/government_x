@@ -10,7 +10,7 @@ from pathlib import Path
 from .common import LINT_EXCLUDED_DIRS, Finding
 
 # A component directory that exists must ship tests; this ratchets as tracks land.
-COMPONENTS = ("intake", "runner", "repair", "deploy", "ci")
+COMPONENTS = ("intake", "runner", "repair", "reviewer", "deploy", "ci")
 E2E_DIR = "e2e"
 # The end-to-end case must actually execute once both ends of the pipeline exist.
 E2E_PIPELINE = ("intake", "runner")
