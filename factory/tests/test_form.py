@@ -81,6 +81,15 @@ class RequestToPullRequestTest(FormCase):
         self.assertIn(f"- **{name}**", body)  # written from the catalog, not from the request
         self.assertEqual(self.tick(), {("issue", n): "pr_opened"})
         self.assertEqual(parse_capability_ids_from_body(self.hub.get_issue(n)["body"]), ("citizen-agent-mcp", "consent-ledger"))
+        # the selected API reached the generation: the app carries the declaration the release deploys from
+        self.assertEqual(self.hub.get_pr(self.pr_of(n))["files"], ["app/issue-%d.html" % n, "app/service.json"])
+
+    def test_static_page_is_not_accepted_for_a_request_that_selected_the_api(self):
+        self.model.static_only = True
+        n = self.request(OTHER, "住民向けの申請ページを作ってほしい。\nCapabilities: citizen-agent-mcp")
+        self.assertEqual(self.tick(), {("issue", n): "normalized"})
+        self.assertEqual(self.tick(), {("issue", n): "retry"})  # no pull request for a page without the declaration
+        self.assertEqual(self.hub.open_prs("main"), [])
 
     def test_capabilities_line_must_name_catalog_ids(self):
         n = self.request(OTHER, "住民向けの申請ページを作ってほしい。\nCapabilities: identity-link,not-in-catalog")

@@ -175,4 +175,22 @@ def run(root: Path) -> tuple[list[Finding], list[str]]:
             findings += check_html(site, rel, text)
     if not (site / "index.html").is_file():
         findings.append(Finding(CHECK, "index-missing", f"{SITE_DIR}/index.html is required", SITE_DIR))
-    return findings, [f"{len(files)} files, {html_count} html pages inspected"]
+    notes = [f"{len(files)} files, {html_count} html pages inspected"]
+    declared, problem = service_declaration(site)
+    if problem:
+        findings.append(problem)
+    elif declared:
+        notes.append(f"{SITE_DIR}/service.json declares the government API: {', '.join(declared)}")
+    return findings, notes
+
+
+def service_declaration(site: Path) -> tuple[list[str], Finding | None]:
+    """(declared procedures, finding). The declaration switches the shared API runtime on at release,
+    so a malformed one never passes as "just another JSON file"."""
+    from runner.service_contract import SERVICE_PATH, ContractError, read_service  # the one definition of the shape
+
+    try:
+        config = read_service(site)
+    except ContractError as error:
+        return [], Finding(CHECK, "service-contract", str(error), SERVICE_PATH)
+    return (list(config["procedures"]) if config else []), None

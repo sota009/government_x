@@ -28,6 +28,7 @@ from .checks import verify_candidate
 from .errors import (
     ClaimConflict,
     FactoryFailure,
+    IssueFormatError,
     PreconditionError,
     ResumeNeeded,
     RunnerError,
@@ -35,6 +36,7 @@ from .errors import (
 from .generator import build_prompts
 from .gitops import Git
 from .issue_spec import parse_issue_body
+from .service_contract import ContractError, declaration_findings, read_route, read_service, route_rules
 from .safe_write import (
     ALLOWED_EXTENSIONS,
     APP_DIR,
@@ -86,6 +88,15 @@ def _lessons(cfg):
     from resilience.lessons import Lessons  # optional component; imported only when configured
 
     return Lessons(cfg.lessons_file)
+
+
+def api_route(body):
+    """The route of a spec issue (truthy when it selected the government API). A marker that is
+    not in the fixed form stops the run before anything is claimed: the route is never guessed."""
+    try:
+        return read_route(body)
+    except ContractError as exc:
+        raise IssueFormatError(str(exc)) from None
 
 
 def _stderr(message):
@@ -250,8 +261,12 @@ class Runner:
         if cfg.require_label and cfg.require_label not in issue["labels"]:
             raise PreconditionError(f"Issue にラベル {cfg.require_label} がありません")
         spec = parse_issue_body(issue["body"])
+        api = api_route(issue["body"])
         me = self.gh.viewer_login()
         self._display(issue, spec, me)
+        if api:
+            self.log("  行政手続き API: 選択あり（app/service.json の宣言が必須"
+                     + (f"、手続き: {', '.join(api.procedures)}）" if api.procedures else "）"))
 
         self.state = load_state(cfg)
         git = self._git(workroot)
@@ -363,9 +378,10 @@ class Runner:
         snapshot = read_app_snapshot(root)
         lessons = _lessons(cfg)
         learned = lessons.instructions(root) if lessons else ""
+        api = api_route(issue["body"])
         system, user = build_prompts(
             cfg.issue_number, issue["title"], spec, snapshot,
-            "\n".join(t.strip() for t in (cfg.extra_instructions, learned) if t.strip()),
+            "\n".join(t.strip() for t in (cfg.extra_instructions, learned, route_rules(api)) if t.strip()),
         )
         self.log(f"生成中: {getattr(self.generator, 'name', 'generator')}")
         output = self.generator.generate(system, user)
@@ -378,6 +394,8 @@ class Runner:
         findings, ran, not_run = verify_candidate(
             root, [p for p, _ in plan], node=cfg.node, extra=lessons.verify if lessons else None,
         )
+        # The declaration decides whether an API is shipped: required when the issue selected it, untouchable otherwise.
+        findings = [*findings, *declaration_findings(os.path.join(root, APP_DIR), api, [p for p, _ in plan])]
         if findings:
             raise FactoryFailure(
                 "test", f"ローカル固定テストに {len(findings)} 件の指摘があります", findings,
@@ -395,6 +413,7 @@ class Runner:
             "run_id": self.state["run_id"], "base_sha": self.state["base_sha"],
             "branch": cfg.branch, "generator": getattr(self.generator, "name", "generator"),
             "not_run": not_run,
+            "service": read_service(os.path.join(root, APP_DIR)) if api else None,
         }
         self._save(
             phase="pushing", work_sha=work_sha, changed_files=changed, checks_run=ran,
