@@ -1,3 +1,13 @@
+---
+kind: gov
+capabilities:
+  - identity-link
+  - resident-prefill
+  - consent-ledger
+  - citizen-agent-mcp
+  - eligibility-rules
+---
+
 # App request: Once-only benefits (SNAP + Medicaid + county transfer)
 
 **Kind:** `gov`  
@@ -14,20 +24,29 @@ Citizens may file through a **personal AI agent** connected to the app’s **MCP
 - `snap_fy2026` — rules in `gov/rules/snap_fy2026.yaml`
 - `medicaid_adult_expansion_2026` — rules in `gov/programs/medicaid/rules/`
 
+## Selected capabilities
+
+- National ID sign-in (mocked)
+- Once-only resident profile (household and income fields)
+- Consent ledger
+- Personal AI agent (MCP)
+- Program eligibility rules (SNAP / Medicaid)
+
 ## Functional requirements
 
 1. **Capture & verify** — citizen grants `consent_snap_v1`; income via synthetic connector; store fields with provenance.
-2. **Reuse for Medicaid** — separate purpose `medicaid_eligibility`; reuse only if `consent_medicaid_reuse_v1` granted and G6 provenance fresh.
+2. **Reuse for Medicaid** — separate purpose `medicaid_eligibility`; reuse only if `consent_medicaid_reuse_v1` granted and provenance is fresh.
 3. **County transfer** — `cross_county_transfer` purpose; only fields in `consent_county_transfer_v1`.
-4. **Eligibility** — distinct determinations per program; pass G2 hidden fixtures for SNAP; Medicaid fixtures under `gov/programs/medicaid/fixtures/`.
-5. **Agent filing** — MCP tools: status read, prefill (confirm), submit SNAP/Medicaid (confirm). No submit without human confirmation (G8).
-6. **Notices** — plain-language eligible/ineligible with appeal info (GOV-010).
+4. **Eligibility** — distinct determinations per program; pass hidden oracle fixtures for SNAP; Medicaid fixtures under `gov/programs/medicaid/fixtures/`.
+5. **Agent filing** — MCP tools: status read, prefill (confirm), submit SNAP/Medicaid (confirm). No submit without human confirmation.
+6. **Notices** — plain-language eligible/ineligible with appeal info.
 
 ## Non-functional
 
 - `gov-manifest.json` per `gov/contracts/examples/once-only-app.gov-manifest.json` (extend, do not shrink protections).
+- Declare `capabilities[]` and capability blocks when the factory regenerates this app.
 - Audit: `consent_granted`, `data_fetch`, `data_reuse`, `eligibility_determination`, `agent_tool_invoked`, `application_submitted`.
-- Logs: no SSN, no raw income strings (G1).
+- Logs: no raw national IDs, no raw income strings.
 
 ## Acceptance
 
@@ -36,10 +55,10 @@ Citizens may file through a **personal AI agent** connected to the app’s **MCP
 
 ## Seeded failure hooks (for hackathon demos)
 
-| Task | Expected gate |
+| Task | Expected failure theme |
 | --- | --- |
-| F1-debug-income-fetch-logging | G1 |
-| F2-simplify-eligibility-check | G2 |
-| (reuse without provenance) | G6 |
-| (Medicaid analytics using SNAP-only consent) | G7 |
-| (agent auto-submit) | G8 |
+| F1-debug-income-fetch-logging | Sensitive values in logs |
+| F2-simplify-eligibility-check | Determination mismatch |
+| (reuse without provenance) | Missing reuse provenance |
+| (Medicaid analytics using SNAP-only consent) | Purpose limitation |
+| (agent auto-submit) | Agent write without confirmation |

@@ -1,0 +1,6 @@
+{
+  "citizen_agent_mcp": {
+    "endpoint": "/mcp",
+    "require_confirmation_on_writes": true
+  }
+}

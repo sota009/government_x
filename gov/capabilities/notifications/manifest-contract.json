@@ -1,0 +1,9 @@
+{
+  "notifications": {
+    "channels": [
+      "email",
+      "sms"
+    ],
+    "audit_event": "notification_sent"
+  }
+}

@@ -136,6 +136,135 @@
         "plain_language": { "type": "boolean" },
         "appeal_info": { "type": "boolean" }
       }
+    },
+    "capabilities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "identity-link",
+              "resident-prefill",
+              "address-change-sync",
+              "consent-ledger",
+              "citizen-agent-mcp",
+              "e-signature",
+              "fee-payment",
+              "notifications",
+              "eligibility-rules"
+            ]
+          }
+        }
+      }
+    },
+    "identity_link": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "resident_token_field", "raw_id_forbidden_in_logs"],
+      "properties": {
+        "provider": { "type": "string", "const": "mock" },
+        "resident_token_field": { "type": "string", "minLength": 1 },
+        "raw_id_forbidden_in_logs": { "const": true }
+      }
+    },
+    "resident_prefill": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["shared_profile_fields", "profile_store"],
+      "properties": {
+        "shared_profile_fields": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1
+        },
+        "profile_store": { "type": "string", "minLength": 1 }
+      }
+    },
+    "address_change_sync": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sync_event", "targets"],
+      "properties": {
+        "sync_event": { "type": "string", "minLength": 1 },
+        "targets": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1
+        }
+      }
+    },
+    "consent_ledger": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ledger_sink", "require_purpose_on_use"],
+      "properties": {
+        "ledger_sink": { "type": "string", "minLength": 1 },
+        "require_purpose_on_use": { "type": "boolean" }
+      }
+    },
+    "citizen_agent_mcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["endpoint", "require_confirmation_on_writes"],
+      "properties": {
+        "endpoint": { "type": "string", "minLength": 1 },
+        "require_confirmation_on_writes": { "type": "boolean" }
+      }
+    },
+    "e_signature": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "audit_event", "procedures_requiring_signature"],
+      "properties": {
+        "provider": { "type": "string", "const": "mock" },
+        "audit_event": { "type": "string", "minLength": 1 },
+        "procedures_requiring_signature": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "fee_payment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "audit_events"],
+      "properties": {
+        "provider": { "type": "string", "const": "mock" },
+        "audit_events": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1
+        }
+      }
+    },
+    "notifications": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["channels", "audit_event"],
+      "properties": {
+        "channels": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1
+        },
+        "audit_event": { "type": "string", "minLength": 1 }
+      }
+    },
+    "eligibility_rules": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule_packs"],
+      "properties": {
+        "rule_packs": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1
+        }
+      }
     }
   }
 }

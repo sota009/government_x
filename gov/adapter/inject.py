@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import re
 from pathlib import Path
 from typing import Any
@@ -7,6 +8,16 @@ from typing import Any
 import yaml
 
 _GOV = Path(__file__).resolve().parents[1]
+
+
+def _cap_loader():
+    path = _GOV / "capabilities" / "loader.py"
+    spec = importlib.util.spec_from_file_location("gov_capabilities_loader", path)
+    if spec is None or spec.loader is None:
+        raise ImportError("cannot load gov.capabilities.loader")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 INSTRUCTIONS_PATH = _GOV / "factory" / "instructions.md"
 CONTRACTS = [
     "gov/contracts/gov-manifest.schema.json",
@@ -125,7 +136,12 @@ def _profile_instructions(profile_path: Path, stage: str) -> str:
     return f"## {title}\n\n" + "\n".join(lines)
 
 
-def inject(stage: str, profile_path: Path | None = None, fmt: str = "text") -> dict[str, Any]:
+def inject(
+    stage: str,
+    profile_path: Path | None = None,
+    fmt: str = "text",
+    request_path: Path | None = None,
+) -> dict[str, Any]:
     canonical, repair_mode = _normalize_stage(stage)
     reported_stage = "repair" if repair_mode else canonical
 
@@ -133,6 +149,14 @@ def inject(stage: str, profile_path: Path | None = None, fmt: str = "text") -> d
     body = _extract_sections(text, LEGACY_SECTIONS[canonical])
     prof = profile_path or (_GOV / "profile" / "gov_baseline.yaml")
     body = body + "\n\n" + _profile_instructions(prof, canonical)
+
+    capability_ids: list[str] = []
+    if request_path is not None:
+        loader = _cap_loader()
+        capability_ids = loader.parse_request_capabilities(request_path.resolve())
+        cap_block = loader.build_capability_inject_block(capability_ids, canonical)
+        if cap_block:
+            body = cap_block + "\n\n---\n\n" + body
 
     if canonical == "spec":
         body = SPEC_MANIFEST_BLOCK + "\n\n---\n\n" + body
@@ -152,6 +176,7 @@ def inject(stage: str, profile_path: Path | None = None, fmt: str = "text") -> d
         "canonical_stage": canonical,
         "text": body.strip(),
         "contracts": CONTRACTS,
+        "capabilities": capability_ids,
     }
     if fmt == "text":
         payload["output"] = body.strip()

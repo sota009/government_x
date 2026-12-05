@@ -1,0 +1,9 @@
+{
+  "fee_payment": {
+    "provider": "mock",
+    "audit_events": [
+      "fee_quoted",
+      "payment_completed"
+    ]
+  }
+}

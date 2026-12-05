@@ -75,6 +75,19 @@ else
   failures=$((failures + 1))
 fi
 
+REQ=gov/requests/ward-office-procedures.md
+if python3 -m gov.adapter inject --stage spec --request "$REQ" --format text | grep -q "Selected capabilities"; then
+  if python3 -m gov.adapter inject --stage spec --request "$REQ" --format text | grep -q "identity-link"; then
+    echo "PASS  inject spec with ward request capabilities"
+  else
+    echo "FAIL  inject spec ward request missing capability text"
+    failures=$((failures + 1))
+  fi
+else
+  echo "FAIL  inject spec ward request"
+  failures=$((failures + 1))
+fi
+
 python3 <<'PYURL' || failures=1
 import json, subprocess, sys, time
 from pathlib import Path

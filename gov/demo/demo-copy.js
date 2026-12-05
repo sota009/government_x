@@ -186,9 +186,22 @@
       .trim();
   }
 
+  const capabilityBlurbs = {
+    "identity-link": "Mock national ID sign-in; only a token is stored, never the raw number in logs.",
+    "resident-prefill": "Verify name, birth date, and address once, then prefill later forms with consent.",
+    "address-change-sync": "Update your address once and sync it to other procedures you agreed to share with.",
+    "consent-ledger": "Every data use is tied to a revocable consent record with a clear purpose.",
+    "citizen-agent-mcp": "File through a personal assistant API; submits need a resident confirmation click.",
+    "e-signature": "Mock electronic signature step with audit trail, no signature images in logs.",
+    "fee-payment": "Mock fee quote and payment; no real card processing in the demo pack.",
+    notifications: "Plain-language status updates on email or text, logged without full personal details.",
+    "eligibility-rules": "Benefit and rules programs must match published rule tables and hidden test cases.",
+  };
+
   window.GovDemoCopy = {
     gates,
     tasks,
+    capabilityBlurbs,
     seedKeys,
     FACTORY_BRANCH,
     gateName,

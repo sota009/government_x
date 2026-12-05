@@ -22,7 +22,8 @@ See **`FACTORY_VS_APP.md`** for a responsibility matrix (data store, provenance,
 | `contracts/gov-manifest.schema.json` | JSON Schema every generated gov app must satisfy |
 | `contracts/examples/` | Valid sample manifests |
 | `factory/instructions.md` | Prompt block injected into planner / worker / reviewer |
-| `requests/` | Example app requests (once-only benefits, certificate request) |
+| `capabilities/` | Capability catalog, factory inject text, manifest contract snippets |
+| `requests/` | Example app requests (ward office procedures, once-only benefits, certificate) |
 | `rules/`, `programs/` | Domain rule YAML + program fixtures |
 | `fixtures/` | Shared SNAP-style dev/hidden fixtures |
 | `gates/` | `python3 -m gate <G*> --target <dir>` and `run_all.py` runner |
@@ -36,7 +37,7 @@ Three stable integration points live in `gov/adapter/` — no dependency on how 
 
 | Point | Command / module | Role |
 | --- | --- | --- |
-| **inject** | `python3 -m gov.adapter inject --stage spec\|develop\|review` (aliases: plan/build/repair) | SPEC manifest requirements, DEVELOP rules, REVIEW G1–G9 checklist. |
+| **inject** | `python3 -m gov.adapter inject --stage spec\|develop\|review [--request gov/requests/…]` | SPEC manifest requirements, DEVELOP rules, REVIEW checklist, plus selected capability instructions. |
 | **check** | `python3 -m gov.adapter check --target <dir>` or `check --url <dev>` | Dev deployment or disk tree → gates. Markdown for repair loops. |
 | **promote-check** | `python3 -m gov.adapter promote-check --repo <path> --ref <dev-branch> [--base main]` | Git dev branch → prod merge gate; optional `--url` / `--target`. |
 | **events** | `gov/adapter/events.py` | Emit canonical `gate_result` (and accountability) JSONL to stdout, file, or webhook for dashboards. |
@@ -88,4 +89,8 @@ python3 gov/contracts/validate_example.py
 
 ## Example generated app
 
-**Once-only citizen procedures:** SNAP data verified once, reused for Medicaid and inter-county transfer; citizen files via personal AI agent over the app’s MCP. Request: `requests/once-only-benefits.md`. Example manifest: `contracts/examples/once-only-app.gov-manifest.json`.
+**Ward office procedures (flagship):** mocked national ID, once-only resident profile, address sync, MCP agent filing. Request: `requests/ward-office-procedures.md`. Example manifest: `contracts/examples/ward-office-app.gov-manifest.json`.
+
+**Once-only benefits:** SNAP data verified once, reused for Medicaid and inter-county transfer. Request: `requests/once-only-benefits.md`. Example manifest: `contracts/examples/once-only-app.gov-manifest.json`.
+
+Capability catalog: `capabilities/catalog.json` (nine selectable factory capabilities).

@@ -1,0 +1,10 @@
+{
+  "resident_prefill": {
+    "shared_profile_fields": [
+      "legal_name",
+      "date_of_birth",
+      "registered_address"
+    ],
+    "profile_store": "mock_verified_resident_base"
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "e_signature": {
+    "provider": "mock",
+    "audit_event": "signature_completed",
+    "procedures_requiring_signature": [
+      "example_procedure_id"
+    ]
+  }
+}

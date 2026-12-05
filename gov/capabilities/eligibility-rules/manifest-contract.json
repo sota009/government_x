@@ -1,0 +1,7 @@
+{
+  "eligibility_rules": {
+    "rule_packs": [
+      "example_program_rule_pack"
+    ]
+  }
+}

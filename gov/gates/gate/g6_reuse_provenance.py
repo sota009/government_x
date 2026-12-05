@@ -8,6 +8,7 @@ from .common import (
     parse_ts,
     read_jsonl_dir,
 )
+from .capability_contracts import capability_manifest_findings
 from .result import Finding
 
 PROVENANCE_KEYS = ("source_procedure", "verified_at", "verifier")
@@ -18,6 +19,9 @@ def run(args):
     manifest, findings = load_manifest(root)
     if manifest is None:
         return findings
+
+    mpath = str(root / "gov-manifest.json")
+    findings.extend(capability_manifest_findings(manifest, mpath))
 
     logs = root / "logs"
     if not logs.is_dir():

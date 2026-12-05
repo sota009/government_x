@@ -21,6 +21,11 @@ def main(argv=None) -> int:
     pin.add_argument("--stage", required=True, choices=stage_choices)
     pin.add_argument("--format", choices=["text", "json"], default="text")
     pin.add_argument("--profile", type=Path, help="gov profile YAML")
+    pin.add_argument(
+        "--request",
+        type=Path,
+        help="gov/requests/*.md — inject selected capability instructions",
+    )
 
     pch = sub.add_parser("check", help="Normalize target or dev URL and run gates")
     tgt = pch.add_mutually_exclusive_group(required=True)
@@ -62,7 +67,12 @@ def main(argv=None) -> int:
 
     if args.cmd == "inject":
         try:
-            payload = inject(args.stage, profile_path=args.profile, fmt=args.format)
+            payload = inject(
+                args.stage,
+                profile_path=args.profile,
+                fmt=args.format,
+                request_path=args.request,
+            )
         except ValueError as e:
             print(str(e), file=sys.stderr)
             return 2

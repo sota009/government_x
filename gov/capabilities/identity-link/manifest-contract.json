@@ -1,0 +1,7 @@
+{
+  "identity_link": {
+    "provider": "mock",
+    "resident_token_field": "resident_id_token",
+    "raw_id_forbidden_in_logs": true
+  }
+}

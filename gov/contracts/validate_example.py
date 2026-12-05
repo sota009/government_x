@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parent
 
 PAIRS = [
     ("gov-manifest.schema.json", "examples/once-only-app.gov-manifest.json"),
+    ("gov-manifest.schema.json", "examples/ward-office-app.gov-manifest.json"),
     (
         "accountability-record.schema.json",
         "examples/incident-fy2027-limits.json",

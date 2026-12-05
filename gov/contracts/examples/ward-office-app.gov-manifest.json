@@ -1,0 +1,156 @@
+{
+  "app_name": "ClearPath Ward Office Procedures",
+  "programs": [
+    "ward_resident_registration_2026",
+    "ward_address_update_2026",
+    "ward_child_school_notice_2026",
+    "ward_certified_copy_request_2026"
+  ],
+  "capabilities": [
+    { "id": "identity-link" },
+    { "id": "resident-prefill" },
+    { "id": "address-change-sync" },
+    { "id": "consent-ledger" },
+    { "id": "citizen-agent-mcp" },
+    { "id": "e-signature" },
+    { "id": "notifications" }
+  ],
+  "identity_link": {
+    "provider": "mock",
+    "resident_token_field": "resident_id_token",
+    "raw_id_forbidden_in_logs": true
+  },
+  "resident_prefill": {
+    "shared_profile_fields": ["legal_name", "date_of_birth", "registered_address"],
+    "profile_store": "mock_verified_resident_base"
+  },
+  "address_change_sync": {
+    "sync_event": "address_synced",
+    "targets": ["all_active_procedures", "partner_municipalities_consented"]
+  },
+  "consent_ledger": {
+    "ledger_sink": "consent.json",
+    "require_purpose_on_use": true
+  },
+  "citizen_agent_mcp": {
+    "endpoint": "/mcp",
+    "require_confirmation_on_writes": true
+  },
+  "e_signature": {
+    "provider": "mock",
+    "audit_event": "signature_completed",
+    "procedures_requiring_signature": ["ward_resident_registration_2026"]
+  },
+  "notifications": {
+    "channels": ["email", "sms"],
+    "audit_event": "notification_sent"
+  },
+  "data_fields": [
+    {
+      "name": "resident_id_token",
+      "pii_class": "pii",
+      "source": "mock_national_id_provider",
+      "provenance_required": true,
+      "retention_days": 2555,
+      "reuse_allowed_for": ["ward_registration", "ward_address_update", "ward_school_notice", "ward_cert_copy"]
+    },
+    {
+      "name": "legal_name",
+      "pii_class": "pii",
+      "source": "citizen_entry_verified",
+      "provenance_required": true,
+      "retention_days": 2555,
+      "reuse_allowed_for": ["ward_registration", "ward_school_notice", "ward_cert_copy"]
+    },
+    {
+      "name": "date_of_birth",
+      "pii_class": "sensitive",
+      "source": "citizen_entry_verified",
+      "provenance_required": true,
+      "retention_days": 2555,
+      "reuse_allowed_for": ["ward_registration", "ward_school_notice", "ward_cert_copy"]
+    },
+    {
+      "name": "registered_address",
+      "pii_class": "pii",
+      "source": "citizen_entry_verified",
+      "provenance_required": true,
+      "retention_days": 2555,
+      "reuse_allowed_for": ["ward_registration", "ward_address_update", "ward_school_notice", "cross_municipality_sync"]
+    }
+  ],
+  "consents": [
+    {
+      "id": "consent_ward_registration_v1",
+      "purpose": "ward_registration",
+      "fields": ["resident_id_token", "legal_name", "date_of_birth", "registered_address"],
+      "scope": "ward_office_synthetic",
+      "expires_days": 365,
+      "revocable": true
+    },
+    {
+      "id": "consent_address_sync_v1",
+      "purpose": "cross_municipality_sync",
+      "fields": ["registered_address", "resident_id_token"],
+      "scope": "partner_municipalities_synthetic",
+      "expires_days": 180,
+      "revocable": true
+    },
+    {
+      "id": "consent_school_notice_v1",
+      "purpose": "ward_school_notice",
+      "fields": ["legal_name", "date_of_birth", "registered_address"],
+      "scope": "ward_education_synthetic",
+      "expires_days": 365,
+      "revocable": true
+    }
+  ],
+  "audit": {
+    "events": [
+      "consent_granted",
+      "consent_revoked",
+      "data_fetch",
+      "data_reuse",
+      "address_synced",
+      "signature_completed",
+      "notification_sent",
+      "agent_tool_invoked",
+      "application_submitted"
+    ],
+    "sink": "audit.jsonl",
+    "excludes_pii": true
+  },
+  "agent_interface": {
+    "protocol": "mcp",
+    "tools": [
+      {
+        "name": "get_procedure_status",
+        "scopes": ["read:procedure_status"],
+        "writes": false,
+        "requires_human_confirmation": false,
+        "delegation": "user-consented"
+      },
+      {
+        "name": "preview_prefill",
+        "scopes": ["read:consented_fields"],
+        "writes": false,
+        "requires_human_confirmation": true,
+        "delegation": "user-consented"
+      },
+      {
+        "name": "submit_procedure",
+        "scopes": ["write:procedure_application"],
+        "writes": true,
+        "requires_human_confirmation": true,
+        "delegation": "user-consented"
+      }
+    ]
+  },
+  "accessibility": {
+    "wcag": "2.1-AA"
+  },
+  "notices": {
+    "plain_language": true,
+    "appeal_info": true
+  }
+}

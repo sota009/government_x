@@ -1,0 +1,6 @@
+{
+  "consent_ledger": {
+    "ledger_sink": "consent.json",
+    "require_purpose_on_use": true
+  }
+}

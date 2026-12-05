@@ -1,0 +1,9 @@
+{
+  "address_change_sync": {
+    "sync_event": "address_synced",
+    "targets": [
+      "all_active_procedures",
+      "partner_municipalities_consented"
+    ]
+  }
+}

@@ -2,6 +2,8 @@ import json
 from collections import Counter
 from pathlib import Path
 
+from .capability_contracts import audit_events_required, manifest_capability_ids
+from .common import app_root, load_manifest
 from .g1_pii import scan_line
 from .result import Finding
 
@@ -63,5 +65,21 @@ def run(args):
             else:
                 findings.append(
                     Finding(str(path), n, "missing_audit", f"{op['op']} for {op.get('case_id')} has no audit event")
+                )
+
+    manifest, _ = load_manifest(app_root(target))
+    if manifest and manifest_capability_ids(manifest):
+        audit = manifest.get("audit") or {}
+        declared = {str(e) for e in (audit.get("events") or [])}
+        mpath = str(app_root(target) / "gov-manifest.json")
+        for ev in sorted(audit_events_required(manifest)):
+            if ev not in declared:
+                findings.append(
+                    Finding(
+                        mpath,
+                        0,
+                        "missing_audit_event",
+                        f"audit.events must include '{ev}' for declared payment/notification/signature capability",
+                    )
                 )
     return findings
