@@ -113,6 +113,8 @@ def pr_body(issue, spec, output, plan, checks_run, meta):
         "",
         " ".join(f"`{c}`" for c in checks_run),
         "",
+        *([("未実行（合格ではありません。同じ SHA の `factory-ci` が検査します）: "
+            + "、".join(inline(item, 200) for item in meta["not_run"])), ""] if meta.get("not_run") else []),
         "## 実行情報",
         f"- run: `{meta['run_id']}`",
         f"- base: `{meta['base_sha']}`",

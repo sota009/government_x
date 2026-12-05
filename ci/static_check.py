@@ -2,14 +2,23 @@
 from __future__ import annotations
 
 import ast
-import importlib.util
+import importlib.metadata
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
 
-from .common import DEV_NOTES_DIR, LINT_EXCLUDED_DIRS, SECRET_PATTERNS, Finding, read_text, tracked_files
+from . import policy as policy_mod
+from .common import (
+    DEV_NOTES_DIR,
+    LINT_EXCLUDED_DIRS,
+    SECRET_PATTERNS,
+    Finding,
+    has_factory_marker,
+    read_text,
+    tracked_files,
+)
 
 CHECK = "ci-static"
 
@@ -110,8 +119,45 @@ def check_workflows(root: Path, files: list[str]) -> list[Finding]:
     return out
 
 
-def _tool_available(module: str) -> bool:
-    return importlib.util.find_spec(module) is not None
+def _installed_version(module: str) -> str | None:
+    try:
+        return importlib.metadata.version(module)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def pinned_tools(config: Path) -> dict[str, str]:
+    """name -> exact version from requirements-ci.txt, the one place the pins are written."""
+    pins = {}
+    for line in (config / "requirements-ci.txt").read_text(encoding="utf-8").splitlines():
+        m = re.fullmatch(r"([A-Za-z0-9_.-]+)==([A-Za-z0-9_.!+-]+)", line.split("#", 1)[0].strip())
+        if m:
+            pins[m.group(1).lower()] = m.group(2)
+    return pins
+
+
+def toolchain_problems(config: Path | None = None) -> list[tuple[str, str]]:
+    """(rule, message) for everything that keeps this interpreter from running the pinned checks."""
+    config = config or Path(__file__).resolve().parent
+    out = []
+    try:
+        need = policy_mod.load(config.parent).python
+        fix = policy_mod.load(config.parent).setup_command
+    except policy_mod.PolicyError:
+        need, fix = (3, 12), "python3 -m ci.bootstrap"
+    if sys.version_info[:2] < need:
+        out.append(("python-version", f"Python {sys.version_info[0]}.{sys.version_info[1]} is too old; "
+                                      f"{need[0]}.{need[1]} or newer is required"))
+    pins = pinned_tools(config)
+    for module in ("ruff", "mypy"):
+        want, got = pins.get(module), _installed_version(module)
+        if want is None:
+            out.append((module + "-unpinned", f"{module} has no exact pin in ci/requirements-ci.txt"))
+        elif got is None:
+            out.append((module + "-missing", f"{module} {want} is not installed in this interpreter; run `{fix}`"))
+        elif got != want:
+            out.append((module + "-version", f"{module} {got} is installed but {want} is pinned; run `{fix}`"))
+    return out
 
 
 def run_tool(root: Path, module: str, args: list[str], rule: str) -> list[Finding]:
@@ -130,15 +176,32 @@ def run_tool(root: Path, module: str, args: list[str], rule: str) -> list[Findin
     return out
 
 
-def run(root: Path, require_tools: bool | None = None) -> tuple[list[Finding], list[str]]:
-    if require_tools is None:
-        require_tools = os.environ.get("CI") == "true"
+def run_hygiene(root: Path) -> tuple[list[Finding], list[str]]:
+    """The part of ci-static whose result depends on files of any kind: needs no tools."""
+    files = tracked_files(root)
+    findings = check_hygiene(root, files)
+    if has_factory_marker(root):  # this factory, not a fixture tree: its policy files are required
+        findings += policy_mod.check(root, CHECK)
+    return findings, [f"{len(files)} files inspected"]
+
+
+def run(root: Path, require_tools: bool = True) -> tuple[list[Finding], list[str]]:
+    """`require_tools=False` exists for tests of the other rules only; no command line or
+    environment setting reaches it, so a run without ruff and mypy never reports success."""
     files = tracked_files(root)
     py_files = python_targets(files)
     notes: list[str] = [f"{len(py_files)} python files, {len(files)} files total"]
     findings = check_syntax(root, py_files)
     findings += check_hygiene(root, files)
     findings += check_workflows(root, files)
+    if has_factory_marker(root):  # this factory, not a fixture tree: its policy files are required
+        findings += policy_mod.check(root, CHECK)
+    if not require_tools:
+        notes.append("NOT RUN: ruff and mypy (require_tools=False); this is not a pass of ci-static")
+        return findings, notes
+    problems = toolchain_problems()
+    if problems:
+        return findings + [Finding(CHECK, rule, message) for rule, message in problems], notes
     syntax_ok = not any(f.rule == "py-syntax" for f in findings)
     config = Path(__file__).resolve().parent
     typed = [f for f in py_files if not _is_test_path(f)]
@@ -148,13 +211,6 @@ def run(root: Path, require_tools: bool | None = None) -> tuple[list[Finding], l
         ("mypy", ["--config-file", str(config / "mypy.ini"), "--no-incremental"], typed),
     )
     for module, args, targets in tools:
-        if not targets or not syntax_ok:
-            continue
-        if _tool_available(module):
+        if targets and syntax_ok:
             findings += run_tool(root, module, [*args, *targets], module)
-        elif require_tools:
-            findings.append(Finding(CHECK, module + "-missing",
-                                    f"{module} is required here: pip install -r ci/requirements-ci.txt"))
-        else:
-            notes.append(f"{module} not installed locally; skipped (CI runs it)")
     return findings, notes

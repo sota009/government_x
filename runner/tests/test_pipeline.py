@@ -339,6 +339,24 @@ class FailureTest(PipelineCase):
         self.assertTrue(any("js-forbidden" in f for f in exc.findings))
         self.assertIn("js-forbidden", self.gh.comments[1])
 
+    def test_candidate_failing_the_repository_gate_is_never_pushed(self):
+        # Passes the fixed tests for app/, but is not fit to publish: caught before the push, not by CI.
+        out = demo_output()
+        out["files"][0]["content"] = out["files"][0]["content"].replace("</body>", "<p>taro@gmail.com</p></body>")
+        exc = self.fail_with(output=out)
+        self.assert_released("test")
+        self.assertTrue(any("ci-site/pii-email" in f for f in exc.findings))
+        self.assertEqual(remote_sha(self.bare, BRANCH), None)
+
+    def test_checks_that_could_not_run_are_named_in_the_pr_not_counted_as_passed(self):
+        result = self.runner().run()
+        body = self.gh.prs[BRANCH]["body"]
+        self.assertIn("ci-site", result["checks_run"])
+        self.assertNotIn("ci-unit", result["checks_run"])  # the fixture remote is not the factory repository
+        self.assertIn("未実行（合格ではありません", body)
+        self.assertIn("ci.checks all", body)
+        self.assertIn("js-syntax: Node.js", body)
+
     def test_no_change_is_a_failure(self):
         bare = self.bare
         self.runner().run()  # first PR adds the app

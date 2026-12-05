@@ -13,6 +13,14 @@ from pathlib import Path
 DEV_NOTES_DIR = "_dev" + "_share"
 LINT_EXCLUDED_DIRS = ("gov", DEV_NOTES_DIR)
 
+# Any one of these marks a tree as this factory's repository (not a small fixture tree).
+FACTORY_MARKERS = ("ci/checks.py", "ci/policy.json", ".github/workflows/pr-checks.yml", "runner/pipeline.py")
+
+
+def has_factory_marker(root: Path) -> bool:
+    return any((root / marker).is_file() for marker in FACTORY_MARKERS)
+
+
 SECRET_PATTERNS: tuple[tuple[str, str], ...] = (
     ("aws-access-key", r"\bAKIA[0-9A-Z]{16}\b"),
     ("github-token", r"\bgh[pousr]_[A-Za-z0-9]{36,}\b"),

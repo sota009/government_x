@@ -14,9 +14,13 @@ Codex の独立レビュー、同じ PR の修復、マージ、Issue のクロ�
 ```bash
 gh auth status           # o-shina が一覧にあること（ふだん使うアカウントが別でもよい）
 codex login status
-python3 -m factory once --dry-run --repo sota009/government_x   # 読むだけ。いま何をするつもりかを表示する
-python3 -m factory install --repo sota009/government_x          # macOS の LaunchAgent として登録して起動する
+python3 -m ci.bootstrap  # このクローンの .venv/ に検査の道具（ruff・mypy の固定版）を入れる
+python3 -m factory once --dry-run --repo sota009/government_x        # 読むだけ。いま何をするつもりかを表示する
+.venv/bin/python -m factory install --repo sota009/government_x      # macOS の LaunchAgent として登録して起動する
 ```
+
+サービスは push の前に GitHub Actions と同じ検査を手元で実行します（[ci/README.md](../ci/README.md)）。
+検査の道具がない Python では `install` `watch` `once` は起動しません（`--dry-run` は除く）。`.venv/bin/python` で実行してください。
 
 `install` のあとは、ログイン時に自動で起動し、落ちても launchd が 30 秒後に起動し直します。
 登録するのは、このクローンの場所・`install` を実行した Python・そのときの `PATH` です（`~/Library/LaunchAgents/` の plist）。

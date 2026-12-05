@@ -6,6 +6,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from ci import checks, site_check, static_check, suites
 from ci.common import DEV_NOTES_DIR, Finding, report
@@ -63,19 +64,22 @@ class StaticCheckTest(TempRepo):
         findings, _ = static_check.run(self.root, require_tools=False)
         self.assertEqual([(f.rule, f.path) for f in findings], [("dev-notes-reference", "README.md")])
 
-    def test_missing_tools_fail_only_when_required(self) -> None:
+    def test_missing_or_wrong_tools_fail_and_are_never_a_pass(self) -> None:
         write(self.root, "pkg/mod.py", "x = 1\n")
-        original = static_check._tool_available
-        static_check._tool_available = lambda module: False
-        self.addCleanup(setattr, static_check, "_tool_available", original)
-        relaxed, notes = static_check.run(self.root, require_tools=False)
-        strict, _ = static_check.run(self.root, require_tools=True)
-        self.assertEqual(rules(relaxed), set())
-        self.assertTrue(any("skipped" in n for n in notes))
-        self.assertEqual(rules(strict), {"ruff-missing", "mypy-missing"})
+        pins = static_check.pinned_tools(Path(static_check.__file__).resolve().parent)
+        self.assertEqual(set(pins), {"ruff", "mypy"})
+        for installed, expected in (({}, {"ruff-missing", "mypy-missing"}),
+                                    ({"ruff": "0.0.1", "mypy": pins["mypy"]}, {"ruff-version"})):
+            with mock.patch.object(static_check, "_installed_version", installed.get), \
+                    mock.patch.dict(os.environ, {"CI": "", "GITHUB_ACTIONS": ""}):
+                findings, _ = static_check.run(self.root)  # no environment setting relaxes this
+            self.assertEqual(rules(findings), expected)
+        # The in-process switch used by the tests above says so instead of looking like a pass.
+        _, notes = static_check.run(self.root, require_tools=False)
+        self.assertTrue(any(n.startswith("NOT RUN") for n in notes))
 
-    @unittest.skipUnless(static_check._tool_available("ruff") and static_check._tool_available("mypy"),
-                         "ruff/mypy not installed here; the ci-static job installs and runs them")
+    @unittest.skipIf(static_check.toolchain_problems(),
+                     "pinned ruff/mypy not installed here; the ci-static job installs and runs them")
     def test_ruff_and_mypy_catch_real_bugs(self) -> None:
         write(self.root, "pkg/mod.py", """\
             def total(n: int) -> int:

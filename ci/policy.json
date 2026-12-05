@@ -1,0 +1,121 @@
+{
+  "version": 1,
+  "scopes": [
+    {
+      "id": "app",
+      "label": "target:app",
+      "inside": [
+        "app/"
+      ],
+      "summary": "生成アプリ（公開物）。`app/` の中だけを変更する。"
+    },
+    {
+      "id": "factory",
+      "label": "target:factory",
+      "outside": [
+        "app/"
+      ],
+      "summary": "ファクトリー本体。`app/` の外だけを変更する。"
+    }
+  ],
+  "rules": [
+    {
+      "id": "scope",
+      "scopes": [
+        "app",
+        "factory"
+      ],
+      "audiences": [
+        "interactive",
+        "generator",
+        "reviewer"
+      ],
+      "text": "1 つの変更は 1 つの対象だけを扱う。`target:app` は `app/` の中だけ、`target:factory` は `app/` の外だけを変更する。両方にまたがる変更は分ける。"
+    },
+    {
+      "id": "criteria",
+      "scopes": [
+        "app",
+        "factory"
+      ],
+      "audiences": [
+        "interactive",
+        "generator",
+        "reviewer"
+      ],
+      "text": "完了条件は、第三者が画面・コマンド・テストで合否を確かめられる形で書く。実装は条件ごとに、どこで満たしたかを示す。満たせない条件は隠さず報告する。"
+    },
+    {
+      "id": "concise-ui",
+      "scopes": [
+        "app",
+        "factory"
+      ],
+      "audiences": [
+        "interactive",
+        "generator",
+        "reviewer"
+      ],
+      "text": "画面の文言と要素は、要求された内容と、操作に必要な短いラベルだけにする。求められていない説明文・注意書き・装飾を足さない。"
+    },
+    {
+      "id": "tests",
+      "scopes": [
+        "factory"
+      ],
+      "audiences": [
+        "interactive",
+        "reviewer"
+      ],
+      "text": "振る舞いを変えたら、その振る舞いを確かめるテストを同じ変更で追加・更新する。テストはネットワーク・実際の GitHub・実際のモデルを使わない。"
+    },
+    {
+      "id": "no-secrets",
+      "scopes": [
+        "app",
+        "factory"
+      ],
+      "audiences": [
+        "interactive",
+        "generator",
+        "reviewer"
+      ],
+      "text": "認証情報、実在の個人情報、開発機の絶対パスを書かない。"
+    },
+    {
+      "id": "on-failure",
+      "scopes": [
+        "app",
+        "factory"
+      ],
+      "audiences": [
+        "interactive"
+      ],
+      "text": "検査が失敗したら、原因を直して同じ検査をやり直す。検査・規則・テストを弱めない、飛ばさない、未実行を合格として扱わない。直せないときは失敗の内容を添えて報告し、push もマージもしない。"
+    },
+    {
+      "id": "recurrence",
+      "scopes": [
+        "factory"
+      ],
+      "audiences": [
+        "interactive",
+        "reviewer"
+      ],
+      "text": "同じ種類の検査失敗が繰り返されたら、種類を分けたうえで、共有の API・型か、より安価な静的検査で不正な状態を作れなくする。実環境でしか判定できないことだけを実行時のテストに残す。報告には、追加した具体的な規則、元になった SHA または run、機械的なテストの証拠を添える（進め方は resilience/README.md）。"
+    }
+  ],
+  "toolchain": {
+    "python": [
+      3,
+      12
+    ],
+    "requirements": "ci/requirements-ci.txt",
+    "venv": ".venv"
+  },
+  "commands": {
+    "setup": "python3 -m ci.bootstrap",
+    "check": ".venv/bin/python -m ci.checks all"
+  },
+  "platforms": "macOS と Linux。Windows は WSL2 の中で同じコマンドを使う（runner が POSIX のファイルロックを使うため、WSL2 の外では単体テストが動かない）。"
+}

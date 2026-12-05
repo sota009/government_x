@@ -18,6 +18,7 @@ import signal
 import sys
 import time
 
+from ci import static_check
 from intake.formatter import ClaudeFormatter
 from intake.issue_form import form_service
 from reviewer.cli import DEFAULT_LOGIN, detect_repo
@@ -102,6 +103,14 @@ def require_tools(args):
     missing = [name for name in need if shutil.which(name) is None]
     if missing:  # checked up front: a missing model CLI must not be counted as failed attempts on issues
         raise PreconditionError("見つからないコマンドがあります: " + ", ".join(missing))
+    if not getattr(args, "dry_run", False):
+        # Nothing is pushed without the full local check (ci.gate), and that needs the pinned tools in this
+        # interpreter. Checked up front: otherwise every issue would use up its attempts on the same cause.
+        problems = static_check.toolchain_problems()
+        if problems:
+            raise PreconditionError(
+                "この Python にはローカル検査の道具がありません（" + "; ".join(m for _, m in problems) + "）。"
+                "準備のあと `.venv/bin/python -m factory ...` で起動してください")
 
 
 def run_pass(coord, state, interval):
