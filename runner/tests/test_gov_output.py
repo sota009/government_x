@@ -83,7 +83,10 @@ def model_output(name, capabilities, programs, service=None, labels=None, **mani
 NURSERY = dict(name="保育園の入園申込の確認", capabilities=["consent-ledger", "notifications"],
                programs=["nursery-enrollment"])
 AGENT = dict(name="公的支援の手続き窓口", capabilities=["citizen-agent-mcp"], programs=["move-in", "childbirth"],
-             service={"version": 1, "procedures": ["move-in", "childbirth"]})
+             labels={"move-in": "転入の届出", "childbirth": "出産の届出"},
+             service={"version": 2, "procedures": ["move-in", "childbirth"], "workflows": {
+                 "move-in": {"title": "転入の届出", "reuse": ["identity", "address"], "persist": ["current_address"]},
+                 "childbirth": {"title": "出産の届出", "reuse": ["identity", "address", "household"], "persist": []}}})
 
 
 class Case(TempDirMixin, unittest.TestCase):
@@ -298,7 +301,7 @@ class ServiceTest(Case):
         app = self.write(model_output(**AGENT))
         self.assertEqual(gov_output.findings(app, AGENT["capabilities"], ["move-in", "childbirth"], base_manifest=None), [])
         self.assertFinding(gov_output.findings(app, AGENT["capabilities"], ["move-in"]), "Issue の求める手続き")
-        self.edit(app, "service.json", lambda _t: '{"version": 1, "procedures": ["childbirth"]}')
+        self.edit(app, "service.json", lambda _t: '{"version": 1, "procedures": ["childbirth"]}')  # version 1 is still read
         self.assertFinding(gov_output.tree_findings(app), "programs", "app/service.json の procedures（childbirth）")
         self.edit(app, "service.json", lambda _t: '{"version": 1, "procedures": ["passport"]}')
         self.assertFinding(gov_output.tree_findings(app), "app/service.json", "照合できません")
@@ -383,6 +386,7 @@ class ProvenanceTest(Case):
         files = {f["path"]: f["content"].encode("utf-8") for f in output["files"]}
         shown = gov_output.provenance(["citizen-agent-mcp"], files)
         self.assertEqual(shown["service"]["procedures"], ["move-in", "childbirth"])
+        self.assertEqual((shown["service"]["version"], shown["service"]["titles"]), (2, AGENT["labels"]))
         self.assertEqual(shown["manifest"]["settings"], {"citizen_agent_mcp": gov_output.capability_block("citizen-agent-mcp")[1]})
         self.assertEqual(shown["screen"]["controls"], 2)
         self.assertTrue(shown["matches_selection"])
@@ -497,7 +501,8 @@ class UiProbeTest(Case):
                 problems, probe = gov_output_ui.run_any(app, browsers)
                 self.assertEqual(problems, [], probe)
                 self.assertEqual(probe["before"], [""])
-                self.assertEqual(probe["after"], ["選んだ手続き: " + request["programs"][0]])
+                first = request["programs"][0]
+                self.assertEqual(probe["after"], ["選んだ手続き: " + request.get("labels", {}).get(first, first)])
                 self.assertIn("click:button", probe["operated"])
                 with open(os.path.join(app, "index.html"), "rb") as fh:
                     self.assertEqual(fh.read(), before)  # the files under test are not changed
