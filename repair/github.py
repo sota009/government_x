@@ -8,6 +8,7 @@ from runner.github import GhClient, GitHubError
 _RUN = "{id, name, status, conclusion, url: .html_url, started_at, app: .app.slug}"
 _COMMENT = "{user: .user.login, body, url: .html_url, at: .created_at}"
 _REVIEW = "{user: .user.login, body, state, commit: .commit_id, url: .html_url, at: .submitted_at}"
+TARGET_APP = "target:app"  # issues filed here ask for a change to the generated application
 _ISSUE = "{number, title, body, state, url: .html_url, user: .user.login}"
 
 
@@ -69,7 +70,9 @@ class RepairGh(GhClient):
         )
 
     def create_issue(self, title, body):
-        out = self._run(["issue", "create", "--repo", self.repo, "--title", title, "--body-file", "-"], stdin=body)
+        """Repair and incident issues (resilience/ files through this too) are about the generated application."""
+        out = self._run(["issue", "create", "--repo", self.repo, "--title", title, "--body-file", "-",
+                         "--label", TARGET_APP], stdin=body)
         m = re.search(r"https://\S+/issues/(\d+)", out)
         if not m:
             raise GitHubError("gh issue create の出力から Issue 番号を読めません")

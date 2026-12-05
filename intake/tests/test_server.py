@@ -52,12 +52,14 @@ class ServerTest(unittest.TestCase):
     def test_binds_to_loopback_only(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
 
-    def test_page_is_english_and_self_contained(self):
+    def test_page_is_japanese_and_self_contained(self):
         status, html, headers = self.request("GET", "/")
         self.assertEqual(status, 200)
-        self.assertIn('<html lang="en">', html)
-        self.assertIn("Safe to publish on a public issue tracker", html)
-        self.assertIn("Development request", html)
+        self.assertIn('<html lang="ja">', html)
+        self.assertIn("公開してよい内容です", html)
+        self.assertIn('<h1><label for="text">アプリへの要求</label></h1>', html)
+        self.assertEqual(html.count("要求"), 2)  # 題名と入力欄の見出しだけ。重ねた見出しや説明文は置かない
+        self.assertNotRegex(html, r">[^<]*[A-Za-z]{3,} [A-Za-z]{3,}[^<]*<")  # 英語の文を残さない
         for needed in ('<label for="text">', 'id="public_ok"', 'role="alert"', 'aria-live="polite"', 'id="create"',
                        'id="submit"', 'id="format"', 'id="morphIsland"', 'id="commandPalette"', 'id="fileDrop"'):
             self.assertIn(needed, html)

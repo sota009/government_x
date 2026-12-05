@@ -24,6 +24,10 @@ esac
 printf '%s\\n' "$LOG_LINE"
 """
 BROKEN = "#!/bin/sh\necho 'HTTP 404' >&2\nexit 1\n"
+CREATE = """#!/bin/sh
+printf '%s\\n' "$@" > "$ARGS_OUT"
+echo "https://github.com/demo/app/issues/9"
+"""
 
 
 class JobLogTest(unittest.TestCase):
@@ -45,6 +49,17 @@ class JobLogTest(unittest.TestCase):
 
     def test_unreadable_log_is_empty_not_an_error(self):
         self.assertEqual(self.gh(BROKEN).job_log(7), "")
+
+    def test_created_issue_targets_the_generated_application(self):
+        gh = self.gh(CREATE)
+        out = os.path.join(os.path.dirname(gh.gh_bin), "args")
+        os.environ["ARGS_OUT"] = out
+        self.addCleanup(os.environ.pop, "ARGS_OUT", None)
+        self.assertEqual(gh.create_issue("題", "本文")["number"], 9)
+        with open(out, encoding="utf-8") as fh:
+            args = fh.read().splitlines()
+        self.assertEqual(args[args.index("--label") + 1], "target:app")
+        self.assertEqual(args.count("--label"), 1)
 
 
 if __name__ == "__main__":
