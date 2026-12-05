@@ -1,0 +1,207 @@
+"""The service around the coordinator, against stand-in commands: a `gh` that
+answers from canned data and records every call, and `claude` / `codex` that
+must never be started. Nothing here reaches GitHub or changes launchd."""
+
+import contextlib
+import io
+import json
+import os
+import plistlib
+import stat
+import sys
+import time
+import unittest
+from unittest import mock
+
+from factory.tests.helpers import ME, REPO, source_body
+from runner.tests.helpers import TempDirMixin
+
+from factory import cli, service
+from factory.github import FlowGh, use_account
+
+FAKE_GH = r'''#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+with open(os.environ["FAKE_GH_LOG"], "a") as fh:
+    fh.write(json.dumps({"args": args, "token": os.environ.get("GH_TOKEN", "")}) + "\n")
+data = json.load(open(os.environ["FAKE_GH_DATA"]))
+text = " ".join(args)
+if args[:2] == ["auth", "token"]:
+    print(data["tokens"].get(args[args.index("--user") + 1], "")); sys.exit(0 if args[-1] in data["tokens"] else 1)
+if args[:2] == ["api", "user"]:
+    print(data["owner_of"].get(os.environ.get("GH_TOKEN", ""), "nobody"))
+elif "/merge" in text:
+    print("f" * 40)
+elif "/compare/" in text:
+    print(3)
+elif "issues?state=open" in text:
+    print("\n".join(json.dumps(i) for i in data["items"]))
+elif "pulls?state=open" in text:
+    print("\n".join(json.dumps(p) for p in data["prs"]))
+elif args[:2] == ["pr", "list"]:
+    print("[]")
+elif "/comments" in text:
+    pass
+else:
+    sys.exit("unexpected gh call: " + text)
+'''
+
+
+class CommandCase(TempDirMixin, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.bin = os.path.join(self.tmp, "bin")
+        os.makedirs(self.bin)
+        for name, text in (("gh", FAKE_GH), ("claude", "#!/bin/sh\nexit 97\n"), ("codex", "#!/bin/sh\nexit 97\n")):
+            path = os.path.join(self.bin, name)
+            with open(path, "w") as fh:
+                fh.write(text.replace("#!/usr/bin/env python3", "#!" + sys.executable))
+            os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+        self.log = os.path.join(self.tmp, "gh.log")
+        self.data = {"tokens": {ME: "token-of-o-shina", "sota009": "token-of-sota"},
+                     "owner_of": {"token-of-o-shina": ME, "token-of-sota": "sota009"}, "items": [], "prs": []}
+        env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+        env.update(PATH=self.bin + os.pathsep + env["PATH"], FAKE_GH_LOG=self.log,
+                   FAKE_GH_DATA=os.path.join(self.tmp, "gh.json"), GH_TOKEN="token-of-sota")  # the shell's other account
+        patch = mock.patch.dict(os.environ, env, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.save()
+
+    def save(self):
+        with open(os.environ["FAKE_GH_DATA"], "w") as fh:
+            json.dump(self.data, fh)
+
+    def calls(self):
+        with open(self.log) as fh:
+            return [json.loads(line) for line in fh]
+
+    def run_cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main([*argv, "--repo", REPO, "--state-dir", os.path.join(self.tmp, "state")])
+        return code, out.getvalue() + err.getvalue()
+
+
+class AccountTest(CommandCase):
+    def test_every_call_uses_the_expected_account_whatever_the_shell_has(self):
+        use_account(REPO, ME)
+        FlowGh(REPO).open_items(ME)
+        self.assertEqual(self.calls()[-1]["token"], "token-of-o-shina")
+
+    def test_stops_when_the_account_is_missing_or_is_someone_else(self):
+        self.assertEqual(self.run_cli("once", "--dry-run", "--login", "nobody-here")[0], 2)
+        self.data["owner_of"]["token-of-o-shina"] = "sota009"
+        self.save()
+        code, text = self.run_cli("once", "--dry-run")
+        self.assertEqual(code, 2)
+        self.assertNotIn("token-of", text)
+        self.assertFalse(any("issues" in " ".join(c["args"]) for c in self.calls()))  # nothing was even read
+
+
+class GhCallsTest(CommandCase):
+    def test_merge_names_the_exact_head_and_listing_keeps_structure(self):
+        self.data["items"] = [{"number": 7, "title": "t", "body": source_body(7), "state": "open", "url": "u",
+                               "user": ME, "is_pr": False}]
+        self.save()
+        gh = FlowGh(REPO)
+        self.assertEqual(gh.open_items(ME)[0]["number"], 7)
+        self.assertEqual(gh.behind_by("main", "a" * 40), 3)
+        self.assertEqual(gh.merge_pr(12, "a" * 40), "f" * 40)
+        listing, _, merge = (c["args"] for c in self.calls())
+        self.assertIn(f"repos/{REPO}/issues?state=open&creator={ME}&per_page=100", listing)
+        self.assertEqual(merge[:4], ["api", "--method", "PUT", f"repos/{REPO}/pulls/12/merge"])
+        self.assertIn("sha=" + "a" * 40, merge)
+        self.assertIn("merge_method=merge", merge)
+
+
+class CliTest(CommandCase):
+    def test_dry_run_pass_only_reads(self):
+        self.data["items"] = [
+            {"number": 7, "title": "t", "body": source_body(7), "state": "open", "url": "u", "user": ME, "is_pr": False},
+            {"number": 28, "title": "[sota] 運用", "body": "Slack 通知をお願いします", "state": "open", "url": "u",
+             "user": ME, "is_pr": False}]
+        self.save()
+        code, text = self.run_cli("once", "--dry-run")
+        self.assertEqual(code, 0, text)
+        self.assertIn("issue #7 would-implement factory/issue-7", text)
+        self.assertNotIn("#28", text)
+        for call in self.calls():
+            args = call["args"]  # reads only: token lookup, plain GET api calls, pr list
+            self.assertTrue(args[:2] in (["auth", "token"], ["pr", "list"]) or
+                            (args[0] == "api" and "--method" not in args and "-f" not in args), args)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "state", "heartbeat.json")))
+
+    def test_missing_model_cli_stops_before_any_issue_is_touched(self):
+        os.remove(os.path.join(self.bin, "claude"))
+        with mock.patch.dict(os.environ, {"PATH": self.bin + os.pathsep + "/usr/bin:/bin"}):
+            code, text = self.run_cli("once", "--claude-bin", "claude-not-installed")
+        self.assertEqual(code, 2)
+        self.assertIn("claude-not-installed", text)
+
+    def test_install_registers_the_same_arguments_as_watch(self):
+        with mock.patch.object(cli.sys, "platform", "darwin"), mock.patch.object(service, "install") as install:
+            install.return_value = "/x.plist"
+            code, _ = self.run_cli("install", "--interval", "90", "--no-intake")
+        self.assertEqual(code, 0)
+        repo, argv, root, log_path = install.call_args.args
+        self.assertEqual(argv[:6], [sys.executable, "-m", "factory", "watch", "--interval", "90"])
+        self.assertEqual((repo, argv.count("--repo"), os.path.isdir(os.path.join(root, "factory"))), (REPO, 1, True))
+        self.assertTrue(log_path.endswith("service.log"))
+
+
+class ServiceTest(TempDirMixin, unittest.TestCase):
+    def test_plist_restarts_after_a_crash_and_carries_no_token(self):
+        environ = {"PATH": "/opt/bin:/usr/bin", "GH_TOKEN": "secret", "ANTHROPIC_API_KEY": "secret", "LANG": "ja_JP.UTF-8"}
+        data = plistlib.loads(service.build_plist(REPO, ["python3", "-m", "factory", "watch"], "/repo", "/log", environ))
+        self.assertEqual((data["KeepAlive"], data["RunAtLoad"], data["WorkingDirectory"]), (True, True, "/repo"))
+        self.assertEqual(data["Label"], "x.government.factory.demo.app")
+        self.assertEqual(data["EnvironmentVariables"], {"PATH": "/opt/bin:/usr/bin", "LANG": "ja_JP.UTF-8"})
+        self.assertNotIn(b"secret", service.build_plist(REPO, ["x"], "/repo", "/log", environ))
+
+    def wait(self, condition):
+        deadline = time.time() + 20
+        while not condition() and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(condition())
+
+    def test_companion_is_started_again_after_it_exits_or_crashes(self):
+        marks, logs = os.path.join(self.tmp, "marks"), []
+        code = "import sys; open(sys.argv[1], 'a').write('x'); sys.exit(3)"
+        car = service.Sidecar("reviewer", [sys.executable, "-c", code, marks], 0.05, log=logs.append)
+        car.start()
+        self.wait(lambda: car.runs >= 3)
+        car.close()
+        car.join(10)
+        self.assertFalse(car.is_alive())
+        with open(marks) as fh:
+            self.assertGreaterEqual(len(fh.read()), 3)
+        self.assertEqual(len(logs), 1)  # the exit code is reported when it changes, not on every run
+
+    def test_long_running_companion_is_stopped_with_the_service(self):
+        car = service.Sidecar("intake", [sys.executable, "-c", "import time; time.sleep(600)"], 30, log=lambda m: None)
+        car.start()
+        self.wait(lambda: car.proc is not None)
+        car.close()
+        car.join(10)
+        self.assertFalse(car.is_alive())
+        self.assertIsNotNone(car.proc.poll())
+
+    def test_companion_that_is_not_installed_yet_is_not_started(self):
+        car = service.Sidecar("resilience", [sys.executable, "-c", "raise SystemExit(1)"], 0.01,
+                              available=lambda: False, log=lambda m: None)
+        car.start()
+        time.sleep(0.2)
+        car.close()
+        car.join(10)
+        self.assertEqual(car.runs, 0)
+
+    def test_companions_are_the_agreed_commands(self):
+        args = cli.build_parser().parse_args(["watch", "--repo", REPO])
+        cars = {c.name: c for c in service.sidecars(args, "/repo", print)}
+        self.assertEqual(cars["resilience"].argv[1:], ["-m", "resilience", "once", "--repo", REPO, "--login", ME])
+        self.assertEqual(cars["reviewer"].argv[1:6], ["-m", "reviewer", "once", "--repo", REPO])
+        self.assertEqual(cars["intake"].env["INTAKE_GITHUB_REPO"], REPO)
+        self.assertEqual(cars["resilience"].available(), False)  # resilience/ is not in this tree yet
+        off = cli.build_parser().parse_args(["watch", "--repo", REPO, "--no-intake", "--no-reviewer", "--no-resilience"])
+        self.assertEqual(service.sidecars(off, "/repo", print), [])

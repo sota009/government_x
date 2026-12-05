@@ -30,13 +30,18 @@ INTAKE_GITHUB_REPO=owner/name python3 -m intake                                 
 INTAKE_GITHUB_REPO=owner/name INTAKE_GITHUB_TOKEN=... python3 -m intake          # トークンを使う（Issues の書き込み権限だけで足りる）
 ```
 
-画面の流れ：
+画面の流れ（通常運転は送信 1 回）：
 
-1. 開発要求を書く（「サンプル」で架空の商店街サイトの例が入ります）→ チェックを入れて「下書きを作る」
-2. 下書きを確かめる →「Issueを作成」
-3. 作成された Issue の番号とリンクが表示されます
+1. 開発要求を書く（「サンプル」で架空の商店街サイトの例が入ります）→「公開してよい内容です」にチェック →「送信して Issue を作成」
+2. 整形された内容と、作成された Issue の番号とリンクが表示されます
 
-ドライランでは 3 の代わりに、Issue の本文をローカルの `outbox` フォルダ（既定は `intake/.state/outbox/`）へ書き出します。
+送信は `POST /api/submit` の 1 回で、整形と Issue 作成を続けて行います。公開可の確認、資格情報らしき文字列の検査、
+同じ要求を二重に Issue にしない仕組みは、下書きの経路と同じものを通ります。作成された Issue は、常駐の
+[`factory/`](../factory/README.md) が見つけて実装へ進めます。
+
+先に内容を確かめたいときは「先に下書きを確かめる」→ 下書きを見て「Issueを作成」（従来の 2 段階。`/api/format` と `/api/issues`）。
+
+ドライランでは Issue の作成の代わりに、本文をローカルの `outbox` フォルダ（既定は `intake/.state/outbox/`）へ書き出します。
 
 ### サーバ側の設定（環境変数）
 

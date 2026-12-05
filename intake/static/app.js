@@ -16,11 +16,13 @@
   };
   const setError = (msg) => { $("error").textContent = msg || ""; show($("error"), !!msg); };
 
-  // 主色のボタンは常に1つ: 下書きが無ければ「下書きを作る」、あれば「Issueを作成」。
+  // 主色のボタンは常に1つ: 下書きが無ければ「送信して Issue を作成」、あれば「Issueを作成」。
   function sync() {
     const hasDraft = !!requestId;
-    $("format").disabled = busy || !$("public_ok").checked || !$("text").value.trim();
-    $("format").classList.toggle("primary", !hasDraft);
+    const blocked = busy || !$("public_ok").checked || !$("text").value.trim();
+    $("submit").disabled = blocked;
+    $("submit").classList.toggle("primary", !hasDraft);
+    $("format").disabled = blocked;
     $("create").classList.toggle("primary", hasDraft && !created);
     $("create").disabled = busy || !$("public_ok").checked;   // チェックを外したら作成できない
     show($("create").parentElement, !created);
@@ -67,7 +69,7 @@
     fill($("p_spec"), data.sections.spec);
     fill($("p_done"), data.sections.done);
     sync();
-    if (data.issue) return showResult(data, true);
+    if (data.issue) return showResult(data, data.duplicate);
     $("p_title").focus();
     $("preview").scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -89,6 +91,10 @@
     requestId = null; created = false; setError(""); sync();
   });
   $("public_ok").addEventListener("change", sync);
+  // 通常運転: 1 回の送信で整形から Issue 作成まで進む。作成済みなので、待つ間に入力が変わっていても結果は出す。
+  $("submit").addEventListener("click", () => run("整形して Issue を作成中…", async () => {
+    showDraft(await post("/api/submit", { text: $("text").value, public_ok: $("public_ok").checked }));
+  }));
   $("format").addEventListener("click", () => run("整形中…", async () => {
     const text = $("text").value;
     const data = await post("/api/format", { text, public_ok: $("public_ok").checked });
