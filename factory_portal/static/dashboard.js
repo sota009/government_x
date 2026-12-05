@@ -24,6 +24,8 @@
   const SPEC_HEADINGS = ["達成したいこと", "仕様・制約", "完了条件"];
   const CI_CHECK = "factory-ci";
   const ACTIONS_APP = "github-actions";
+  const ACTIONS_NAME = "GitHub Actions";
+  const DETAIL_PATH = "/dashboard/detail/";
   const CI_CHILDREN = ["ci-static", "ci-unit", "ci-e2e", "ci-site"]; // jobs of pr-checks.yml that factory-ci waits for
   const BASE_BRANCH = "main";
   // Names in .github/workflows/release.yml (factory_portal/tests check that they still match).
@@ -205,6 +207,7 @@
         return raw.check_runs.filter((run) => run && Number.isInteger(run.id)).map((run) => ({
           id: run.id, name: text(run.name, 120), status: text(run.status, 30), conclusion: text(run.conclusion, 30),
           app: text(run.app && run.app.slug, 60), url: url(run.html_url),
+          at: text(run.completed_at || run.started_at, 30),
         }));
       },
       deployment(raw) {
@@ -229,6 +232,7 @@
         return raw.jobs.map((job) => ({
           name: text(job && job.name, 120), status: text(job && job.status, 30),
           conclusion: text(job && job.conclusion, 30), url: url(job && job.html_url),
+          at: text(job && (job.completed_at || job.started_at), 30),
           steps: (Array.isArray(job && job.steps) ? job.steps : []).map((step) => ({
             name: text(step && step.name, 200), conclusion: text(step && step.conclusion, 30),
           })),
@@ -558,12 +562,12 @@
       const children = checks.filter((run) => run.app === ACTIONS_APP && CI_CHILDREN.includes(run.name))
         .sort((a, b) => b.id - a.id);
       const active = children.find((run) => run.status !== "completed") || children[0];
-      return active ? { state: "children", url: active.url, names: [...new Set(children.map((run) => run.name))].sort() }
+      return active ? { state: "children", url: active.url, at: active.at || "", names: [...new Set(children.map((run) => run.name))].sort() }
         : { state: "none", url: "" };
     }
-    if (gate.status !== "completed") return { state: "running", url: gate.url };
-    if (gate.conclusion === "success") return { state: "pass", url: gate.url };
-    if (gate.conclusion === "failure" || gate.conclusion === "timed_out") return { state: "fail", url: gate.url };
+    if (gate.status !== "completed") return { state: "running", url: gate.url, at: gate.at || "" };
+    if (gate.conclusion === "success") return { state: "pass", url: gate.url, at: gate.at || "" };
+    if (gate.conclusion === "failure" || gate.conclusion === "timed_out") return { state: "fail", url: gate.url, at: gate.at || "" };
     return { state: "inconclusive", url: gate.url, conclusion: gate.conclusion };
   }
 
@@ -668,7 +672,8 @@
     }
 
     const have = (res) => Boolean(res && res.data);
-    const stage = (id, state, detail, evidence, sources) => {
+    // who/when: the account and the time GitHub records for the evidence ("" when there is none yet).
+    const stage = (id, state, detail, evidence, sources, who, when) => {
       const used = (sources || []).filter(Boolean);
       const failed = used.find((res) => res.error && !res.data);
       const stale = used.filter((res) => res.stale);
@@ -677,6 +682,7 @@
         evidence: (evidence || []).filter((e) => e && e.url),
         stale: stale.length > 0, checkedAt: stale.length ? Math.min(...stale.map((res) => res.at)) : 0,
         error: failureText((failed || stale[0] || {}).error),
+        actor: who || "", when: when || "",
       });
     };
     const link = (label, url) => ({ label, url });
@@ -685,26 +691,26 @@
     const spec = issue.spec;
 
     // 受付
-    stage("intake", "done", `${issue.user} が Issue #${n} を作成しました。`, [link(`Issue #${n}`, view.issue.url)], [issueRes]);
+    stage("intake", "done", `${issue.user} が Issue #${n} を作成しました。`, [link(`Issue #${n}`, view.issue.url)], [issueRes], issue.user, issue.createdAt);
 
     // 仕様化
     let specDone = false;
     if (spec.form) {
       const parked = own.filter((c) => c.kind === "form-parked").pop();
-      if (parked) stage("spec", "failed", "仕様化できなかったため、自動処理が止まっています。", [link("停止の記録", parked.url)], [issueRes, comments]);
+      if (parked) stage("spec", "failed", "仕様化できなかったため、自動処理が止まっています。", [link("停止の記録", parked.url)], [issueRes, comments], operator, parked.at);
       else if (!have(comments)) stage("spec", "unavailable", "Issue のコメントを取得できないため、仕様化の記録を確認できません。", [], [comments]);
       else stage("spec", "waiting", "本文はフォームで送信されたままです。仕様化の記録はまだありません。", [], [issueRes, comments]);
     } else if (issue.labels.includes(FORM_LABEL)) {
       const accepted = own.filter((c) => c.kind === "accepted");
       const match = accepted.find((c) => spec.requestId && c.requestId === spec.requestId && spec.digest && c.spec === spec.digest);
       specDone = Boolean(match) && spec.headings;
-      if (specDone) stage("spec", "done", `${operator} が受付を記録し、その記録と現在の本文の指紋（${spec.digest}）が一致しています。`, [link("受付の記録", match.url)], [issueRes, comments]);
+      if (specDone) stage("spec", "done", `${operator} が受付を記録し、その記録と現在の本文の指紋（${spec.digest}）が一致しています。`, [link("受付の記録", match.url)], [issueRes, comments], operator, match.at);
       else if (!have(comments)) stage("spec", "unavailable", "Issue のコメントを取得できないため、受付の記録を確認できません。", [], [comments]);
       else if (accepted.length) stage("spec", "unknown", "受付の記録はありますが、現在の本文と一致しません（記録のあとで本文が変わっています）。", [link("受付の記録", accepted[accepted.length - 1].url)], [issueRes, comments]);
       else stage("spec", "unknown", "本文はフォームの形ではありませんが、受付の記録コメントがありません。", [], [issueRes, comments]);
     } else {
       specDone = issue.user === operator && spec.headings && (Boolean(spec.requestId) || spec.incident);
-      if (specDone) stage("spec", "done", `${operator} が作成した仕様の Issue です（受付の目印と「達成したいこと」「仕様・制約」「完了条件」があります）。`, [link(`Issue #${n}`, view.issue.url)], [issueRes]);
+      if (specDone) stage("spec", "done", `${operator} が作成した仕様の Issue です（受付の目印と「達成したいこと」「仕様・制約」「完了条件」があります）。`, [link(`Issue #${n}`, view.issue.url)], [issueRes], operator, issue.createdAt);
       else stage("spec", "unknown", "仕様として確認できる記録がありません。", [], [issueRes]);
     }
 
@@ -713,16 +719,16 @@
     const pr = have(pulls) ? choosePull(pulls.data) : null;
     const prLink = pr ? link(`PR #${pr.number}`, pr.url || `${root}/pull/${pr.number}`) : null;
     if (!have(pulls)) stage("pr", "unavailable", "実装PRの一覧を取得できません。", [], [pulls]);
-    else if (pr && pr.mergedAt) stage("pr", "done", `PR #${pr.number} が作成され、マージ済みです。`, [prLink], [pulls]);
-    else if (pr && pr.state === "open") stage("pr", "done", `PR #${pr.number} が作成されています（最新コミット ${short(pr.head)}${pr.draft ? "、ドラフト" : ""}）。`, [prLink], [pulls]);
-    else if (pr) stage("pr", "failed", `PR #${pr.number} はマージされずに閉じられました。`, [prLink], [pulls]);
+    else if (pr && pr.mergedAt) stage("pr", "done", `PR #${pr.number} が作成され、マージ済みです。`, [prLink], [pulls], pr.user, pr.createdAt);
+    else if (pr && pr.state === "open") stage("pr", "done", `PR #${pr.number} が作成されています（最新コミット ${short(pr.head)}${pr.draft ? "、ドラフト" : ""}）。`, [prLink], [pulls], pr.user, pr.createdAt);
+    else if (pr) stage("pr", "failed", `PR #${pr.number} はマージされずに閉じられました。`, [prLink], [pulls], pr.user, pr.updatedAt);
     else {
       const last = own.filter((c) => ["started", "runner-failed", "runner-parked", "gate-retry"].includes(c.kind)).pop();
-      if (last && last.kind === "gate-retry") stage("pr", "waiting", "前回はローカル検査で止まりました。検査が更新されたため、実装のやり直しを待っています。", [link("やり直しの記録", last.url)], [pulls, comments]);
-      else if (last && last.kind === "started") stage("pr", "running", `runner が着手しました（ブランチ factory/issue-${n}）。PR はまだありません。`, [link("着手の記録", last.url)], [pulls, comments]);
+      if (last && last.kind === "gate-retry") stage("pr", "waiting", "前回はローカル検査で止まりました。検査が更新されたため、実装のやり直しを待っています。", [link("やり直しの記録", last.url)], [pulls, comments], operator, last.at);
+      else if (last && last.kind === "started") stage("pr", "running", `runner が着手しました（ブランチ factory/issue-${n}）。PR はまだありません。`, [link("着手の記録", last.url)], [pulls, comments], operator, last.at);
       else if (last) stage("pr", "failed", last.kind === "runner-parked"
         ? `実装に繰り返し失敗したため、自動処理が止まっています。${last.gate ? "ローカル検査で止まったので、検査が更新されると 1 度やり直します。" : ""}`
-        : "runner は PR を作成できませんでした。", [link("失敗の記録", last.url)], [pulls, comments]);
+        : "runner は PR を作成できませんでした。", [link("失敗の記録", last.url)], [pulls, comments], operator, last.at);
       else stage("pr", "waiting", `ブランチ factory/issue-${n} の PR はまだありません。`, [], [pulls, comments]);
     }
 
@@ -746,16 +752,22 @@
             : ci.state === "running" || ci.state === "children" ? "running" : ci.state === "inconclusive" ? "unknown" : "waiting";
       stage("review", state, `PR #${pr.number} の最新コミット ${short(pr.head)} に対して、CI（${CI_CHECK}）: ${ciText}、独立レビュー: ${reviewText}。`,
         [link(ci.state === "children" ? "GitHub Actions の検査" : `CI（${CI_CHECK}）`, ci.url), verdict ? link("レビューの判定", verdict.url) : null],
-        [pulls, checks, snap.prComments, snap.reviews]);
+        [pulls, checks, snap.prComments, snap.reviews], verdict ? verdict.user : "", verdict ? verdict.at : ci.at);
+      // The two halves of this stage, each with its own account and time.
+      view.review = {
+        pr: pr.number, head: pr.head, ci: ci.state, ciText, ciUrl: ci.url || "", ciAt: ci.at || "",
+        verdict: review, verdictText: reviewText, verdictUrl: verdict ? verdict.url : "", verdictAt: verdict ? verdict.at : "",
+        reviewer: verdict ? verdict.user : "",
+      };
     }
 
     // マージ
     const merged = Boolean(pr && pr.mergedAt && pr.mergeSha && pr.base === BASE_BRANCH);
     if (!pr) stage("merge", upstream, noPr, [], []);
-    else if (merged) stage("merge", "done", `PR #${pr.number} は ${BASE_BRANCH} にマージされました（マージコミット ${short(pr.mergeSha)}）。`, [link(`コミット ${short(pr.mergeSha)}`, `${root}/commit/${pr.mergeSha}`)], [pulls]);
+    else if (merged) stage("merge", "done", `PR #${pr.number} は ${BASE_BRANCH} にマージされました（マージコミット ${short(pr.mergeSha)}）。`, [link(`コミット ${short(pr.mergeSha)}`, `${root}/commit/${pr.mergeSha}`)], [pulls], "", pr.mergedAt);
     else if (pr.state === "open") stage("merge", "waiting", `PR #${pr.number} はまだマージされていません。`, [prLink], [pulls]);
     else if (pr.mergedAt) stage("merge", "unknown", `PR #${pr.number} のマージ先またはマージコミットを確認できません。`, [prLink], [pulls]);
-    else stage("merge", "failed", `PR #${pr.number} はマージされずに閉じられました。`, [prLink], [pulls]);
+    else stage("merge", "failed", `PR #${pr.number} はマージされずに閉じられました。`, [prLink], [pulls], "", pr.updatedAt);
 
     // 開発検証・本番検証
     for (const id of ["dev", "production"]) {
@@ -774,15 +786,16 @@
       const where = found.run ? `release の実行 ${found.run.id}（コミット ${short(found.sha)}）` : "";
       const batch = found.sha && found.sha !== pr.mergeSha
         ? `このコミットがマージコミット ${short(pr.mergeSha)} を含むことを比較で確認しています。` : "";
+      const when = found.job ? found.job.at : "";
       const evidence = found.job ? [link(`${id === "dev" ? RELEASE.devJob : RELEASE.productionJob} ジョブ`, found.job.url),
         batch ? link("コミットの比較", `${root}/compare/${pr.mergeSha}...${found.sha}`) : null] : [];
       if (found.state === "done") {
         // A finished job of a finished run does not change any more: an unreadable list of newer deployments
         // takes nothing away from it.
-        stage(id, "done", `${where}で、${env}の${id === "dev" ? "配備と検証" : "配備"}が成功しました。${batch}`, evidence, []);
+        stage(id, "done", `${where}で、${env}の${id === "dev" ? "配備と検証" : "配備"}が成功しました。${batch}`, evidence, [], ACTIONS_NAME, when);
         if (id === "production") view.final = true;
-      } else if (found.state === "failed") stage(id, "failed", `${where}で、${env}のジョブが失敗しました。`, evidence, sources);
-      else if (found.state === "running") stage(id, "running", `${where}で、${env}のジョブが実行中です。`, evidence, sources);
+      } else if (found.state === "failed") stage(id, "failed", `${where}で、${env}のジョブが失敗しました。`, evidence, sources, ACTIONS_NAME, when);
+      else if (found.state === "running") stage(id, "running", `${where}で、${env}のジョブが実行中です。`, evidence, sources, ACTIONS_NAME, when);
       else if (found.state === "waiting") stage(id, "waiting", `${where}で、${env}のジョブが開始の承認を待っています。`, evidence, sources);
       else if (found.state === "unknown") stage(id, "unknown", `${where}の${env}のジョブは、成功を確認できる結果ではありません（${found.job.conclusion || "不明"}）。`, evidence, sources);
       else if (found.incomplete) stage(id, "unavailable", "マージ後の release の実行を一部取得できないため、判定できません。", [], [rel.deployments]);
@@ -862,6 +875,7 @@
     const operator = config.operator;
     const app = doc.getElementById("app");
     const heading = doc.getElementById("title");
+    if (!app || !heading) return undefined; // another page (the monitor) uses this file as its collector only
     const storage = env.storage;
 
     function el(tag, attrs, children) {
@@ -905,7 +919,7 @@
         storage.setItem(key, JSON.stringify(value));
       } catch (error) { /* storage is optional */ }
     };
-    const numberForm = () => el("form", { action: "/dashboard/", class: "open-by-number" }, [
+    const numberForm = () => el("form", { action: DETAIL_PATH, class: "open-by-number" }, [
       el("label", { for: "issueNumber", text: "Issue 番号で開く" }),
       el("input", { id: "issueNumber", name: "issue", type: "number", min: "1", max: "9999999", required: true, inputmode: "numeric" }),
       el("button", { type: "submit", text: "開く" }),
@@ -943,7 +957,7 @@
       if (problem) parts.push(el("p", { class: "notice", role: "alert", text: problem }));
       if (items && items.length) {
         parts.push(el("ul", { class: "requests" }, items.map((item) => el("li", {}, [
-          el("a", { href: `/dashboard/?issue=${item.number}`, text: `#${item.number} ${item.title}` }),
+          el("a", { href: `${DETAIL_PATH}?issue=${item.number}`, text: `#${item.number} ${item.title}` }),
           el("span", { class: "meta", text: `${item.state === "open" ? "進行中または未着手" : "クローズ済み"}・${day(item.createdAt)}` }),
         ]))));
       } else if (items) parts.push(el("p", { class: "state", text: `${APP_LABEL} の Issue はまだありません。` }));
@@ -992,7 +1006,7 @@
       const title = view.issue ? view.issue.title || `Issue #${view.issueNumber}` : `Issue #${view.issueNumber}`;
       heading.textContent = title;
       doc.title = `#${view.issueNumber} ${title}`;
-      const parts = [el("p", { class: "back" }, [el("a", { href: "/dashboard/", text: "← 要求の一覧" })])];
+      const parts = [el("p", { class: "back" }, [el("a", { href: DETAIL_PATH, text: "← 要求の一覧" })])];
       if (view.issue) {
         parts.push(el("p", { class: "meta" }, [
           doc.createTextNode(`Issue #${view.issueNumber}・${view.issue.user}・${day(view.issue.createdAt)}・${view.issue.state === "open" ? "オープン" : "クローズ済み"}・`),
@@ -1093,7 +1107,7 @@
 
   const api = {
     STAGES, STATE_LABEL, RELEASE, ARTIFACTS, CI_CHECK, CI_CHILDREN, createTracker, derive, nextDelay, specText, parseIssueParam,
-    readSnapshot, readSnapshotIndex, start,
+    readSnapshot, readSnapshotIndex, start, failureText, digest: sha256Prefix, ACTIONS_NAME, DETAIL_PATH,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof window !== "undefined" && typeof document !== "undefined") {

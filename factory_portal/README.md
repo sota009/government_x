@@ -6,7 +6,8 @@
 | パス | 内容 |
 | --- | --- |
 | `/` | 要求フォーム（必須の「アプリへの要求」1欄と送信ボタン。任意の「使う機能」は折りたたみ） |
-| `/dashboard/` | アプリ要求（`target:app` の Issue）の一覧。`/dashboard/?issue=57` はその要求の実際の進捗（共有できる URL） |
+| `/dashboard/` | ファクトリーのモニター（`gov/demo/dashboard.html` の画面そのもの）に、実際のアプリ要求（`target:app` の Issue）を表示する。`/dashboard/?issue=57` はその要求を選んだ状態（共有できる URL） |
+| `/dashboard/detail/?issue=57` | 同じ要求の根拠を文章で並べたページ（モニターの「evidence」から開く） |
 | `/demo/` | デモ。`gov/demo/dashboard.html`（記録したサンプルの再生）を「デモ」と表示した枠の中に出す |
 | `/demo/replay/` | 上の枠の中身。`gov/demo/` の HTML と、それが実行時に読む JS・データの無変更のコピー |
 
@@ -47,7 +48,30 @@ https://github.com/sota009/government_x/issues/new?template=app-request.yml&requ
   上限は 6500 文字で、未ログイン時に経由する `github.com/login?return_to=…`（URL がもう一度エンコードされる）の長さで判定します。
   目安は日本語で約 400 文字、英数字なら上限の 4000 文字まで自動入力できます。
 
-## 進捗ダッシュボード（`/dashboard/?issue=<番号>`）
+## モニター（`/dashboard/`）
+
+画面は `gov/demo/dashboard.html` です。`build.py` の `monitor_page()` が、マークアップとスタイルを変えずに
+3 点だけ手を入れて `/dashboard/index.html` にします: 埋め込みのサンプルログを空にする、`static/config.js`・
+`static/dashboard.js`・`static/monitor.js` を読み込む、目印の `<meta name="factory-dashboard-source" content="live">`
+と、読み込み前にサンプルの文言が出る箇所を隠すスタイルを足す。`gov/demo/` の JS と起動時に読む参照データは
+`/dashboard/` の下に無変更で置き、記録したログ（`*.jsonl`）は置きません。
+
+`static/monitor.js` は `gov/demo/dashboard-app.js` のあとに動き、サンプルの入力を実データに置き換えます。
+
+| 画面 | 表示するもの |
+|---|---|
+| Runs | `target:app` の Issue の一覧。選ぶと `?issue=<番号>` になる。表示中は一覧を読み直す（2 分〜、失敗時は間隔を延ばす） |
+| 上部の帯・工程 | ブランチと PR、CI（`factory-ci`）と独立レビュー、現在の位置。工程は下の 7 段階で、担当（GitHub のアカウント）と GitHub の記録時刻、根拠へのリンク |
+| Work board・Task board・Agent logs・再生 | 確認できた事実だけをイベントにしたもの。まだ起きていないこと、読めなかったことはカードにも行にもならない |
+| Deployed apps | 選んだ要求の dev / production ジョブ。Health・Incidents・Uptime は `not measured` |
+| 検査 9 項目・Compliance matrix・Citizen journey・Consent ledger | ファクトリーが計測していないので `not measured`（サンプルの値は出さない） |
+| App settings file・capabilities | 実装 PR のコミットにある `app/gov-manifest.json`・`app/service.json` と、仕様に記録された選択 |
+
+`gov/demo/` が関数や要素の名前を変えたら `tests/test_monitor.py` が失敗します（`monitor.js` の `HOOKS`）。
+コマンドパレットと「Explain」はサンプルの実行と説明文しか持たないため、この画面では出しません。
+データの読み方・段階の判定・上限時の動作は、下の `static/dashboard.js` と共通です。
+
+## 根拠のページ（`/dashboard/detail/?issue=<番号>`）と段階の判定
 
 閲覧者のブラウザが、公開リポジトリの GitHub REST API（`api.github.com`）と、コミットを指定したファイル
 （`raw.githubusercontent.com`）を **ログインなし・GET だけ**で読みます。トークン、Cloudflare の追加設定、

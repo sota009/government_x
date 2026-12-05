@@ -45,7 +45,7 @@ class BuildTest(unittest.TestCase):
             files = published(out)
         self.assertEqual(files, sorted([*build.ASSETS, *build.GENERATED]))
         for name in files:
-            self.assertRegex(name, r"^(index\.html|404\.html|static/|capabilities/catalog\.json$|dashboard/index\.html$|demo/)")
+            self.assertRegex(name, r"^(index\.html|404\.html|static/|capabilities/catalog\.json$|dashboard/|demo/)")
             self.assertRegex(name, r"\.(html|js|css|json|jsonl)$")
         for src in build.ASSETS.values():
             parts = Path(src).parts
@@ -89,12 +89,12 @@ class BuildTest(unittest.TestCase):
     def test_dashboard_is_the_live_page_and_the_replay_is_labelled_as_a_demo(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = built(tmp)
-            live = (out / "dashboard/index.html").read_text(encoding="utf-8")
+            live = (out / "dashboard/detail/index.html").read_text(encoding="utf-8")
             demo = (out / "demo/index.html").read_text(encoding="utf-8")
             form = (out / "index.html").read_text(encoding="utf-8")
             self.assertEqual((out / "static/dashboard.js").read_bytes(),
                              (ROOT / "factory_portal/static/dashboard.js").read_bytes())
-        # /dashboard/ is the page of real requests: its own script, the build's config, no sample data.
+        # /dashboard/detail/ is the plain evidence page: its own script, the build's config, no sample data.
         self.assertNotIn("{{", live)
         self.assertEqual(re.findall(r'<script src="([^"]+)"', live), ["/static/config.js", "/static/dashboard.js"])
         self.assertIn('<h1 id="title">', live)
@@ -102,7 +102,7 @@ class BuildTest(unittest.TestCase):
         self.assertIn(f"https://github.com/{build.REPO}/issues?q=is%3Aissue+label%3Atarget%3Aapp", live)
         self.assertFalse(re.findall(r"dashboard-app|demo-copy|sample-log|synthetic", live))
         self.assertEqual(re.findall(r'href="(/[^"]*)"', live),
-                         ["/static/app.css", "/static/portal.css", "/static/dashboard.css", "/", "/demo/"])
+                         ["/static/app.css", "/static/portal.css", "/static/dashboard.css", "/", "/dashboard/", "/demo/"])
         self.assertRegex(live, r'<a class="nav-link" href="/demo/">デモ[^<]*</a>')
         # The recorded replay is reachable only as a demo, and says so above the replay itself.
         self.assertIn("<title>デモ", demo)
@@ -115,6 +115,65 @@ class BuildTest(unittest.TestCase):
         self.assertRegex(form, r'<a class="nav-link" href="/dashboard/">要求の進捗[^<]*</a>')
         for page in (live, form):
             self.assertNotIn(build.DEMO, page)
+
+    def test_dashboard_is_the_factory_monitor_wired_to_real_data(self):
+        source = (ROOT / "gov/demo/dashboard.html").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = built(tmp)
+            files = published(out)
+            page = (out / "dashboard/index.html").read_text(encoding="utf-8")
+            replay = (out / build.DEMO / "index.html").read_text(encoding="utf-8")
+            others = [(out / name).read_text(encoding="utf-8") for name in files
+                      if name.endswith(".html") and name != "dashboard/index.html"]
+            for name in build._DASHBOARD_SCRIPTS:
+                self.assertEqual((out / "dashboard" / name).read_bytes(), (ROOT / "gov/demo" / name).read_bytes())
+        # The monitor of gov/demo itself: the same markup and styles, down to the byte, outside the three edits.
+        body = lambda text: text[text.index("<body>"):text.index('<script src="./demo-copy.js">')]  # noqa: E731
+        self.assertEqual(body(page), body(source))
+        styles = lambda text: text[text.index("<style>"):text.index("</style>", text.index("<style>"))]  # noqa: E731
+        self.assertGreater(len(styles(source)), 10_000)
+        self.assertEqual(styles(page), styles(source))
+        for marker in ('id="appRail"', 'id="runList"', 'id="factoryStages"', 'id="gateList"', 'id="viewNav"', 'id="pipelineRoot"'):
+            self.assertEqual(page.count(marker), 1, marker)
+        # ... with the collector and the feeding script after the monitor's own scripts, and marked as live.
+        self.assertEqual(re.findall(r'<script src="([^"]+)"', page), [
+            "./demo-copy.js", "./motion-widgets.js", "./factory-board.js", "./accountability-redact.js", "./dashboard-app.js",
+            "/static/config.js", "/static/dashboard.js", "/static/monitor.js"])
+        self.assertEqual(page.count(build.MONITOR_META), 1)
+        self.assertLess(page.index(build.MONITOR_META), page.index("</head>"))
+        self.assertNotIn("<base", page)
+        # Before static/monitor.js has replaced them, the places whose first text is the sample's are hidden;
+        # that script removes the guard only after writing its own text there.
+        self.assertEqual(page.count(build.MONITOR_GUARD), 1)
+        self.assertLess(page.index(build.MONITOR_GUARD), page.index("<style>"))
+        hidden = re.search(r'<style id="factory-live-guard">([^{]+)\{visibility:hidden\}</style>', page).group(1).split(",")
+        self.assertEqual(sorted(hidden), ["#commandPalette", "#demoDataNote", "#morphIsland", "#promoStrip", "#railSub", "#storageMeter", "#viewNav"])
+        for selector in hidden:
+            self.assertEqual(page.count(f'id="{selector[1:]}"'), 1, selector)
+        # Outside those places nothing shown before the first read carries the sample's wording
+        # (everything under #content is hidden by the page itself until its first render).
+        first = body(page)
+        first = first[:first.index('<div id="content" hidden>')]
+        first = re.sub(r'<nav class="nav-views" id="viewNav">.*?</nav>', "", first, flags=re.S)
+        for name in ("railSub", "demoDataNote"):
+            first, count = re.subn(rf'<p [^>]*id="{name}"[^>]*>[^<]*</p>', "", first)
+            self.assertEqual(count, 1, name)
+        self.assertFalse(re.findall(r">[^<>]*(?:synthetic|sample|demo|passed)[^<>]*<", first, re.I))
+        for other in others:
+            self.assertNotIn("factory-dashboard-source", other)
+            self.assertNotEqual(other, page)
+        # No recorded run can appear on it: the embedded sample log is gone and the recorded logs are not beside it.
+        self.assertIn("run_ward_office_procedures", replay)
+        self.assertIn('const EMBEDDED_LOG = "";', page)
+        self.assertFalse(re.findall(r"run_ward_office|run_once_only|task_f[0-9]", page))
+        self.assertFalse([name for name in files if name.startswith("dashboard/") and name.endswith(".jsonl")])
+        self.assertEqual([name for name in files if name.startswith("dashboard/") and name.endswith(".html")],
+                         ["dashboard/detail/index.html", "dashboard/index.html"])
+        # A monitor page this build cannot wire is an error, never a silently published sample.
+        for broken in (source.replace('<script src="./dashboard-app.js"></script>', ""), source.replace("const EMBEDDED_LOG", "const LOG"),
+                       source.replace('<meta charset="utf-8">', "")):
+            with self.assertRaises(build.BuildError):
+                build.monitor_page(broken)
 
     def test_form_page_is_wired_to_the_official_issue_form(self):
         with tempfile.TemporaryDirectory() as tmp:
