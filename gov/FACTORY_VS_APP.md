@@ -21,3 +21,13 @@
 **Operating model:** the **agency** contracts a **vendor** to build and operate the factory. **Caseworkers** use **generated apps**. When policy changes break eligibility (F6), the factory core detects (G2), fixes, and writes an accountability record; the **vendor** redacts and publishes; the **agency** receives the agency-tier view.
 
 **Rule of thumb:** the factory **runs** the pipeline and **documents** incidents; the gov pack **defines and gates** accountability; the generated app **hosts** runtime behavior and accountability artifacts.
+
+## Connecting to a core
+
+Whatever pipeline lands on `main`, wire it with three calls (see `gov/adapter/README.md`):
+
+1. **inject** — before each agent stage (`plan`, `build`, `review`, `repair`), fetch prompt text via `python3 -m gov.adapter inject --stage …` and prepend to the core’s system prompt.
+2. **check** — after build (and after repair), run `python3 -m gov.adapter check --target <app_dir>` with an optional `adapter.yaml` if manifests/logs are not at the default paths. Use `--format markdown` for automated fixer feedback.
+3. **events** — stream the same canonical JSONL event shape (`gate_result`, accountability lifecycle) from the core logger or gate runner so `gov/demo/` dashboards stay core-agnostic.
+
+The adapter normalizes foreign manifest/log layouts; gates always see the canonical view.

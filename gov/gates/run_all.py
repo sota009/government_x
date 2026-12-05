@@ -29,6 +29,7 @@ PROFILE_TO_CLI = {
     "G6": "g6_reuse_provenance",
     "G7": "g7_purpose_limitation",
     "G8": "g8_agent_interface",
+    "G9": "g9_accountability",
 }
 
 DEFAULT_ORDER = ["G1", "G2", "G3", "G4", "G6", "G7", "G8"]

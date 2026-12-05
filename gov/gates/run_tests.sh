@@ -105,6 +105,8 @@ fi
 
 python3 check_reuse_integration.py || failures=$((failures + 1))
 
+bash ../adapter/run_tests.sh || failures=$((failures + 1))
+
 echo
 if [[ $failures == 0 ]]; then
   echo "ALL CHECKS PASSED"
