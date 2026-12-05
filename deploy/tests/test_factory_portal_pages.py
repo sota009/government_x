@@ -690,15 +690,29 @@ class BuildTest(Portal):
         refused = ["https://collector.example.net/demo/replay/", "//collector.example.net/", "http://portal.invalid/",
                    "https://portal.invalid:8443/", "https://user@portal.invalid/", "https://portal.invalid.example.net/",
                    "/\\collector.example.net/", "\\\\collector.example.net/", "/\t/collector.example.net/",
-                   "javascript:void(0)", "data:text/html,x", "file:///etc/", "https://[::1"]
+                   "javascript:void(0)", "data:text/html,x", "file:///etc/", "https://[::1",
+                   # Read as a path by urllib, as another host by a browser.
+                   "///collector.example.net/", "https:///collector.example.net/", "https:/collector.example.net/",
+                   "https:collector.example.net/", "/demo/replay/?x=//collector.example.net/", "/demo/\x0breplay/",
+                   "\u00a0/demo/replay/", "////collector.example.net/"]
         for base in refused:
-            cases[f"<base href> must stay on the site itself, not {base!r}"] = {
+            cases[f"<base href> must be a path on the site itself, not {base!r}"] = {
                 **files, "dashboard/index.html": based.replace("/demo/replay/", base, 1)}
         self.assertEqual(len(cases), 4 + len(refused))
         for number, (message, changed) in enumerate(cases.items()):
             with self.subTest(message), self.assertRaisesRegex(rl.GuardError, re.escape(message)) as caught:
                 self.build({k: v for k, v in changed.items() if v is not None}, name=f"base{number}")
             self.assertNotIsInstance(caught.exception, fp.NotReady)
+        # A reference a browser would take to another host never counts as a file of the build,
+        # even if the build has a file where urllib would look for it.
+        for reference in ("///collector.example.net/static/dashboard.js", "https:///x.example.net/static/dashboard.js",
+                          "/\\collector.example.net/static/dashboard.js", "\\\\x.example.net/static/dashboard.js",
+                          "/\t/collector.example.net/static/dashboard.js", "https:/static/dashboard.js"):
+            with self.subTest(reference=reference), self.assertRaisesRegex(fp.NotReady, "does not load /static/"):
+                self.build({**SITE, "dashboard/index.html": MONITOR.replace("/static/dashboard.js", reference),
+                            "collector.example.net/static/dashboard.js": "", "x.example.net/static/dashboard.js": ""},
+                           name=f"ref{len(list(self.tmp.iterdir()))}")
+        self.assertEqual(fp.own_path("dashboard/index.html", " /demo/replay/\n", "\tapp.js "), "/demo/replay/app.js")
         # An empty or same-page base changes nothing, and the form's link to /dashboard/ follows a base too.
         self.build({**SITE, "dashboard/index.html": MONITOR.replace(SHELL, '<base href="">' + SHELL)}, name="empty")
         form = SITE["index.html"].replace('href="/dashboard/"', 'href="dashboard/"')
@@ -714,7 +728,7 @@ class BuildTest(Portal):
         (handmade / fp.VERSION_FILE).write_text(
             json.dumps({"sha": SHA1, "build": fp.build_digest(handmade, listed)}) + "\n", encoding="utf-8")
         self.cloud = Cloud()
-        with self.assertRaisesRegex(rl.GuardError, "must stay on the site itself"):
+        with self.assertRaisesRegex(rl.GuardError, "must be a path on the site itself"):
             self.deploy(fp.DEV, handmade, {"sha": SHA1, "digest": rl.tree_digest(handmade)})
         self.assertEqual((self.cloud.uploads, self.cloud.requests), ([], []))
 
