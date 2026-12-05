@@ -425,8 +425,30 @@ class UiProbeTest(Case):
                      "\"operated\":[\"click:button\"],\"errors\":[]}'></html>\nDOM\n")
         os.chmod(working, 0o755)
         self.assertEqual(gov_output_ui.run_any(app, [broken, working])[0], [])
-        with self.assertRaises(gov_output_ui.BrowserUnavailable):
+        with self.assertRaises(gov_output_ui.BrowserUnavailable) as none:
             gov_output_ui.run_any(app, [])
+        self.assertIn("playwright", str(none.exception))  # says how to supply one
+        self.assertEqual([bool(why) for _, why in gov_output_ui.doctor([broken, working])], [True, False])
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(gov_output_ui.main(["--doctor", "--browser", broken]), 2)
+            self.assertEqual(gov_output_ui.main(["--doctor", "--browser", working]), 0)
+        self.assertIn("NG   " + broken, out.getvalue())
+        self.assertIn("OK   " + working, out.getvalue())
+        self.assertIn("GOV_OUTPUT_UI_BROWSER", err.getvalue())
+
+    def test_the_operators_browser_reaches_the_gate_and_the_service_but_no_token_does(self):
+        # the gate's child and the installed service run with a clean HOME: the browser is bound by this one variable
+        from ci import gate
+        from factory import service
+        chosen = os.path.join(self.tmp, "chrome-headless-shell")
+        with open(chosen, "w", encoding="utf-8") as fh:
+            fh.write("#!/bin/sh\n")
+        os.chmod(chosen, 0o755)
+        env = gate.child_env(self.tmp, {gov_output_ui.BROWSER_ENV: chosen, "PATH": self.tmp, "GH_TOKEN": "x", "HOME": "/elsewhere"})
+        self.assertEqual(env[gov_output_ui.BROWSER_ENV], chosen)
+        self.assertNotIn("GH_TOKEN", env)
+        self.assertEqual(gov_output_ui.find_browsers(environ=env, home=pathlib.Path(env["HOME"])), [chosen])
+        self.assertIn(gov_output_ui.BROWSER_ENV, service.ENV_COPY)
 
     def test_no_browser_is_not_a_pass(self):
         self.assertIsNone(gov_output_ui.find_browser(environ={"PATH": self.tmp}, home=pathlib.Path(self.tmp)))

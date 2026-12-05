@@ -46,7 +46,10 @@ FULL_TIMEOUT = 1800
 REQUIRED_CHECKS = [name for name, _ in CHECKS.values()]
 # Set only by this module for its child process; it can make a nested gate fail, never pass.
 _DEPTH_ENV = "FACTORY_GATE_ACTIVE"
-_ENV_PASS = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "TERM")
+_ENV_PASS = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "TERM",
+             # The operator's choice of browser for runner/gov_output_ui.py: a path, not a credential. The child's HOME
+             # is empty, so a browser in the user's cache is only reachable through this.
+             "GOV_OUTPUT_UI_BROWSER")
 
 
 @dataclass

@@ -1,6 +1,7 @@
 """Open a generated app in a real browser, operate it once, and see that a result appears.
 
     python3 -m runner.gov_output_ui --app app [--browser /path/to/chromium] [--required]
+    python3 -m runner.gov_output_ui --doctor       # which browser was found, and does it start
 
 The static rules of runner/gov_output.py say that the screen has a control and
 an empty result region. Only a browser can tell that using the control fills
@@ -59,6 +60,21 @@ _BROWSER_NAMES = ("google-chrome-stable", "google-chrome", "chromium", "chromium
 _CACHES = ("Library/Caches/ms-playwright", ".cache/ms-playwright")  # below the home directory
 TIMEOUT_SECONDS = 60
 DEAD_PROXY = "127.0.0.1:9"  # the discard port: nothing listens, so every proxied connection is refused
+
+
+# How to get a browser this check supports, shown whenever none could be used. chrome-headless-shell needs no
+# display, so it also runs in a background service or an SSH session where the desktop Chrome app cannot.
+SUPPLY_HINT = (
+    "用意のしかた: `npx --yes playwright@1.65.2 install chromium-headless-shell`（利用者のキャッシュに入り、自動で見つかります）。"
+    f"または chrome-headless-shell / Chrome の実行ファイルを環境変数 {BROWSER_ENV} か --browser に指定します。"
+    "確認: `python3 -m runner.gov_output_ui --doctor`"
+)
+CANARY = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>canary</title></head><body>
+<button type="button" id="b" __ACTION__>go</button><p id="r" role="status" __RESULT__></p>
+<script>document.getElementById("b").addEventListener("click", function () { document.getElementById("r").textContent = "ok"; });</script>
+</body></html>
+""".replace("__ACTION__", ATTR_ACTION).replace("__RESULT__", ATTR_RESULT)
 
 
 class BrowserUnavailable(RuntimeError):
@@ -209,7 +225,7 @@ def run_any(app_dir: str | os.PathLike[str], browsers: list[str]) -> tuple[list[
             return run(app_dir, browser)
         except BrowserUnavailable as error:
             failures.append(str(error))
-    raise BrowserUnavailable("; ".join(failures) or "Chromium が見つかりません")
+    raise BrowserUnavailable(("; ".join(failures) or "Chromium が見つかりません") + "。" + SUPPLY_HINT)
 
 
 def run(app_dir: str | os.PathLike[str], browser: str) -> tuple[list[str], dict[str, Any] | None]:
@@ -220,6 +236,24 @@ def run(app_dir: str | os.PathLike[str], browser: str) -> tuple[list[str], dict[
     blocked = static_problems(source)
     if blocked:
         return ["静的な検査に合格していないため、ブラウザでは実行しません", *blocked[:10]], None
+    return _operate(source, browser)
+
+
+def doctor(browsers: list[str]) -> list[tuple[str, str]]:
+    """(browser, "" when it works else why not) for each: every one opens this module's own one-button page."""
+    out = []
+    with tempfile.TemporaryDirectory(prefix="gov-output-ui-canary-") as tmp:
+        (Path(tmp) / SCREEN_FILE).write_text(CANARY, encoding="utf-8")
+        for browser in browsers:
+            try:
+                problems, _ = _operate(Path(tmp), browser)
+                out.append((browser, "; ".join(problems)))
+            except BrowserUnavailable as error:
+                out.append((browser, str(error)))
+    return out
+
+
+def _operate(source: Path, browser: str) -> tuple[list[str], dict[str, Any] | None]:
     with tempfile.TemporaryDirectory(prefix="gov-output-ui-") as tmp:
         copy = Path(tmp) / "app"
         shutil.copytree(source, copy, symlinks=False, ignore_dangling_symlinks=True)
@@ -246,7 +280,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--app", default="app", help="確かめる app ディレクトリ")
     parser.add_argument("--browser", default="", help=f"Chromium の実行ファイル（既定: ${BROWSER_ENV}、PATH、Playwright のキャッシュ）")
     parser.add_argument("--required", action="store_true", help="検査の関門として使う: 未実行（ブラウザがない・起動しない）を失敗にする")
+    parser.add_argument("--doctor", action="store_true", help="見つかったブラウザが使えるかを、内蔵の 1 ボタンの画面で確かめる（app は開かない）")
     args = parser.parse_args(argv)
+    if args.doctor:
+        results = doctor(find_browsers(args.browser))
+        for browser, why in results:
+            print(("OK   " if not why else "NG   ") + browser + (f": {why}" if why else ""))
+        usable = any(not why for _, why in results)
+        if not usable:
+            print("使えるブラウザがありません。" + SUPPLY_HINT, file=sys.stderr)
+        return 0 if usable else 2
 
     def report(status: str, problems: list[str], probe: dict[str, Any] | None = None) -> None:
         print(json.dumps({"app": args.app, "status": status, "problems": problems, "probe": probe}, ensure_ascii=False, indent=1))

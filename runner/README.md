@@ -205,11 +205,32 @@ python3 -m runner check --app app --json   # 機械が読む形（終了コー�
 これらはファイルを読むだけで、生成されたコードを実行しません。操作して結果が出ることは、ブラウザで確かめます。
 
 ```bash
-python3 -m runner.gov_output_ui --app app      # 終了コード 0: 合格 / 1: 不合格 / 2: 未実行（Chromium がない。合格ではない）
+python3 -m runner.gov_output_ui --app app              # 0: 合格（または行政機能の宣言なし） / 1: 不合格 / 2: 未実行（合格ではない）
+python3 -m runner.gov_output_ui --app app --required   # 検査の関門として使う形: 未実行も 1（失敗）
+python3 -m runner.gov_output_ui --doctor               # 見つかったブラウザと、それが起動するか
 ```
 
-`app/` の一時的な写しを、名前解決を止めたヘッドレスの Chromium で開き、`data-gov-action` の要素を 1 回ずつ操作して、空だった `data-gov-result` に文言が出ることを確かめます。
-生成された JavaScript を実行するので、ローカル固定テストに合格した `app/` にだけ使ってください。
+`app/gov-manifest.json` が機能を 1 つも挙げていない（またはファイルがない）`app/` には操作する画面がないので、何も実行せず 0 で終わります。
+挙げているときは、ローカル固定テストと上の静的な検査に合格した `app/` だけを、一時的な写しとしてヘッドレスの Chromium で開きます。
+`data-gov-action` の要素を 1 回ずつ操作し、空だった `data-gov-result` に文言が出て、スクリプトのエラーがないことを確かめます。
+
+生成された JavaScript を実行します。ブラウザ自身のサンドボックスは有効のまま（`--no-sandbox` は使いません）、名前解決を止め、
+すべての接続（ループバックを含む）を待ち受けのないプロキシへ向け、WebRTC の直接の通信を止めます。環境変数は `PATH` と一時的な `HOME` だけで、トークンは渡りません。
+これはブラウザの設定による防御で、OS のサンドボックスではありません。秘密を持たない CI のジョブで実行してください。
+
+ブラウザは Python の依存ではなく、実行する環境が用意します。自動ではダウンロードしません。
+
+| 環境 | 使うブラウザ |
+|---|---|
+| GitHub Actions（`ubuntu-24.04`） | イメージに入っている Google Chrome（`google-chrome`）。追加の手順は不要 |
+| 手元の macOS / Linux、常駐のファクトリー | `chrome-headless-shell`。画面のないセッション（launchd、SSH）でも動く。`npx --yes playwright@1.65.2 install chromium-headless-shell` で利用者のキャッシュに入り、自動で見つかる |
+
+- 探す順は、`--browser` か環境変数 `GOV_OUTPUT_UI_BROWSER`（指定があればそれだけを使い、ほかで代用しない）、`PATH` の `google-chrome-stable` / `google-chrome` / `chromium` / `chromium-browser` / `chrome-headless-shell`、Playwright のキャッシュ。
+  見つかったものを順に試し、起動できなかったブラウザは、そのブラウザ自身のエラー行を添えて報告します。
+- Ubuntu 23.10 以降では、AppArmor の設定がある場所に入った Chrome だけがサンドボックスを作れます。別の場所に展開した Chromium は `No usable sandbox!` で止まるので、パッケージ版を先に試します。
+- macOS のデスクトップ版 Chrome は、画面のないセッションでは起動に失敗します（`CVDisplayLink...`）。そこでは `chrome-headless-shell` を使います。
+- `ci.gate` が候補を検査する子プロセスと、`python3 -m factory install` で登録した常駐サービスは、`HOME` が空か別の場所になります。そこでは `GOV_OUTPUT_UI_BROWSER` に実行ファイルのパスを指定します（この変数だけは引き継がれます。トークンは引き継がれません）。
+- 単体テスト（`runner/tests/test_gov_output.py`）は、ブラウザが見つかれば 2 件の要求の画面を実際に操作します。見つかったのに起動できないときは失敗です。1 つも見つからない端末では skip になり、合格としては数えません。
 
 ## 実演（GitHub に接続しない）
 
