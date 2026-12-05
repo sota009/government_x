@@ -1238,8 +1238,9 @@ class WorkflowTest(unittest.TestCase):
 
     def test_one_deploy_workflow_only(self):
         self.assertFalse((self.workflows / "deploy-demo.yml").exists())
-        deploying = [p.name for p in self.workflows.glob("*.y*ml") if "CLOUDFLARE_API_TOKEN" in p.read_text()]
-        self.assertEqual(deploying, ["release.yml"])
+        deploying = sorted(p.name for p in self.workflows.glob("*.y*ml") if "CLOUDFLARE_API_TOKEN" in p.read_text())
+        # factory-portal.yml deploys the factory portal to its own projects (test_factory_portal_pages.py).
+        self.assertEqual(deploying, ["factory-portal.yml", "release.yml"])
         self.assertIn("group: release\n  cancel-in-progress: false", self.head)
 
     def test_triggers_are_main_ci_schedule_and_an_input_free_manual_run(self):

@@ -1,0 +1,284 @@
+name: factory-portal
+
+# The factory portal (request form at /, monitoring at /dashboard/) on its own
+# two Cloudflare Pages projects. Setup and operation: deploy/factory_portal_pages.md
+#
+# It is separate from the application release (release.yml): its own GitHub
+# Environments (factory-dev, factory-production), its own Pages projects, its
+# own concurrency group and artifacts. It never becomes the base or the target
+# of an application release, which only reads the "production" environment.
+#
+# No person starts a deployment. After every successful CI run on main (and on
+# a schedule, which retries and picks up settings that were added later):
+#
+#   settings of both Environments are checked -> the portal is built once ->
+#   factory-dev serves it and every file is compared with the built bytes ->
+#   the same artifact goes to factory-production and is compared again.
+#
+# Until both Environments are set up, runs end green in "waiting" state
+# without touching Cloudflare. "Run workflow" does the same on demand.
+
+on:
+  workflow_run:
+    workflows: [pr-checks]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+# One run at a time: an Environment is never replaced while it is compared.
+concurrency:
+  group: factory-portal
+  cancel-in-progress: false
+
+# The candidate is this run's own commit: the head of main when the event
+# fired. The plan step requires it to still be the head of main with CI green.
+# Nothing is ever checked out from the triggering run.
+env:
+  SHA: ${{ github.sha }}
+  REPO: ${{ github.repository }}
+  EVENT: ${{ github.event_name }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+  CF_ACCESS_TEAM_DOMAIN: ${{ vars.CF_ACCESS_TEAM_DOMAIN }}
+  RELEASE_REQUIRED_CHECK: ${{ vars.RELEASE_REQUIRED_CHECK }}
+  # The application's projects and sites, read only to refuse a collision.
+  DEV_PAGES_PROJECT: ${{ vars.DEV_PAGES_PROJECT }}
+  DEV_URL: ${{ vars.DEV_URL }}
+  PROD_PAGES_PROJECT: ${{ vars.PROD_PAGES_PROJECT }}
+  PROD_URL: ${{ vars.PROD_URL }}
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+    steps:
+      - name: Only main is deployed
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::factory-portal only runs for main"
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Plan
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIGGER_PATH: ${{ github.event.workflow.path }}
+          TRIGGER_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          TRIGGER_EVENT: ${{ github.event.workflow_run.event }}
+          TRIGGER_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          TRIGGER_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+          TRIGGER_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: python3 deploy/factory_portal_pages.py plan --event "$EVENT"
+
+  # The two settings jobs read an Environment without creating a deployment
+  # record, so a waiting run leaves nothing behind in GitHub or Cloudflare.
+  dev-settings:
+    name: factory-dev settings
+    needs: plan
+    if: needs.plan.outputs.mode == 'deploy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    environment:
+      name: factory-dev
+      deployment: false
+    outputs:
+      state: ${{ steps.settings.outputs.state }}
+      url: ${{ steps.settings.outputs.url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the settings of factory-dev
+        id: settings
+        env:
+          FACTORY_PAGES_PROJECT: ${{ vars.FACTORY_PAGES_PROJECT }}
+          FACTORY_PAGES_URL: ${{ vars.FACTORY_PAGES_URL }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: python3 deploy/factory_portal_pages.py settings --env factory-dev --event "$EVENT"
+
+  production-settings:
+    name: factory-production settings
+    needs: plan
+    if: needs.plan.outputs.mode == 'deploy'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    environment:
+      name: factory-production
+      deployment: false
+    outputs:
+      state: ${{ steps.settings.outputs.state }}
+      url: ${{ steps.settings.outputs.url }}
+      served_sha: ${{ steps.settings.outputs.served_sha }}
+      served_build: ${{ steps.settings.outputs.served_build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the settings of factory-production
+        id: settings
+        env:
+          FACTORY_PAGES_PROJECT: ${{ vars.FACTORY_PAGES_PROJECT }}
+          FACTORY_PAGES_URL: ${{ vars.FACTORY_PAGES_URL }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: python3 deploy/factory_portal_pages.py settings --env factory-production --event "$EVENT"
+
+  # Built once, without any secret. Every later job uses this artifact.
+  build:
+    name: build
+    needs: [plan, dev-settings, production-settings]
+    if: >-
+      needs.plan.outputs.mode == 'deploy' && needs.dev-settings.outputs.state == 'ready' &&
+      needs.production-settings.outputs.state == 'ready'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      current: ${{ steps.build.outputs.current }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the portal (python3 -m factory_portal build)
+        id: build
+        env:
+          PRODUCTION_SHA: ${{ needs.production-settings.outputs.served_sha }}
+          PRODUCTION_BUILD: ${{ needs.production-settings.outputs.served_build }}
+        run: >
+          python3 deploy/factory_portal_pages.py build --sha "$SHA" --out "$RUNNER_TEMP/portal"
+          --production-sha "$PRODUCTION_SHA" --production-build "$PRODUCTION_BUILD"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: steps.build.outputs.current == 'false'
+        with:
+          name: factory-portal-site
+          path: ${{ runner.temp }}/portal
+          if-no-files-found: error
+          retention-days: 7
+
+  dev:
+    name: factory-dev
+    needs: [dev-settings, production-settings, build]
+    if: needs.build.outputs.current == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    environment:
+      name: factory-dev
+      url: ${{ steps.deploy.outputs.url }}
+    outputs:
+      verified: ${{ steps.deploy.outputs.verified }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: factory-portal-site
+          path: ${{ runner.temp }}/portal
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Deploy the built portal to factory-dev and compare every file
+        id: deploy
+        env:
+          FACTORY_PAGES_PROJECT: ${{ vars.FACTORY_PAGES_PROJECT }}
+          FACTORY_PAGES_URL: ${{ vars.FACTORY_PAGES_URL }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+          PEER_URL: ${{ needs.production-settings.outputs.url }}
+        run: >
+          python3 deploy/factory_portal_pages.py deploy --env factory-dev --site "$RUNNER_TEMP/portal"
+          --sha "$SHA" --digest "$DIGEST" --peer-url "$PEER_URL" --out "$RUNNER_TEMP/verdict.json"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: factory-portal-dev-verdict
+          path: ${{ runner.temp }}/verdict.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  production:
+    name: factory-production
+    needs: [dev-settings, build, dev]
+    if: needs.build.outputs.current == 'false' && needs.dev.outputs.verified == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    environment:
+      name: factory-production
+      url: ${{ steps.deploy.outputs.url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: factory-portal-site
+          path: ${{ runner.temp }}/portal
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: factory-portal-dev-verdict
+          path: ${{ runner.temp }}/dev
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Deploy the verified artifact to factory-production and compare every file
+        id: deploy
+        env:
+          FACTORY_PAGES_PROJECT: ${{ vars.FACTORY_PAGES_PROJECT }}
+          FACTORY_PAGES_URL: ${{ vars.FACTORY_PAGES_URL }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+          PEER_URL: ${{ needs.dev-settings.outputs.url }}
+        run: >
+          python3 deploy/factory_portal_pages.py deploy --env factory-production --site "$RUNNER_TEMP/portal"
+          --sha "$SHA" --digest "$DIGEST" --peer-url "$PEER_URL"
+          --verdict "$RUNNER_TEMP/dev/verdict.json" --out "$RUNNER_TEMP/verdict.json"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: factory-portal-production-verdict
+          path: ${{ runner.temp }}/verdict.json
+          if-no-files-found: warn
+          retention-days: 30
