@@ -1,28 +1,33 @@
 #!/usr/bin/env python3
-"""Guards for the factory portal's own Cloudflare Pages deployment (dev -> production).
+"""Guards for the factory portal's own Cloudflare Pages deployment (preview -> production).
 
 Standard library only. Called from .github/workflows/factory-portal.yml and
 runnable locally. The portal (form at /, the factory monitor with the data of
 real requests at /dashboard/, recorded demo at /demo/) is built by
 `python3 -m factory_portal build --out DIR`. It is not the generated
-application: it has its own workflow, its own two GitHub Environments and its
-own two Pages projects, and it never reads or writes anything of the
-application release (deploy/release.py), whose helpers it only imports.
+application and never reads or writes anything of the application release
+(deploy/release.py), whose helpers it only imports.
 
-factory-dev is behind Cloudflare Access. factory-production is the public site
-https://clearpath-factory.pages.dev, and this module is its only writer.
+Everything happens in the one Pages project the public site has always been
+served from, https://clearpath-factory.pages.dev, with the upload token the
+repository already holds for it. Nothing is created or configured. The built
+artifact first goes to a preview branch of that project, is read back at the
+preview's own address without any credential, and only then is the same
+artifact uploaded to the production branch. This module is the site's only
+writer.
 
 Subcommands
   plan       decide the mode: waiting / skipped / deploy
-  settings   check one Environment: waiting / ready (and what it serves now)
   build      build the portal once, check that it is the form, the factory
              monitor wired to real data and the recorded demo with every
-             file they load, add the version file; waiting while /dashboard/
-             is not that monitor yet
-  deploy     read the real data the monitor shows, upload the built site to
-             one Environment (unless it already serves exactly this build)
-             and compare every file and shared address it serves with the
-             built bytes; production needs the verdict of dev
+             file they load, read that real data, add the version file;
+             waiting while /dashboard/ is not that monitor or has no data
+  upload     the only step that holds the upload token: check that the
+             project's production branch is main, then upload the artifact
+             to the preview branch, or (with the preview's verdict) to main
+  verify     without the token: read the real data, then compare every file
+             and shared address the preview or the public site serves with
+             the built bytes
 """
 from __future__ import annotations
 
@@ -33,31 +38,40 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Mapping, TypeAlias
+from typing import Any, Mapping
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import release  # noqa: E402  (deploy/release.py: shared guards, pinned wrangler)
 from release import GuardError  # noqa: E402
 
-DEV, PRODUCTION = "factory-dev", "factory-production"
-# The only Pages project each Environment may name. Another name (above all a
-# project of the application) is refused; changing one is a reviewed code change.
-EXPECTED_PROJECT = {DEV: "government-x-factory-dev", PRODUCTION: "clearpath-factory"}
-# Environments anyone can open. They are read the way a visitor reads them: no
-# credential is sent, and a login page or another host is a failure. Every
-# other Environment must be behind Cloudflare Access and is read with its
-# service token.
-PUBLIC = frozenset({PRODUCTION})
-PROJECT_VAR, URL_VAR = "FACTORY_PAGES_PROJECT", "FACTORY_PAGES_URL"
-SHARED_VARS = release.SHARED_VARS
-DEPLOY_SECRET = "CLOUDFLARE_API_TOKEN"
-ACCESS_SECRETS = ("CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET")
+# The one Pages project of the portal and its public address. Fixed here: no
+# variable can point the upload anywhere else, and changing it is a reviewed
+# code change.
+PROJECT = "clearpath-factory"
+SITE_URL = f"https://{PROJECT}.pages.dev"
+# The branch whose uploads the public address serves, and the branch the
+# candidate is uploaded to first. An upload to PREVIEW_BRANCH is a preview only
+# while the project's production branch is PRODUCTION_BRANCH, so that is read
+# from Cloudflare before every upload.
+PRODUCTION_BRANCH, PREVIEW_BRANCH = "main", "candidate"
+PREVIEW, PRODUCTION = "preview", "production"
+# Every upload of the project gets an address of its own that never changes.
+PREVIEW_HOST = re.compile(rf"^[0-9a-f]{{8}}\.{re.escape(PROJECT)}\.pages\.dev$")
+# The credentials the repository already has for this project: the account id
+# (repository variable) and the upload token of the GitHub Environment below,
+# which the jobs read without creating a deployment record.
+ENVIRONMENT = "production"
+ACCOUNT_VAR, DEPLOY_SECRET = "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"
+SHARED_VARS = (ACCOUNT_VAR,)
+UPLOAD_ADDRESS = re.compile(rf"https://[0-9a-f]{{8}}\.{re.escape(PROJECT)}\.pages\.dev(?![A-Za-z0-9.:@-])")
+API = "https://api.cloudflare.com/client/v4"
 # Settings of the application release. Read only to refuse a collision.
 APP_PROJECT_VARS = ("DEV_PAGES_PROJECT", "PROD_PAGES_PROJECT")
 APP_URL_VARS = ("DEV_URL", "PROD_URL")
@@ -111,84 +125,36 @@ ASSET_ATTRIBUTES = {"script": "src", "link": "href", "img": "src", "source": "sr
 # ------------------------------------------------------------ configuration
 
 
-def check_shared(env: Mapping[str, str]) -> None:
-    if not release.ACCOUNT_ID.match(env.get("CLOUDFLARE_ACCOUNT_ID", "")):
-        raise GuardError("CLOUDFLARE_ACCOUNT_ID must be the 32-character hex account id")
-    if not release.TEAM_DOMAIN.match(env.get("CF_ACCESS_TEAM_DOMAIN", "")):
-        raise GuardError("CF_ACCESS_TEAM_DOMAIN must look like <team>.cloudflareaccess.com")
-
-
 def same_site(a: str, b: str) -> bool:
     """x.pages.dev and <alias>.x.pages.dev are one Pages project."""
     return a == b or (b.endswith(".pages.dev") and a.endswith("." + b)) or (
         a.endswith(".pages.dev") and b.endswith("." + a))
 
 
-def missing_settings(env: Mapping[str, str]) -> list[str]:
-    return [var for var in (PROJECT_VAR, URL_VAR) if not env.get(var, "").strip()]
+def site_target(env: Mapping[str, str]) -> release.Target:
+    """The public site, or GuardError. Nothing of it comes from a setting but the account id."""
+    if not release.ACCOUNT_ID.match(env.get(ACCOUNT_VAR, "")):
+        raise GuardError(f"{ACCOUNT_VAR} must be the 32-character hex account id")
+    target = release.Target(PRODUCTION, PROJECT, SITE_URL)
+    if PROJECT in {env.get(var, "") for var in APP_PROJECT_VARS}:
+        raise GuardError(f"{PROJECT} is a Pages project of the application release "
+                         f"({' / '.join(APP_PROJECT_VARS)}); the portal is never uploaded there")
+    for var in APP_URL_VARS:
+        other = urllib.parse.urlsplit(env.get(var, "")).hostname
+        if other and same_site(target.host, other.lower()):
+            raise GuardError(f"{SITE_URL} is the application's site ({var}); the portal is never uploaded there")
+    return target
 
 
-def secrets_of(name: str) -> tuple[str, ...]:
-    """A public Environment has no Access service token: nothing is sent to it but the upload."""
-    return (DEPLOY_SECRET,) if name in PUBLIC else (DEPLOY_SECRET, *ACCESS_SECRETS)
-
-
-def needed_settings(name: str) -> str:
-    """What the administrator has to enter for one Environment, in words a run can show."""
-    project = EXPECTED_PROJECT[name]
-    return (f"{PROJECT_VAR}={project}, {URL_VAR}=https://{project}.pages.dev "
-            f"and the secrets {', '.join(secrets_of(name))}")
-
-
-def load_target(env: Mapping[str, str], name: str, peer_url: str = "") -> release.Target:
-    """The Pages project and URL of one Environment, or GuardError.
-
-    There is no default and no fallback: the project must be the one name
-    reserved for this Environment and the URL must be that project's own
-    https://<project>.pages.dev. Custom hosts are not supported. Neither may
-    belong to the application release or to the other portal Environment.
-    Every request and every upload is built from this Target, so no token is
-    ever sent to a host that failed these checks.
-    """
-    if name not in EXPECTED_PROJECT:
-        raise GuardError(f"unknown environment: {name}")
-    check_shared(env)
-    project, url = env.get(PROJECT_VAR, ""), env.get(URL_VAR, "")
-    app_projects = {env.get(var, "") for var in APP_PROJECT_VARS} - {""}
-    if project in app_projects or EXPECTED_PROJECT[name] in app_projects:
-        raise GuardError(f"{PROJECT_VAR} of {name} is a Pages project of the application release "
-                         f"({' / '.join(APP_PROJECT_VARS)}); the portal needs its own project")
-    if project != EXPECTED_PROJECT[name]:
-        raise GuardError(f"{PROJECT_VAR} of {name} must be '{EXPECTED_PROJECT[name]}', not '{project[:60]}'")
+def preview_target(url: str) -> release.Target:
+    """One upload's own address in the portal's project, or GuardError."""
     try:
         host = release.site_host(url)
     except GuardError as error:
-        raise GuardError(f"{URL_VAR} of {name}: {error}") from None
-    if host != f"{project}.pages.dev":
-        raise GuardError(f"{URL_VAR} of {name} must be https://{project}.pages.dev "
-                         "(the normal host of the Pages project), not another host")
-    for var in APP_URL_VARS:
-        other = urllib.parse.urlsplit(env.get(var, "")).hostname
-        if other and same_site(host, other.lower()):
-            raise GuardError(f"{URL_VAR} of {name} is the application's site ({var}); the portal needs its own")
-    if peer_url:
-        peer = next(other for other in EXPECTED_PROJECT if other != name)
-        if release.site_host(peer_url) != f"{EXPECTED_PROJECT[peer]}.pages.dev":
-            raise GuardError(f"the URL of {peer} must be https://{EXPECTED_PROJECT[peer]}.pages.dev")
-    return release.Target(name, project, url)
-
-
-def access_token(env: Mapping[str, str], name: str) -> release.AccessToken | None:
-    """The service token the Environment is read with: None for a public one, whatever is set."""
-    missing = [secret for secret in secrets_of(name) if not env.get(secret)]
-    if missing:
-        raise GuardError(f"secrets not set on the {name} environment: " + ", ".join(missing))
-    if name in PUBLIC:
-        return None
-    token = release.AccessToken.from_env(env)
-    if token is None:  # unreachable after the check above; narrows the type
-        raise GuardError(f"the Access service token of {name} is required")
-    return token
+        raise GuardError(f"the preview address is not usable: {error}") from None
+    if not PREVIEW_HOST.match(host) or url != f"https://{host}":
+        raise GuardError(f"the preview address must be https://<upload id>.{PROJECT}.pages.dev")
+    return release.Target(PREVIEW, PROJECT, url)
 
 
 def check_event(event: str) -> None:
@@ -224,7 +190,7 @@ def plan(env: Mapping[str, str], event: str, root: Path, repo: Any) -> tuple[str
         reasons.append("repository variables not set: " + ", ".join(missing))
     if reasons:
         return idle(event, reasons)
-    check_shared(env)
+    site_target(env)
     sha = env.get("SHA", "")
     if not release.SHA.match(sha):
         raise GuardError("sha must be a full 40-character commit id")
@@ -238,22 +204,6 @@ def plan(env: Mapping[str, str], event: str, root: Path, repo: Any) -> tuple[str
             raise
         return "skipped", [f"not deployed until CI has succeeded on main: {error}"]
     return "deploy", []
-
-
-def settings(env: Mapping[str, str], name: str, event: str, fetch: release.Fetch = release.http_get) -> dict:
-    """One Environment before anything is built: 'waiting' or 'ready', never a write."""
-    check_event(event)
-    if name not in EXPECTED_PROJECT:
-        raise GuardError(f"unknown environment: {name}")
-    missing = missing_settings(env)
-    if missing:
-        state, reasons = idle(event, [f"variables not set on the {name} environment: " + ", ".join(missing)
-                                      + f" (it needs {needed_settings(name)})"])
-        return {"state": state, "reasons": reasons, "url": "", "sha": "", "build": ""}
-    target = load_target(env, name)
-    token = access_token(env, name)
-    served, _ = served_version(target, token, fetch)
-    return {"state": "ready", "reasons": [], "url": target.url, **(served or {"sha": "", "build": ""})}
 
 
 # ----------------------------------------------------------------- building
@@ -534,7 +484,7 @@ def check_data(site: Path, repo: str, fetch: release.Fetch = release.http_get, s
             return {"source": source, "requests": len(numbers), "issue": numbers[0]}
         except GuardError as error:
             detail = str(error)
-    raise GuardError(f"the real data of the monitor cannot be read from {source} ({detail}); nothing is deployed")
+    raise NotReady(f"the real data of the monitor cannot be read from {source} ({detail}); nothing is deployed")
 
 
 def exposed(site: Path, files: list[str]) -> list[str]:
@@ -637,24 +587,20 @@ def read_site(site: Path, sha: str, digest: str) -> tuple[str, list[str]]:
 
 
 # ------------------------------------------------------------------ probing
+#
+# Nothing in this section holds or sends a credential: the preview and the
+# public site are read the way a visitor reads them.
 
 
-Token: TypeAlias = release.AccessToken | None  # None: a public Environment, read without any credential
-
-
-def site_get(target: release.Target, path: str, token: Token, fetch: release.Fetch = release.http_get,
+def site_get(target: release.Target, path: str, fetch: release.Fetch = release.http_get,
              query: str = "") -> tuple[int, str, bytes]:
-    """The only request made to a site: https://<the target's own host><path>[?<query>].
+    """The only request made to a site: https://<the target's own host><path>[?<query>], without any header.
 
-    A service token is sent to its own Environment's host and nowhere else; a
-    public Environment gets no header at all. Redirects are not followed here.
+    Redirects are not followed here.
     """
     if not release.CHECK_PATH.match(path) or "//" in path or ".." in path or not QUERY.match(query):
         raise GuardError(f"refusing to request {(path + '?' + query)[:120]!r}")
-    url = f"https://{target.host}{path}" + (f"?{query}" if query else "")
-    if token is None:
-        return fetch(url)
-    return fetch(url, {"CF-Access-Client-Id": token.client_id, "CF-Access-Client-Secret": token.client_secret})
+    return fetch(f"https://{target.host}{path}" + (f"?{query}" if query else ""))
 
 
 def elsewhere(location: str, host: str, team: str = "") -> str:
@@ -666,21 +612,20 @@ def elsewhere(location: str, host: str, team: str = "") -> str:
         return "another host"
     if not link.netloc:
         return ""
-    if team and (link.hostname or "").lower() == team.lower():
+    if (link.hostname or "").lower().endswith(".cloudflareaccess.com") or (
+            team and (link.hostname or "").lower() == team.lower()):
         return "the login of Cloudflare Access"
     return "" if link.scheme == "https" and link.hostname == host and not port else "another host"
 
 
-def served_version(target: release.Target, token: Token,
-                   fetch: release.Fetch = release.http_get) -> tuple[dict | None, str]:
+def served_version(target: release.Target, fetch: release.Fetch = release.http_get) -> tuple[dict | None, str]:
     """({'sha', 'build'} the site serves, detail)."""
     try:
-        status, _, body = site_get(target, "/" + VERSION_FILE, token, fetch)
+        status, _, body = site_get(target, "/" + VERSION_FILE, fetch)
     except (urllib.error.URLError, OSError) as error:
         return None, f"request failed: {type(error).__name__}"
     if status != 200:
-        return None, f"HTTP {status} (no portal deployed yet" + (
-            ")" if token is None else ", or the service token is not allowed by Access)")
+        return None, f"HTTP {status} (this portal is not served there)"
     try:
         stamp = json.loads(body.decode("utf-8"))
         version = {"sha": stamp["sha"], "build": stamp["build"]}
@@ -691,20 +636,20 @@ def served_version(target: release.Target, token: Token,
     return version, f"serves {version['sha'][:12]} build {version['build'][:12]}"
 
 
-def wait_for_version(target: release.Target, version: Mapping[str, str], token: Token,
-                     fetch: release.Fetch, sleep: release.Sleep, attempts: int = 6, delay: float = 10.0) -> None:
+def wait_for_version(target: release.Target, version: Mapping[str, str], fetch: release.Fetch,
+                     sleep: release.Sleep, attempts: int = 6, delay: float = 10.0) -> None:
     detail = "no attempt made"
     for attempt in range(attempts):
         if attempt:
             sleep(delay)
-        served, detail = served_version(target, token, fetch)
+        served, detail = served_version(target, fetch)
         if served == version:
             return
     raise GuardError(f"{target.name} does not serve {version['sha'][:12]} build {version['build'][:12]}: {detail}")
 
 
-def get_file(target: release.Target, path: str, token: Token, fetch: release.Fetch,
-             redirects: int = MAX_REDIRECTS, query: str = "") -> tuple[int, bytes, str]:
+def get_file(target: release.Target, path: str, fetch: release.Fetch, redirects: int = MAX_REDIRECTS,
+             query: str = "") -> tuple[int, bytes, str]:
     """(status, body, final path). Follows only redirects that stay on the target's own host.
 
     Pages answers /a/index.html, /a.html and /a (of a/index.html) with a
@@ -713,7 +658,7 @@ def get_file(target: release.Target, path: str, token: Token, fetch: release.Fet
     login page included) or to another query ends the request as a failure.
     """
     for _ in range(redirects + 1):
-        status, location, body = site_get(target, path, token, fetch, query)
+        status, location, body = site_get(target, path, fetch, query)
         if status not in REDIRECTS:
             return status, body, path
         if away := elsewhere(location, target.host):
@@ -725,7 +670,7 @@ def get_file(target: release.Target, path: str, token: Token, fetch: release.Fet
     return status, b"", f"{path} (too many redirects)"
 
 
-def check_file(target: release.Target, site: Path, rel: str, path: str, token: Token, fetch: release.Fetch,
+def check_file(target: release.Target, site: Path, rel: str, path: str, fetch: release.Fetch,
                direct: bool = False, query: str = "", final: str = "") -> str:
     """'' if the site serves exactly the built bytes of rel at path, else why not.
 
@@ -733,7 +678,7 @@ def check_file(target: release.Target, site: Path, rel: str, path: str, token: T
     """
     allowed = (200, 404) if rel == NOT_FOUND_PAGE else (200,)
     try:
-        status, body, reached = get_file(target, path, token, fetch, 0 if direct else MAX_REDIRECTS, query)
+        status, body, reached = get_file(target, path, fetch, 0 if direct else MAX_REDIRECTS, query)
     except (urllib.error.URLError, OSError) as error:
         return f"request failed: {type(error).__name__}"
     if status not in allowed:
@@ -750,8 +695,8 @@ def route_names() -> list[str]:
 
 
 def verify_served(target: release.Target, site: Path, files: list[str], version: Mapping[str, str],
-                  token: Token, fetch: release.Fetch = release.http_get,
-                  sleep: release.Sleep = time.sleep, attempts: int = 3, delay: float = 5.0) -> list[dict]:
+                  fetch: release.Fetch = release.http_get, sleep: release.Sleep = time.sleep,
+                  attempts: int = 3, delay: float = 5.0) -> list[dict]:
     """Failures ([] if none): the pages, every built file and the shared addresses, byte for byte.
 
     The served version must be this build before and after the comparison, so
@@ -759,7 +704,7 @@ def verify_served(target: release.Target, site: Path, files: list[str], version:
     addresses (ROUTES) must give the built /dashboard/ page itself: a 404
     page, the recorded demo, a login page or another host all fail.
     """
-    wait_for_version(target, version, token, fetch, sleep)
+    wait_for_version(target, version, fetch, sleep)
     live = PAGES[LIVE_PAGE]
     # (name in the report, built file, path, how it is requested)
     wanted: list[tuple[str, str, str, dict]] = [(path, rel, path, {"direct": True}) for path, rel in PAGES.items()]
@@ -772,24 +717,21 @@ def verify_served(target: release.Target, site: Path, files: list[str], version:
         for attempt in range(attempts):
             if attempt:
                 sleep(delay)
-            detail = check_file(target, site, rel, path, token, fetch, **options)
+            detail = check_file(target, site, rel, path, fetch, **options)
             if not detail:
                 break
         if detail:
             failures.append({"path": name, "file": rel, "detail": detail})
-    served, detail = served_version(target, token, fetch)
+    served, detail = served_version(target, fetch)
     if served != version:
         failures.append({"path": "/" + VERSION_FILE, "file": VERSION_FILE,
                          "detail": f"{target.name} changed during the verification ({detail})"})
     return failures
 
 
-# ---------------------------------------------------------------- deploying
-
-
-def probe_public(url: str, team: str, attempts: int = 1, delay: float = 5.0,
+def probe_public(url: str, team: str = "", attempts: int = 1, delay: float = 5.0,
                  fetch: release.Fetch = release.http_get, sleep: release.Sleep = time.sleep) -> None:
-    """A public Environment answers a visitor itself: no login and no other host. Sends no credential."""
+    """The address answers a visitor itself: no login and no other host. Sends no credential."""
     host = release.site_host(url)
     detail = "no attempt made"
     for attempt in range(attempts):
@@ -802,84 +744,151 @@ def probe_public(url: str, team: str, attempts: int = 1, delay: float = 5.0,
             continue
         if status in REDIRECTS:
             away = elsewhere(location, host, team) or "another address"
-            raise GuardError(f"{url} sends visitors to {away}. The public portal must open without login "
-                             "on its own host; nothing is deployed until it does.")
+            raise GuardError(f"{url} sends visitors to {away}. It cannot be verified without a login, "
+                             "so nothing is published from it.")
         if status < 500:
             return
         detail = f"HTTP {status}"
     raise GuardError(f"could not reach {url}: {detail}")
 
 
-def probe_exposure(name: str, url: str, team: str, **how: Any) -> None:
-    """Before and after an upload: a public Environment is public, every other one is behind Access."""
-    if name in PUBLIC:
-        probe_public(url, team, **how)
-    else:
-        release.probe_protected(url, team, **how)
+def verify(env: Mapping[str, str], stage: str, site: Path, sha: str, digest: str, url: str,
+           fetch: release.Fetch = release.http_get, sleep: release.Sleep = time.sleep) -> dict:
+    """Read one stage the way a visitor does and return its verdict (never raises on a mismatch).
+
+    It is refused where the upload token is present: what is requested here
+    (the preview, the public site, the public snapshots) must never be able to
+    receive it.
+    """
+    if env.get(DEPLOY_SECRET):
+        raise GuardError(f"verify must run without {DEPLOY_SECRET}; only the upload step holds it")
+    if stage not in (PREVIEW, PRODUCTION):
+        raise GuardError(f"unknown stage: {stage}")
+    if not release.SHA.match(sha):
+        raise GuardError("sha must be a full 40-character commit id")
+    target = preview_target(url) if stage == PREVIEW else site_target(env)
+    if stage == PRODUCTION and url != target.url:
+        raise GuardError(f"production is verified at {target.url} and nowhere else")
+    build, files = read_site(site, sha, digest)
+    result: dict[str, Any] = {"version": 2, "stage": stage, "project": target.project, "url": target.url,
+                              "sha": sha, "digest": digest, "build": build, "files": len(files),
+                              "pages": sorted(PAGES), "routes": route_names(), "data": None,
+                              "verified": False, "failures": []}
+    try:
+        result["data"] = check_data(site, env.get("REPO", ""), fetch, sleep)
+        probe_public(target.url, env.get("CF_ACCESS_TEAM_DOMAIN", ""), attempts=6, delay=10, fetch=fetch, sleep=sleep)
+        result["failures"] = verify_served(target, site, files, {"sha": sha, "build": build}, fetch, sleep)
+    except GuardError as error:
+        result["failures"] = [{"path": "/", "file": "", "detail": str(error)}]
+    result["verified"] = not result["failures"]
+    return result
 
 
-def authorize_production(verdict: Any, sha: str, digest: str, build: str, files: int, dev_url: str,
-                         source: str) -> None:
-    """Production is only reachable with dev's verdict for exactly these bytes and their real data."""
-    if not isinstance(verdict, Mapping) or verdict.get("version") != 1 or verdict.get("environment") != DEV:
-        raise GuardError(f"production needs the verdict of the {DEV} verification")
+# ---------------------------------------------------------------- uploading
+#
+# The only section that reads the upload token. It is sent to Cloudflare's API
+# (one read of the project) and handed to wrangler, and to nothing else.
+
+
+def production_branch(env: Mapping[str, str], fetch: release.Fetch = release.http_get) -> str:
+    """The branch whose uploads the project serves at its public address, read from Cloudflare."""
+    account, token = env.get(ACCOUNT_VAR, ""), env.get(DEPLOY_SECRET, "")
+    if not release.ACCOUNT_ID.match(account) or not token:
+        raise GuardError(f"{ACCOUNT_VAR} and {DEPLOY_SECRET} are needed to read the Pages project")
+    try:
+        status, _, body = fetch(f"{API}/accounts/{account}/pages/projects/{PROJECT}",
+                                {"Authorization": f"Bearer {token}"})
+    except (urllib.error.URLError, OSError) as error:
+        raise GuardError(f"the Pages project {PROJECT} could not be read: {type(error).__name__}") from None
+    if status != 200:
+        raise GuardError(f"the Pages project {PROJECT} could not be read: HTTP {status} "
+                         f"(the token of the {ENVIRONMENT} environment must be the one that uploads to it)")
+    try:
+        document = json.loads(body.decode("utf-8"))
+        project = document["result"]
+        name, branch = project["name"], project["production_branch"]
+    except (ValueError, KeyError, TypeError):
+        raise GuardError(f"the answer about the Pages project {PROJECT} is not the expected JSON") from None
+    if document.get("success") is not True or name != PROJECT or not isinstance(branch, str):
+        raise GuardError(f"the answer about the Pages project {PROJECT} is not the expected JSON")
+    return branch
+
+
+def run_wrangler(site: Path, sha: str, branch: str, env: Mapping[str, str]) -> str:
+    """Upload the artifact to one branch of the portal's project. Gets the token and nothing else of ours."""
+    child = {key: env[key] for key in ("PATH", "HOME", "LANG", "LC_ALL", ACCOUNT_VAR, DEPLOY_SECRET) if key in env}
+    child.update(WRANGLER_SEND_METRICS="false", CI="true")
+    # An empty working directory: nothing but the artifact can be picked up.
+    with tempfile.TemporaryDirectory() as empty:
+        proc = subprocess.run(
+            ["npx", "--yes", release.WRANGLER, "pages", "deploy", str(site.resolve()),
+             "--project-name", PROJECT, "--branch", branch, "--commit-hash", sha,
+             "--commit-message", f"portal {sha}", "--commit-dirty=true"],
+            cwd=empty, env=child, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+    print(proc.stdout)
+    if proc.returncode != 0:
+        raise GuardError(f"wrangler failed for the branch {branch} (exit {proc.returncode})")
+    return proc.stdout
+
+
+def upload_address(log_text: str) -> str:
+    """The address of this upload alone, from wrangler's output (the branch alias is not it)."""
+    found = set(UPLOAD_ADDRESS.findall(log_text))
+    if len(found) != 1:
+        raise GuardError(f"expected exactly one upload address of {PROJECT} in the wrangler output, found {len(found)}")
+    return found.pop()
+
+
+def authorize_production(verdict: Any, sha: str, digest: str, build: str, files: int, source: str) -> None:
+    """Production is only reachable with the preview's verdict for exactly these bytes and their real data."""
+    if not isinstance(verdict, Mapping) or verdict.get("version") != 2 or verdict.get("stage") != PREVIEW:
+        raise GuardError("production needs the verdict of the preview verification")
     if verdict.get("verified") is not True or verdict.get("failures") != []:
-        raise GuardError(f"the {DEV} verification did not succeed")
+        raise GuardError("the preview verification did not succeed")
     if (verdict.get("sha"), verdict.get("digest"), verdict.get("build")) != (sha, digest, build):
         raise GuardError("the verdict is for a different commit or artifact")
     if (verdict.get("files"), verdict.get("pages"), verdict.get("routes")) != (files, sorted(PAGES), route_names()):
         raise GuardError("the verdict does not cover every page, file and shared address of the artifact")
     data = verdict.get("data")
     if not isinstance(data, Mapping) or data.get("source") != source or not data.get("requests"):
-        raise GuardError(f"the verdict does not show that the real data of the monitor was read on {DEV}")
-    if not dev_url or verdict.get("url") != dev_url:
-        raise GuardError(f"the verdict was not produced on the {DEV} environment")
+        raise GuardError("the verdict does not show that the real data of the monitor was read on the preview")
+    try:
+        preview_target(str(verdict.get("url", "")))
+    except GuardError:
+        raise GuardError("the verdict was not produced on a preview of this project") from None
 
 
-def deploy(env: Mapping[str, str], name: str, site: Path, sha: str, digest: str, peer_url: str,
-           verdict: Any = None, wrangler: release.Wrangler = release.run_wrangler,
-           fetch: release.Fetch = release.http_get, sleep: release.Sleep = time.sleep) -> dict:
-    """Make one Environment serve the artifact and prove it. Returns the verdict (never raises on a mismatch).
+def upload(env: Mapping[str, str], stage: str, site: Path, sha: str, digest: str, verdict: Any = None,
+           wrangler: Any = run_wrangler, fetch: release.Fetch = release.http_get) -> dict:
+    """Upload the artifact to the preview branch, or (with the preview's verdict) to the production branch.
 
-    Everything that could be wrong with the settings or the artifact raises
-    before the first request that changes anything. An Environment that
-    already serves exactly this build is not uploaded to again.
+    Everything that could be wrong with the artifact, the verdict or the
+    project raises before the upload. Production is not uploaded to again
+    when it already serves exactly this build.
     """
+    if stage not in (PREVIEW, PRODUCTION):
+        raise GuardError(f"unknown stage: {stage}")
     if not release.SHA.match(sha):
         raise GuardError("sha must be a full 40-character commit id")
-    missing = missing_settings(env)
-    if missing:
-        raise GuardError(f"variables not set on the {name} environment: " + ", ".join(missing))
-    if not peer_url:
-        raise GuardError(f"the URL of the other portal environment is required ({DEV} and {PRODUCTION} are a pair)")
-    target = load_target(env, name, peer_url)
-    token = access_token(env, name)
+    target = site_target(env)
     build, files = read_site(site, sha, digest)
     if not_live(site, files):
         raise GuardError(f"{LIVE_PAGE} of the artifact is not the factory monitor with real data")
-    if name == PRODUCTION:
-        authorize_production(verdict, sha, digest, build, len(files), peer_url, data_source(site)[1])
-    data = check_data(site, env.get("REPO", ""), fetch, sleep)
-    team = env["CF_ACCESS_TEAM_DOMAIN"]
-    version = {"sha": sha, "build": build}
-    probe_exposure(name, target.url, team, attempts=3, fetch=fetch, sleep=sleep)
-
-    result: dict[str, Any] = {"version": 1, "environment": name, "project": target.project, "url": target.url,
-                              "public": name in PUBLIC, "sha": sha, "digest": digest, "build": build,
-                              "files": len(files), "pages": sorted(PAGES), "routes": route_names(), "data": data,
-                              "uploaded": False, "deployment_url": "", "verified": False, "failures": []}
-    served, _ = served_version(target, token, fetch)
-    if served != version:
-        log = wrangler(target, site, sha, env)
-        result.update(uploaded=True, deployment_url=release.deployment_url(log, target.url))
-        for url in (target.url, result["deployment_url"]):
-            probe_exposure(name, url, team, attempts=6, delay=10, fetch=fetch, sleep=sleep)
-    try:
-        result["failures"] = verify_served(target, site, files, version, token, fetch, sleep)
-    except GuardError as error:
-        result["failures"] = [{"path": "/" + VERSION_FILE, "file": VERSION_FILE, "detail": str(error)}]
-    result["verified"] = not result["failures"]
-    return result
+    result = {"stage": stage, "url": target.url, "uploaded": False}
+    if stage == PRODUCTION:
+        authorize_production(verdict, sha, digest, build, len(files), data_source(site)[1])
+        if served_version(target, fetch)[0] == {"sha": sha, "build": build}:
+            return result
+    if not env.get(DEPLOY_SECRET):
+        raise GuardError(f"secret {DEPLOY_SECRET} is not set on the {ENVIRONMENT} environment")
+    branch = production_branch(env, fetch)
+    if branch != PRODUCTION_BRANCH:
+        raise GuardError(f"the production branch of {PROJECT} is {branch[:60]!r}, not {PRODUCTION_BRANCH!r}: an upload "
+                         "could replace the public site without verification, so nothing is uploaded")
+    log = wrangler(site, sha, PREVIEW_BRANCH if stage == PREVIEW else PRODUCTION_BRANCH, env)
+    address = upload_address(log)
+    return {**result, "uploaded": True, "url": address if stage == PREVIEW else target.url}
 
 
 # ---------------------------------------------------------------------- CLI
@@ -898,61 +907,66 @@ def cmd_plan(args: argparse.Namespace) -> None:
         report_idle("plan", mode, reasons)
 
 
-def cmd_settings(args: argparse.Namespace) -> None:
-    result = settings(os.environ, args.env, args.event)
-    release.emit_output(state=result["state"], url=result["url"], served_sha=result["sha"],
-                        served_build=result["build"])
-    if result["reasons"]:
-        report_idle(f"settings of `{args.env}`", result["state"], result["reasons"])
-
-
 def cmd_build(args: argparse.Namespace) -> None:
     try:
         info = build_site(Path.cwd(), Path(args.out), args.sha)
+        data = check_data(Path(args.out), os.environ.get("REPO", ""), release.http_get, time.sleep)
     except NotReady as error:
         # No `current` output: every later job is skipped and nothing reaches Cloudflare.
         mode, reasons = idle(args.event, [str(error)])
         release.emit_output(state=mode)
         report_idle("build", mode, reasons)
         return
-    current = (args.production_sha, args.production_build) == (info["sha"], info["build"])
+    served, _ = served_version(site_target(os.environ), release.http_get)
+    current = served == {"sha": info["sha"], "build": info["build"]}
     release.emit_output(state="built", digest=info["digest"], build=info["build"],
                         current="true" if current else "false")
     release.summarize(
         f"### Factory portal built from `{args.sha}`\n\n{info['files']} files, build `{info['build']}`, "
-        f"artifact `{info['digest']}`."
-        + (f"\n\n`{PRODUCTION}` already serves exactly this build. Nothing is deployed." if current else ""))
+        f"artifact `{info['digest']}`. Real data: {data['requests']} requests listed, #{data['issue']} read."
+        + (f"\n\n{SITE_URL} already serves exactly this build. Nothing is deployed." if current else ""))
 
 
-def cmd_deploy(args: argparse.Namespace) -> None:
-    verdict = None
-    if args.verdict:
-        try:
-            verdict = json.loads(Path(args.verdict).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            raise GuardError(f"cannot read {args.verdict}") from None
-    result = deploy(os.environ, args.env, Path(args.site), args.sha, args.digest, args.peer_url, verdict)
+def read_verdict(path: str | None) -> Any:
+    if not path:
+        return None
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise GuardError(f"cannot read {path}") from None
+
+
+def cmd_upload(args: argparse.Namespace) -> None:
+    result = upload(os.environ, args.stage, Path(args.site), args.sha, args.digest, read_verdict(args.verdict),
+                    wrangler=run_wrangler, fetch=release.http_get)
+    release.emit_output(url=result["url"], uploaded="true" if result["uploaded"] else "false")
+    release.summarize(
+        f"### Factory portal {args.stage}: "
+        + (f"uploaded to {result['url']}" if result["uploaded"] else f"{result['url']} already serves this build"))
+
+
+def cmd_verify(args: argparse.Namespace) -> None:
+    result = verify(os.environ, args.stage, Path(args.site), args.sha, args.digest, args.url,
+                    fetch=release.http_get, sleep=time.sleep)
     Path(args.out).write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    release.emit_output(url=result["url"])
     rows = "\n".join(f"| `{release.cell(item['path'])}` | {release.cell(item['detail'])} |"
                      for item in result["failures"])
+    data = result["data"]
     release.summarize(
-        f"### Factory portal on `{args.env}`: {'verified' if result['verified'] else 'NOT verified'}\n\n"
+        f"### Factory portal {args.stage}: {'verified' if result['verified'] else 'NOT verified'}\n\n"
         "| Item | Value |\n|---|---|\n"
         f"| Commit | `{result['sha']}` |\n"
         f"| Build / artifact | `{result['build']}` / `{result['digest']}` |\n"
         f"| Pages project | `{result['project']}` |\n"
-        f"| Form ({'public' if result['public'] else 'team login required'}) | {result['url']}/ |\n"
+        f"| Read without login at | {result['url']} |\n"
         f"| Factory monitor with real data | {result['url']}{LIVE_PAGE} |\n"
-        f"| Real data read before the upload | {result['data']['requests']} requests listed, "
-        f"#{result['data']['issue']} loaded from {result['data']['source']} |\n"
-        f"| Recorded demo | {result['url']}{DEMO_PAGE} |\n"
-        f"| Upload | {result['deployment_url'] or 'not needed: this build was already served'} |\n"
-        f"| Compared with the built bytes | {len(PAGES)} pages, {result['files']} files, "
+        + (f"| Real data | {data['requests']} requests listed, #{data['issue']} loaded from {data['source']} |\n"
+           if data else "")
+        + f"| Compared with the built bytes | {len(PAGES)} pages, {result['files']} files, "
         f"{len(ROUTES)} shared addresses ({', '.join(result['routes'])}) |"
         + (f"\n\n| Path | Problem |\n|---|---|\n{rows}" if rows else ""))
     if not result["verified"]:
-        raise GuardError(f"{args.env} does not serve the built portal: "
+        raise GuardError(f"the {args.stage} does not serve the built portal: "
                          + "; ".join(f"{item['path']}: {item['detail']}" for item in result["failures"][:5]))
     release.emit_output(verified="true")
 
@@ -960,34 +974,34 @@ def cmd_deploy(args: argparse.Namespace) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
-    environments = (DEV, PRODUCTION)
+    stages = (PREVIEW, PRODUCTION)
 
     p = sub.add_parser("plan")
     p.add_argument("--event", required=True)
     p.set_defaults(func=cmd_plan)
 
-    p = sub.add_parser("settings")
-    p.add_argument("--env", required=True, choices=environments)
-    p.add_argument("--event", required=True)
-    p.set_defaults(func=cmd_settings)
-
     p = sub.add_parser("build")
     p.add_argument("--sha", required=True)
     p.add_argument("--out", required=True)
-    p.add_argument("--production-sha", default="")
-    p.add_argument("--production-build", default="")
     p.add_argument("--event", default="workflow_dispatch", help="automatic events wait instead of failing")
     p.set_defaults(func=cmd_build)
 
-    p = sub.add_parser("deploy")
-    p.add_argument("--env", required=True, choices=environments)
+    p = sub.add_parser("upload")
+    p.add_argument("--stage", required=True, choices=stages)
     p.add_argument("--site", required=True)
     p.add_argument("--sha", required=True)
     p.add_argument("--digest", required=True)
-    p.add_argument("--peer-url", required=True)
-    p.add_argument("--verdict")
+    p.add_argument("--verdict", help="the preview's verdict; required for production")
+    p.set_defaults(func=cmd_upload)
+
+    p = sub.add_parser("verify")
+    p.add_argument("--stage", required=True, choices=stages)
+    p.add_argument("--site", required=True)
+    p.add_argument("--sha", required=True)
+    p.add_argument("--digest", required=True)
+    p.add_argument("--url", required=True)
     p.add_argument("--out", required=True)
-    p.set_defaults(func=cmd_deploy)
+    p.set_defaults(func=cmd_verify)
     return parser
 
 

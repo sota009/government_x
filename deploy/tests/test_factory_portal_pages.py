@@ -3,10 +3,10 @@
 Run from the repository root:
     python3 -m unittest discover -s deploy/tests -p 'test_*.py'
 
-Nothing here reaches GitHub or Cloudflare: `Cloud` imitates the two Pages
-projects (dev behind Access with its login redirect and service token,
-production public, the redirects of Pages) and `wrangler` is a function that
-copies the site into it.
+Nothing here reaches GitHub or Cloudflare: `Cloud` imitates the one Pages
+project (its production branch, the address of every upload, the redirects of
+Pages), Cloudflare's API and the public snapshots, and `wrangler` is a method
+that copies the site into it.
 """
 import contextlib
 import io
@@ -29,12 +29,14 @@ import release as rl  # noqa: E402
 TEAM = "example-team.cloudflareaccess.com"
 REPO = "example-org/example-repo"
 SHA1, SHA2 = "1" * 40, "2" * 40
-HOSTS = {name: f"{project}.pages.dev" for name, project in fp.EXPECTED_PROJECT.items()}
-URLS = {name: f"https://{host}" for name, host in HOSTS.items()}
-SHARED = {"CLOUDFLARE_ACCOUNT_ID": "0123456789abcdef0123456789abcdef", "CF_ACCESS_TEAM_DOMAIN": TEAM,
+ACCOUNT, TOKEN = "0123456789abcdef0123456789abcdef", "upload-token-of-the-production-environment"
+HOST = f"{fp.PROJECT}.pages.dev"
+API_HOST = "api.cloudflare.com"
+# What every job gets, and what only the upload step gets on top of it.
+SHARED = {"CLOUDFLARE_ACCOUNT_ID": ACCOUNT, "REPO": REPO,
           "DEV_PAGES_PROJECT": "example-app-dev", "DEV_URL": "https://app-dev.example.org",
           "PROD_PAGES_PROJECT": "example-app", "PROD_URL": "https://app.example.org"}
-PEER = {fp.DEV: fp.PRODUCTION, fp.PRODUCTION: fp.DEV}
+UPLOADING = {**SHARED, "CLOUDFLARE_API_TOKEN": TOKEN}
 # The factory monitor (sidebar, stages, inspection panel, Run list). The recorded demo is the same
 # screen without the declaration and the reader of real data.
 SHELL = '<aside id="appRail"></aside><div id="factoryStages"></div><div id="gateList"></div><ul id="runList"></ul>'
@@ -61,7 +63,6 @@ SITE = {
     "demo/replay/dashboard-app.js": "fetch('sample-log.jsonl')",
     "demo/replay/sample-log.jsonl": '{"n":1}\n',
 }
-PUBLIC_ENV, DEV_TOKEN = fp.PRODUCTION, ("id-" + fp.DEV, "secret-" + fp.DEV)
 # What a stand-in for the real `python3 -m factory_portal` writes: the smallest deployable portal.
 SMALLEST = {"index.html": SITE["index.html"], "static/portal.css": "", "static/portal.js": "",
             "static/dashboard.js": "", "static/config.js": CONFIG, "dashboard/index.html": MONITOR,
@@ -69,14 +70,6 @@ SMALLEST = {"index.html": SITE["index.html"], "static/portal.css": "", "static/p
 WRITE_SMALLEST = "".join(
     f"(out / {rel!r}).parent.mkdir(parents=True, exist_ok=True)\n(out / {rel!r}).write_text({text!r})\n"
     for rel, text in SMALLEST.items())
-
-
-def env_of(name: str, **changes: str) -> dict:
-    """What the workflow passes to a job of one Environment: the public one has no service token."""
-    access = {} if name in fp.PUBLIC else {"CF_ACCESS_CLIENT_ID": f"id-{name}",
-                                           "CF_ACCESS_CLIENT_SECRET": f"secret-{name}"}
-    return {**SHARED, "REPO": REPO, "FACTORY_PAGES_PROJECT": fp.EXPECTED_PROJECT[name],
-            "FACTORY_PAGES_URL": URLS[name], "CLOUDFLARE_API_TOKEN": f"api-{name}", **access, **changes}
 
 
 def builder_of(files: dict):
@@ -88,35 +81,53 @@ def builder_of(files: dict):
 
 
 class Cloud:
-    """The two Pages projects (dev behind Access, production public), their uploads and every request made."""
+    """The Pages project, Cloudflare's API, the public snapshots, every upload and every request made."""
 
     def __init__(self) -> None:
-        self.content: dict[str, dict[str, bytes]] = {host: {} for host in HOSTS.values()}
-        self.uploads: list[str] = []
-        self.requests: list[tuple[str, bool]] = []
+        self.production_branch = "main"
+        self.content: dict[str, dict[str, bytes]] = {HOST: {}}  # host -> files it serves
+        self.uploads: list[str] = []  # the branch of every upload
+        self.requests: list[tuple[str, dict]] = []  # (host, headers sent)
         self.urls: list[str] = []
-        self.public: set[str] = {HOSTS[name] for name in fp.PUBLIC}
+        self.login: set[str] = set()  # hosts behind a login
         self.redirects: dict[str, str] = {}
         self.keeps_query = True
         self.snapshots: dict[str, object] = dict(SNAPSHOTS)  # the public snapshots of the real requests
         self.read: list[str] = []
+        self.api_status = 200
+        self.api_answer: object = None
+        self.wrangler_env: list[dict] = []
         self.after_upload = lambda host: None
 
-    def wrangler(self, target, site: Path, sha: str, env) -> str:
-        host = urllib.parse.urlsplit(target.url).hostname
-        self.content[host] = {path.relative_to(site).as_posix(): path.read_bytes()
-                              for path in site.rglob("*") if path.is_file()}
-        self.uploads.append(target.project)
-        self.after_upload(host)
-        return f"Deployment complete! Take a peek over at https://abc123.{target.project}.pages.dev\n"
+    def wrangler(self, site: Path, sha: str, branch: str, env) -> str:
+        files = {path.relative_to(site).as_posix(): path.read_bytes() for path in site.rglob("*") if path.is_file()}
+        own = f"{len(self.uploads) + 1:08x}.{HOST}"
+        self.uploads.append(branch)
+        self.wrangler_env.append(dict(env))
+        self.content[own] = dict(files)
+        if branch == self.production_branch:
+            self.content[HOST] = dict(files)
+            self.after_upload(HOST)
+            return f"Deployment complete! Take a peek over at https://{own}\n"
+        self.content[f"{branch}.{HOST}"] = dict(files)
+        self.after_upload(own)
+        return (f"Deployment complete! Take a peek over at https://{own}\n"
+                f"Deployment alias URL: https://{branch}.{HOST}\n")
 
     def fetch(self, url: str, headers=None, timeout: float = 15.0):
         link = urllib.parse.urlsplit(url)
         host, path = link.hostname, link.path or "/"
         query = f"?{link.query}" if link.query and self.keeps_query else ""
         sent = dict(headers or {})
-        self.requests.append((host, bool(sent)))
+        self.requests.append((host, sent))
         self.urls.append(url)
+        if host == API_HOST:
+            wanted = f"/client/v4/accounts/{ACCOUNT}/pages/projects/{fp.PROJECT}"
+            if sent != {"Authorization": f"Bearer {TOKEN}"} or path != wanted or self.api_status != 200:
+                return (self.api_status if self.api_status != 200 else 403), "", b'{"success":false}'
+            answer = self.api_answer or {"success": True, "result": {
+                "name": fp.PROJECT, "production_branch": self.production_branch}}
+            return 200, "", answer if isinstance(answer, bytes) else json.dumps(answer).encode()
         if host == fp.DATA_HOST:
             name = url.removeprefix(DATA)
             self.read.append(name)
@@ -124,15 +135,13 @@ class Cloud:
                 return 404, "", b"404: Not Found"
             document = self.snapshots[name]
             return 200, "", document if isinstance(document, bytes) else json.dumps(document).encode()
-        name = next((n for n, h in HOSTS.items() if h == host), None)
-        allowed = name is not None and sent.get("CF-Access-Client-Id") == f"id-{name}" \
-            and sent.get("CF-Access-Client-Secret") == f"secret-{name}"
-        site = next((h for h in HOSTS.values() if host == h or host.endswith("." + h)), host)
-        if site not in self.public and not allowed:
+        if host in self.login:
             return 302, f"https://{TEAM}/cdn-cgi/access/login/{host}", b""
         if path in self.redirects:
             return 302, self.redirects[path], b""
-        files = self.content.get(host, {})
+        files = self.content.get(host)
+        if files is None:
+            return 404, "", b""
         if path.endswith("/index.html"):
             return 308, path[: -len("index.html")] + query, b""
         if path.endswith(".html"):
@@ -145,6 +154,13 @@ class Cloud:
                 return 200, "", files[candidate]
         return 404, "", files.get("404.html", b"")
 
+    def with_token(self) -> set[str]:
+        """Every host that was sent the upload token, in any header."""
+        return {host for host, sent in self.requests if any(TOKEN in value for value in sent.values())}
+
+    def hosts(self) -> set[str]:
+        return {host for host, _ in self.requests}
+
 
 class Portal(unittest.TestCase):
     def setUp(self) -> None:
@@ -156,190 +172,300 @@ class Portal(unittest.TestCase):
         site = self.tmp / name
         return site, fp.build_site(self.tmp, site, sha, builder_of(SITE if files is None else files))
 
-    def deploy(self, name: str, site: Path, info: dict, verdict=None, **changes) -> dict:
-        return fp.deploy(env_of(name, **changes), name, site, info["sha"], info["digest"], URLS[PEER[name]],
-                         verdict, wrangler=self.cloud.wrangler, fetch=self.cloud.fetch, sleep=self.sleeps.append)
+    def upload(self, stage: str, site: Path, info: dict, verdict=None, **changes) -> dict:
+        return fp.upload({**UPLOADING, **changes}, stage, site, info["sha"], info["digest"], verdict,
+                         wrangler=self.cloud.wrangler, fetch=self.cloud.fetch)
+
+    def verify(self, stage: str, site: Path, info: dict, url: str, **changes) -> dict:
+        return fp.verify({**SHARED, **changes}, stage, site, info["sha"], info["digest"], url,
+                         fetch=self.cloud.fetch, sleep=self.sleeps.append)
+
+    def stage(self, stage: str, site: Path, info: dict, verdict=None) -> dict:
+        """One job of the workflow: the upload step, then the verify step at the address it reported."""
+        uploaded = self.upload(stage, site, info, verdict)
+        return {**self.verify(stage, site, info, uploaded["url"]), "uploaded": uploaded["uploaded"]}
 
     def release(self, site: Path, info: dict) -> tuple[dict, dict]:
-        dev = self.deploy(fp.DEV, site, info)
-        return dev, self.deploy(fp.PRODUCTION, site, info, dev)
+        preview = self.stage(fp.PREVIEW, site, info)
+        return preview, self.stage(fp.PRODUCTION, site, info, preview)
+
+    def stamped(self, files: dict, name: str) -> tuple[Path, dict]:
+        """An artifact that was not checked by build_site but carries a valid version file."""
+        site = self.tmp / name
+        builder_of(files)(self.tmp, site)
+        build = fp.build_digest(site, fp.check_tree(site))
+        (site / fp.VERSION_FILE).write_text(json.dumps({"sha": SHA1, "build": build}) + "\n", encoding="utf-8")
+        return site, {"sha": SHA1, "digest": rl.tree_digest(site)}
 
 
 class PipelineTest(Portal):
-    def test_dev_then_production_serve_the_same_built_bytes(self) -> None:
+    def test_the_preview_then_the_public_site_serve_the_same_built_bytes(self) -> None:
         site, info = self.build()
-        dev, production = self.release(site, info)
-        for result in (dev, production):
+        preview, production = self.release(site, info)
+        for result in (preview, production):
             self.assertTrue(result["verified"], result["failures"])
             self.assertEqual((result["sha"], result["digest"], result["files"]), (SHA1, info["digest"], len(SITE)))
             self.assertTrue(result["uploaded"])
-        self.assertEqual(self.cloud.uploads, [fp.EXPECTED_PROJECT[fp.DEV], fp.EXPECTED_PROJECT[fp.PRODUCTION]])
-        self.assertEqual(self.cloud.content[HOSTS[fp.DEV]], self.cloud.content[HOSTS[fp.PRODUCTION]])
-        served = self.cloud.content[HOSTS[fp.PRODUCTION]]
+        self.assertEqual(self.cloud.uploads, [fp.PREVIEW_BRANCH, fp.PRODUCTION_BRANCH])
+        self.assertEqual((preview["url"], production["url"]), (f"https://00000001.{HOST}", f"https://{HOST}"))
+        self.assertEqual(self.cloud.content[f"00000001.{HOST}"], self.cloud.content[HOST])
+        served = self.cloud.content[HOST]
         self.assertEqual(served["index.html"], SITE["index.html"].encode())
         self.assertEqual(json.loads(served[fp.VERSION_FILE]), {"sha": SHA1, "build": info["build"]})
 
-    def test_a_repeated_run_uploads_nothing(self) -> None:
+    def test_a_preview_upload_never_changes_the_public_site(self) -> None:
+        self.cloud.content[HOST] = {"index.html": b"what the public sees today"}
+        site, info = self.build()
+        preview = self.stage(fp.PREVIEW, site, info)
+        self.assertTrue(preview["verified"])
+        self.assertEqual(self.cloud.content[HOST], {"index.html": b"what the public sees today"})
+        self.assertEqual(self.cloud.uploads, [fp.PREVIEW_BRANCH])
+
+    def test_nothing_is_uploaded_unless_the_projects_production_branch_is_main(self) -> None:
+        """If the preview branch were the production branch, the 'preview' would replace the public site."""
+        site, info = self.build()
+        preview = self.stage(fp.PREVIEW, site, info)
+        answers = [
+            ("is 'candidate', not 'main'", {"production_branch": fp.PREVIEW_BRANCH}),
+            ("is 'master', not 'main'", {"production_branch": "master"}),
+            ("HTTP 403", {"api_status": 403}), ("HTTP 404", {"api_status": 404}), ("HTTP 500", {"api_status": 500}),
+            ("not the expected JSON", {"api_answer": b"<html>"}),
+            ("not the expected JSON", {"api_answer": {"success": True, "result": {"name": fp.PROJECT}}}),
+            ("not the expected JSON", {"api_answer": {"success": True, "result": {
+                "name": "another-project", "production_branch": "main"}}}),
+            ("not the expected JSON", {"api_answer": {"success": False, "result": {
+                "name": fp.PROJECT, "production_branch": "main"}}}),
+            ("not the expected JSON", {"api_answer": {"success": True, "result": {
+                "name": fp.PROJECT, "production_branch": None}}}),
+        ]
+        for message, state in answers:
+            for stage in (fp.PREVIEW, fp.PRODUCTION):
+                with self.subTest(message, stage=stage):
+                    self.cloud = Cloud()
+                    for key, value in state.items():
+                        setattr(self.cloud, key, value)
+                    with self.assertRaisesRegex(rl.GuardError, re.escape(message)):
+                        self.upload(stage, site, info, preview)
+                    self.assertEqual(self.cloud.uploads, [])
+
+    def test_a_repeated_run_does_not_upload_to_the_public_site_again(self) -> None:
         site, info = self.build()
         self.release(site, info)
-        dev, production = self.release(site, info)
-        self.assertEqual(len(self.cloud.uploads), 2)
-        self.assertEqual([dev["uploaded"], production["uploaded"], dev["verified"], production["verified"]],
-                         [False, False, True, True])
+        preview, production = self.release(site, info)
+        self.assertEqual(self.cloud.uploads, [fp.PREVIEW_BRANCH, fp.PRODUCTION_BRANCH, fp.PREVIEW_BRANCH])
+        self.assertEqual([production["uploaded"], preview["verified"], production["verified"]], [False, True, True])
 
-    def test_a_new_commit_replaces_both_environments(self) -> None:
+    def test_a_new_commit_replaces_the_public_site(self) -> None:
         self.release(*self.build())
         site, info = self.build(sha=SHA2, name="site2")
-        dev, production = self.release(site, info)
-        self.assertTrue(dev["uploaded"] and production["uploaded"] and production["verified"])
-        self.assertEqual(json.loads(self.cloud.content[HOSTS[fp.PRODUCTION]][fp.VERSION_FILE])["sha"], SHA2)
+        preview, production = self.release(site, info)
+        self.assertTrue(preview["uploaded"] and production["uploaded"] and production["verified"])
+        self.assertEqual(json.loads(self.cloud.content[HOST][fp.VERSION_FILE])["sha"], SHA2)
 
-    def test_dev_that_serves_other_bytes_stops_production(self) -> None:
+    def test_a_preview_that_serves_other_bytes_stops_production(self) -> None:
         site, info = self.build()
 
         def corrupt(host: str) -> None:
             self.cloud.content[host]["static/dashboard.js"] = b"changed on the way"
         self.cloud.after_upload = corrupt
-        dev = self.deploy(fp.DEV, site, info)
-        self.assertFalse(dev["verified"])
-        self.assertEqual([item["path"] for item in dev["failures"]], ["/static/dashboard.js"])
+        preview = self.stage(fp.PREVIEW, site, info)
+        self.assertFalse(preview["verified"])
+        self.assertEqual([item["path"] for item in preview["failures"]], ["/static/dashboard.js"])
         with self.assertRaisesRegex(rl.GuardError, "did not succeed"):
-            self.deploy(fp.PRODUCTION, site, info, dev)
-        self.assertEqual(self.cloud.uploads, [fp.EXPECTED_PROJECT[fp.DEV]])
+            self.upload(fp.PRODUCTION, site, info, preview)
+        self.assertEqual(self.cloud.uploads, [fp.PREVIEW_BRANCH])
 
-    def test_a_missing_page_or_asset_on_the_site_fails(self) -> None:
+    def test_a_missing_page_or_asset_on_the_preview_fails(self) -> None:
         for rel, path in (("dashboard/index.html", "/dashboard/"), ("static/portal.css", "/static/portal.css")):
             with self.subTest(rel):
                 self.cloud = Cloud()
                 self.cloud.after_upload = lambda host, rel=rel: self.cloud.content[host].pop(rel)
                 site, info = self.build(name=rel.replace("/", "-"))
-                dev = self.deploy(fp.DEV, site, info)
-                self.assertFalse(dev["verified"])
-                self.assertIn(path, [item["path"] for item in dev["failures"]])
+                preview = self.stage(fp.PREVIEW, site, info)
+                self.assertFalse(preview["verified"])
+                self.assertIn(path, [item["path"] for item in preview["failures"]])
 
-    def test_production_needs_devs_verdict_for_exactly_this_artifact(self) -> None:
+    def test_production_needs_the_previews_verdict_for_exactly_this_artifact(self) -> None:
         site, info = self.build()
-        dev = self.deploy(fp.DEV, site, info)
-        bad = [None, {}, {**dev, "verified": False}, {**dev, "sha": SHA2}, {**dev, "digest": "0" * 64},
-               {**dev, "build": "0" * 64}, {**dev, "files": dev["files"] - 1}, {**dev, "environment": fp.PRODUCTION},
-               {**dev, "url": "https://elsewhere.example.org"}, {**dev, "failures": [{"path": "/"}]},
-               {**dev, "routes": dev["routes"][:-1]}, {key: value for key, value in dev.items() if key != "routes"},
-               {**dev, "pages": ["/", "/dashboard/"]}]
+        preview = self.stage(fp.PREVIEW, site, info)
+        bad = [None, {}, {**preview, "verified": False}, {**preview, "sha": SHA2}, {**preview, "digest": "0" * 64},
+               {**preview, "build": "0" * 64}, {**preview, "files": preview["files"] - 1},
+               {**preview, "stage": fp.PRODUCTION}, {**preview, "version": 1},
+               {**preview, "url": "https://elsewhere.example.org"}, {**preview, "url": f"https://{HOST}"},
+               {**preview, "url": f"https://candidate.{HOST}"}, {**preview, "url": "https://00000001.other.pages.dev"},
+               {**preview, "failures": [{"path": "/"}]}, {**preview, "routes": preview["routes"][:-1]},
+               {key: value for key, value in preview.items() if key != "routes"},
+               {**preview, "pages": ["/", "/dashboard/"]}, {**preview, "data": None},
+               {**preview, "data": {**preview["data"], "source": DATA + "x/"}},
+               {**preview, "data": {**preview["data"], "requests": 0}}]
         for verdict in bad:
             with self.subTest(verdict=verdict), self.assertRaises(rl.GuardError):
-                self.deploy(fp.PRODUCTION, site, info, verdict)
-        self.assertEqual(self.cloud.uploads, [fp.EXPECTED_PROJECT[fp.DEV]])
+                self.upload(fp.PRODUCTION, site, info, verdict)
+        self.assertEqual(self.cloud.uploads, [fp.PREVIEW_BRANCH])
+        self.assertEqual(self.cloud.with_token(), {API_HOST})
 
-    def test_a_changed_artifact_is_not_deployed(self) -> None:
+    def test_a_changed_or_unchecked_artifact_is_not_uploaded(self) -> None:
         site, info = self.build()
         (site / "index.html").write_text("something else", encoding="utf-8")
         with self.assertRaisesRegex(rl.GuardError, "digest mismatch"):
-            self.deploy(fp.DEV, site, info)
+            self.upload(fp.PREVIEW, site, info)
         with self.assertRaisesRegex(rl.GuardError, "different commit"):
             fp.read_site(*self.build(name="other")[:1], SHA2, self.build(name="third")[1]["digest"])
-        self.assertEqual(self.cloud.uploads, [])
+        # upload does not trust the build step: it reads the artifact it was given.
+        for name, page in (("replay", REPLAY), ("base", MONITOR.replace(SHELL, '<base href="//x.example.net/">' + SHELL))):
+            handmade, stamp = self.stamped({**SITE, "dashboard/index.html": page, "dashboard/dashboard-app.js": ""}, name)
+            with self.subTest(name), self.assertRaisesRegex(
+                    rl.GuardError, "is not the factory monitor with real data|must be a path on the site itself"):
+                self.upload(fp.PREVIEW, handmade, stamp)
+        self.assertEqual((self.cloud.uploads, self.cloud.requests), ([], []))
 
-    def test_a_public_dev_is_never_uploaded_to(self) -> None:
-        site, info = self.build()
-        self.cloud.public.add(HOSTS[fp.DEV])
-        for content in ({}, {"index.html": b"public"}):
-            self.cloud.content[HOSTS[fp.DEV]] = content
-            with self.assertRaisesRegex(rl.GuardError, "NOT behind" if content else "could not confirm"):
-                self.deploy(fp.DEV, site, info)
-        self.assertEqual(self.cloud.uploads, [])
-
-    def test_the_service_token_only_goes_to_the_environments_own_host(self) -> None:
-        site, info = self.build()
-        self.cloud.redirects["/static/portal.js"] = "https://collector.example.net/static/portal.js"
-        dev = self.deploy(fp.DEV, site, info)
-        self.assertEqual([item["path"] for item in dev["failures"]], ["/static/portal.js"])
-        self.assertIn("another host", dev["failures"][0]["detail"])
-        self.assertEqual({host for host, with_token in self.cloud.requests if with_token}, {HOSTS[fp.DEV]})
-        self.assertEqual({host for host, _ in self.cloud.requests},
-                         {HOSTS[fp.DEV], "abc123." + HOSTS[fp.DEV], fp.DATA_HOST})
-        self.assertNotIn("collector.example.net", {host for host, _ in self.cloud.requests})
-
-    def test_settings_are_checked_before_anything_is_uploaded(self) -> None:
+    def test_only_the_fixed_project_is_ever_named(self) -> None:
         site, info = self.build()
         cases = {
-            "must be 'government-x-factory-dev'": {"FACTORY_PAGES_PROJECT": "some-other-project"},
-            "application release": {"FACTORY_PAGES_PROJECT": "example-app-dev"},
-            "must be https://government-x-factory-dev.pages.dev": {"FACTORY_PAGES_URL": "https://app.example.org"},
-            "not another host": {"FACTORY_PAGES_URL": URLS[fp.PRODUCTION]},
-            "(the normal host": {"FACTORY_PAGES_URL": f"https://preview.{HOSTS[fp.DEV]}"},
-            "application's site": {"DEV_URL": f"https://{HOSTS[fp.DEV]}/"},
-            "site root": {"FACTORY_PAGES_URL": URLS[fp.DEV] + "/dashboard/"},
-            "secrets not set on the factory-dev environment: CF_ACCESS_CLIENT_SECRET": {"CF_ACCESS_CLIENT_SECRET": ""},
-            "secrets not set on the factory-dev environment: CLOUDFLARE_API_TOKEN": {"CLOUDFLARE_API_TOKEN": ""},
-            "variables not set": {"FACTORY_PAGES_URL": ""},
-            "CLOUDFLARE_ACCOUNT_ID": {"CLOUDFLARE_ACCOUNT_ID": "not-an-id"},
+            "CLOUDFLARE_ACCOUNT_ID must be": {"CLOUDFLARE_ACCOUNT_ID": "not-an-id"},
+            "secret CLOUDFLARE_API_TOKEN is not set on the production environment": {"CLOUDFLARE_API_TOKEN": ""},
+            "application release": {"PROD_PAGES_PROJECT": fp.PROJECT},
+            "application's site (DEV_URL)": {"DEV_URL": f"https://{HOST}/"},
+            "application's site (PROD_URL)": {"PROD_URL": f"https://preview.{HOST}"},
         }
         for message, changes in cases.items():
             with self.subTest(message), self.assertRaisesRegex(rl.GuardError, re.escape(message)):
-                self.deploy(fp.DEV, site, info, **changes)
-        with self.assertRaisesRegex(rl.GuardError, "application release"):
-            self.deploy(fp.DEV, site, info, DEV_PAGES_PROJECT=fp.EXPECTED_PROJECT[fp.DEV])
-        for peer in ("", URLS[fp.DEV], "https://app.example.org", "https://collector.example.net"):
-            with self.subTest(peer=peer), self.assertRaisesRegex(rl.GuardError, "factory-production"):
-                fp.deploy(env_of(fp.DEV), fp.DEV, site, SHA1, info["digest"], peer, wrangler=self.cloud.wrangler,
-                          fetch=self.cloud.fetch, sleep=self.sleeps.append)
+                self.upload(fp.PREVIEW, site, info, **changes)
         self.assertEqual((self.cloud.uploads, self.cloud.requests), ([], []))
+        # No setting can move the upload: variables of the earlier design are not read at all.
+        preview = fp.upload({**UPLOADING, "FACTORY_PAGES_PROJECT": "example-app", "FACTORY_PAGES_URL":
+                             "https://app.example.org", "FACTORY_DEMO_PAGES_PROJECT": "example-app"},
+                            fp.PREVIEW, site, SHA1, info["digest"], wrangler=self.cloud.wrangler, fetch=self.cloud.fetch)
+        self.assertEqual(preview["url"], f"https://00000001.{HOST}")
+        self.assertEqual((fp.PROJECT, fp.SITE_URL, fp.ENVIRONMENT), ("clearpath-factory",
+                                                                     "https://clearpath-factory.pages.dev", "production"))
+
+
+class CredentialTest(Portal):
+    """The upload token reaches Cloudflare's API and wrangler, and nothing that is verified."""
+
+    def test_the_token_is_sent_to_cloudflares_api_only(self) -> None:
+        site, info = self.build()
+        preview, production = self.release(site, info)
+        self.assertTrue(production["verified"])
+        self.assertEqual(self.cloud.with_token(), {API_HOST})
+        self.assertEqual(self.cloud.hosts(), {API_HOST, HOST, f"00000001.{HOST}", fp.DATA_HOST})
+        self.assertEqual([sent for host, sent in self.cloud.requests if host != API_HOST and sent], [])
+        for child in self.cloud.wrangler_env:
+            self.assertEqual(child["CLOUDFLARE_API_TOKEN"], TOKEN)
+
+    def test_verify_refuses_to_run_where_the_token_is(self) -> None:
+        site, info = self.build()
+        uploaded = self.upload(fp.PREVIEW, site, info)
+        before = len(self.cloud.requests)
+        for stage, url in ((fp.PREVIEW, uploaded["url"]), (fp.PRODUCTION, fp.SITE_URL)):
+            with self.subTest(stage), self.assertRaisesRegex(rl.GuardError, "verify must run without"):
+                self.verify(stage, site, info, url, CLOUDFLARE_API_TOKEN=TOKEN)
+        self.assertEqual(len(self.cloud.requests), before)
+
+    def test_wrangler_gets_the_token_and_nothing_else_of_the_job(self) -> None:
+        site, _ = self.build()
+        seen: dict = {}
+
+        def run(argv, cwd, env, **options):
+            seen.update(argv=argv, env=env, cwd_files=list(Path(cwd).iterdir()))
+            return mock.Mock(returncode=0, stdout=f"https://0a1b2c3d.{HOST}\n")
+        job = {**UPLOADING, "PATH": "/usr/bin", "HOME": "/home/x", "GH_TOKEN": "gh", "GITHUB_TOKEN": "gh",
+               "CF_ACCESS_CLIENT_SECRET": "s", "ACTIONS_RUNTIME_TOKEN": "r"}
+        with mock.patch.object(fp.subprocess, "run", run), contextlib.redirect_stdout(io.StringIO()):
+            log = fp.run_wrangler(site, SHA1, fp.PREVIEW_BRANCH, job)
+        self.assertEqual(fp.upload_address(log), f"https://0a1b2c3d.{HOST}")
+        self.assertEqual(set(seen["env"]), {"PATH", "HOME", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN",
+                                            "WRANGLER_SEND_METRICS", "CI"})
+        argv = seen["argv"]
+        self.assertEqual(argv[:5], ["npx", "--yes", rl.WRANGLER, "pages", "deploy"])
+        self.assertEqual((argv[argv.index("--project-name") + 1], argv[argv.index("--branch") + 1]),
+                         (fp.PROJECT, fp.PREVIEW_BRANCH))
+        self.assertEqual(seen["cwd_files"], [])
+        self.assertNotIn(TOKEN, " ".join(argv))
+
+    def test_the_upload_address_is_read_strictly(self) -> None:
+        own, alias = f"https://0a1b2c3d.{HOST}", f"https://{fp.PREVIEW_BRANCH}.{HOST}"
+        self.assertEqual(fp.upload_address(f"x {own} y\nalias {alias}\n{own}\n"), own)
+        for log in ("", alias, f"https://{HOST}", f"{own} https://0a1b2c3e.{HOST}",
+                    "https://0a1b2c3d.other-project.pages.dev", f"https://0a1b2c3d.{HOST}.example.net"):
+            with self.subTest(log=log), self.assertRaisesRegex(rl.GuardError, "exactly one upload address"):
+                fp.upload_address(log)
+        for url in (f"https://{HOST}", alias, own + "/", own + "/dashboard/", "http://" + own[8:],
+                    f"https://0a1b2c3d.{HOST}.example.net", "https://0a1b2c3d.other.pages.dev", ""):
+            with self.subTest(url=url), self.assertRaises(rl.GuardError):
+                fp.preview_target(url)
+        self.assertEqual(fp.preview_target(own).host, f"0a1b2c3d.{HOST}")
+
+    def test_nothing_secret_is_written_to_the_log_or_the_verdict(self) -> None:
+        site, info = self.build()
+        out, summary = self.tmp / "out", self.tmp / "summary"
+        printed = io.StringIO()
+        env = {**UPLOADING, "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(summary)}
+        argv = ["--site", str(site), "--sha", SHA1, "--digest", info["digest"]]
+        with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed), \
+                mock.patch.object(rl, "http_get", self.cloud.fetch), mock.patch.object(fp.time, "sleep"), \
+                mock.patch.object(fp, "run_wrangler", self.cloud.wrangler):
+            for state in ({}, {"api_status": 403}):
+                for key, value in state.items():
+                    setattr(self.cloud, key, value)
+                with mock.patch.dict(os.environ, env, clear=True):
+                    code = fp.main(["upload", "--stage", fp.PREVIEW, *argv])
+                self.assertEqual(code, 1 if state else 0)
+            with mock.patch.dict(os.environ, {**env, "CLOUDFLARE_API_TOKEN": ""}, clear=True):
+                self.assertEqual(fp.main(["verify", "--stage", fp.PREVIEW, *argv, "--url", f"https://00000001.{HOST}",
+                                          "--out", str(self.tmp / "verdict.json")]), 0)
+        written = printed.getvalue() + out.read_text() + summary.read_text() + (self.tmp / "verdict.json").read_text()
+        self.assertIn("HTTP 403", written)
+        self.assertNotIn(TOKEN, written)
+        self.assertNotIn(ACCOUNT, written)
 
 
 class PublicAddressTest(Portal):
-    """The addresses people open: /dashboard and /dashboard/?issue=N on the public site's own host."""
-
-    def routes(self, name: str = fp.DEV) -> list[str]:
-        host = HOSTS[name]
-        return [url for url in self.cloud.urls if url.startswith(f"https://{host}/dashboard")]
+    """The addresses people open: /dashboard and /dashboard/?issue=N on the site's own host."""
 
     def test_shared_addresses_reach_the_built_page_with_the_issue_number(self) -> None:
         site, info = self.build()
-        dev, production = self.release(site, info)
-        self.assertEqual(dev["routes"], ["/dashboard", "/dashboard?issue=68", "/dashboard/?issue=68"])
-        self.assertEqual((production["routes"], production["verified"], production["public"], dev["public"]),
-                         (dev["routes"], True, True, False))
-        for name in (fp.DEV, fp.PRODUCTION):
-            asked = self.routes(name)
+        preview, production = self.release(site, info)
+        self.assertEqual(preview["routes"], ["/dashboard", "/dashboard?issue=68", "/dashboard/?issue=68"])
+        self.assertEqual((production["routes"], production["verified"]), (preview["routes"], True))
+        for host in (f"00000001.{HOST}", HOST):
             for url in ("/dashboard", "/dashboard?issue=68", "/dashboard/?issue=68", "/dashboard/"):
-                self.assertIn(f"https://{HOSTS[name]}{url}", asked)
+                self.assertIn(f"https://{host}{url}", self.cloud.urls)
 
-    def test_production_is_read_without_any_credential(self) -> None:
+    def test_a_preview_behind_a_login_is_not_verified_and_stops_production(self) -> None:
         site, info = self.build()
-        self.release(site, info)
-        to_production = [sent for host, sent in self.cloud.requests if host.endswith(HOSTS[fp.PRODUCTION])]
-        self.assertTrue(to_production and not any(to_production))
-        # Even if someone stores a service token on the public Environment, it is not sent.
-        self.cloud = Cloud()
-        dev = self.deploy(fp.DEV, site, info)
-        self.deploy(fp.PRODUCTION, site, info, dev, CF_ACCESS_CLIENT_ID="id-x", CF_ACCESS_CLIENT_SECRET="secret-x")
-        self.assertFalse(any(sent for host, sent in self.cloud.requests if host.endswith(HOSTS[fp.PRODUCTION])))
-        self.assertEqual(fp.secrets_of(fp.PRODUCTION), ("CLOUDFLARE_API_TOKEN",))
+        uploaded = self.upload(fp.PREVIEW, site, info)
+        self.cloud.login.add(urllib.parse.urlsplit(uploaded["url"]).hostname)
+        preview = self.verify(fp.PREVIEW, site, info, uploaded["url"])
+        self.assertFalse(preview["verified"])
+        self.assertIn("the login of Cloudflare Access", preview["failures"][0]["detail"])
+        with self.assertRaisesRegex(rl.GuardError, "did not succeed"):
+            self.upload(fp.PRODUCTION, site, info, preview)
+        self.assertEqual(self.cloud.uploads, [fp.PREVIEW_BRANCH])
+        self.assertNotIn(TEAM, self.cloud.hosts())
 
-    def test_a_login_page_on_production_is_not_a_deployment(self) -> None:
+    def test_a_login_page_on_the_public_site_is_not_a_deployment(self) -> None:
         site, info = self.build()
-        dev = self.deploy(fp.DEV, site, info)
-        self.cloud.public.clear()
-        with self.assertRaisesRegex(rl.GuardError, "login of Cloudflare Access"):
-            self.deploy(fp.PRODUCTION, site, info, dev)
-        self.assertEqual(self.cloud.uploads, [fp.EXPECTED_PROJECT[fp.DEV]])
-        # Access switched on while the upload is in progress: uploaded, but reported as a failure.
-        self.cloud.public.add(HOSTS[fp.PRODUCTION])
-        self.cloud.after_upload = lambda host: self.cloud.public.clear()
-        with self.assertRaisesRegex(rl.GuardError, "login of Cloudflare Access"):
-            self.deploy(fp.PRODUCTION, site, info, dev)
+        preview = self.stage(fp.PREVIEW, site, info)
+        self.upload(fp.PRODUCTION, site, info, preview)
+        self.cloud.login.add(HOST)
+        production = self.verify(fp.PRODUCTION, site, info, fp.SITE_URL)
+        self.assertFalse(production["verified"])
+        self.assertIn("the login of Cloudflare Access", production["failures"][0]["detail"])
+        with self.assertRaisesRegex(rl.GuardError, "nowhere else"):
+            self.verify(fp.PRODUCTION, site, info, preview["url"])
 
     def test_a_site_that_sends_visitors_elsewhere_is_not_a_deployment(self) -> None:
         site, info = self.build()
-        dev = self.deploy(fp.DEV, site, info)
+        uploaded = self.upload(fp.PREVIEW, site, info)
         self.cloud.redirects["/"] = "https://collector.example.net/"
-        with self.assertRaisesRegex(rl.GuardError, "another host"):
-            self.deploy(fp.PRODUCTION, site, info, dev)
-        self.assertNotIn("collector.example.net", {host for host, _ in self.cloud.requests})
-        self.assertEqual(self.cloud.uploads, [fp.EXPECTED_PROJECT[fp.DEV]])
+        preview = self.verify(fp.PREVIEW, site, info, uploaded["url"])
+        self.assertIn("another host", preview["failures"][0]["detail"])
+        self.assertNotIn("collector.example.net", self.cloud.hosts())
 
     def test_only_the_built_dashboard_counts_at_the_shared_addresses(self) -> None:
-        """Each case breaks the canonical address in one way; dev fails and production is never touched."""
+        """Each case breaks the canonical address in one way; the preview fails and production is never touched."""
         other_host = "https://collector.example.net/dashboard/"
         login = f"https://{TEAM}/cdn-cgi/access/login/x"
 
@@ -356,7 +482,7 @@ class PublicAddressTest(Portal):
                                     "HTTP 404"),
             "the issue number is dropped": (None, {}, False, "another address on the site"),
             "redirect to another host": (None, {"/dashboard": other_host}, True, "another host"),
-            "redirect to a login page": (None, {"/dashboard": login}, True, "another host"),
+            "redirect to a login page": (None, {"/dashboard": login}, True, "the login of Cloudflare Access"),
             "redirect to the demo": (None, {"/dashboard": "/demo/"}, True, "answered at /demo/, not at /dashboard/"),
             "redirect to the old file": (None, {"/dashboard": "/dashboard.html"}, True, ""),
         }
@@ -367,24 +493,22 @@ class PublicAddressTest(Portal):
                 if change:
                     self.cloud.after_upload = change
                 site, info = self.build(name=f"case{number}")
-                dev = self.deploy(fp.DEV, site, info)
-                failed = {item["path"]: item["detail"] for item in dev["failures"]}
-                self.assertFalse(dev["verified"])
-                self.assertTrue(set(failed) & set(dev["routes"]), failed)
-                self.assertIn(detail, " ".join(failed[name] for name in dev["routes"] if name in failed))
+                preview = self.stage(fp.PREVIEW, site, info)
+                failed = {item["path"]: item["detail"] for item in preview["failures"]}
+                self.assertFalse(preview["verified"])
+                self.assertTrue(set(failed) & set(preview["routes"]), failed)
+                self.assertIn(detail, " ".join(failed[name] for name in preview["routes"] if name in failed))
                 with self.assertRaisesRegex(rl.GuardError, "did not succeed"):
-                    self.deploy(fp.PRODUCTION, site, info, dev)
-                self.assertEqual(self.cloud.uploads, [fp.EXPECTED_PROJECT[fp.DEV]])
-                self.assertNotIn("collector.example.net", {host for host, _ in self.cloud.requests})
-                self.assertNotIn(TEAM, {host for host, _ in self.cloud.requests})
+                    self.upload(fp.PRODUCTION, site, info, preview)
+                self.assertEqual(self.cloud.uploads, [fp.PREVIEW_BRANCH])
+                self.assertFalse({"collector.example.net", TEAM} & self.cloud.hosts())
 
-    def test_real_data_is_read_before_anything_is_uploaded(self) -> None:
+    def test_real_data_is_read_at_every_stage(self) -> None:
         site, info = self.build()
-        dev, production = self.release(site, info)
+        preview, production = self.release(site, info)
         expected = {"source": DATA, "requests": 2, "issue": 68}
-        self.assertEqual((dev["data"], production["data"]), (expected, expected))
+        self.assertEqual((preview["data"], production["data"]), (expected, expected))
         self.assertEqual(self.cloud.read, ["index.json", "issue-68.json"] * 2)
-        self.assertFalse(any(sent for host, sent in self.cloud.requests if host == fp.DATA_HOST))
         broken = {
             "index.json: HTTP 404": {"index.json": None},
             "lists no real request to select": {"index.json": {"repo": REPO, "requests": []}},
@@ -398,102 +522,38 @@ class PublicAddressTest(Portal):
             "issue-68.json is not the snapshot": {"issue-68.json": {"repo": REPO, "issue": 68}},
         }
         for message, changes in broken.items():
-            for name in (fp.DEV, fp.PRODUCTION):
-                with self.subTest(message, name=name):
-                    self.cloud = Cloud()
-                    for file, document in changes.items():
-                        if document is None:
-                            del self.cloud.snapshots[file]
-                        else:
-                            self.cloud.snapshots[file] = document
-                    with self.assertRaisesRegex(rl.GuardError, re.escape(message)):
-                        self.deploy(name, site, info, dev)
-                    self.assertEqual(self.cloud.uploads, [])
-                    self.assertEqual({host for host, _ in self.cloud.requests}, {fp.DATA_HOST})
-        with self.assertRaisesRegex(rl.GuardError, "another repository"):
-            self.deploy(fp.DEV, site, info, REPO="other-org/other-repo")
-        with self.assertRaisesRegex(rl.GuardError, "another repository"):
-            self.deploy(fp.DEV, site, info, REPO="")
-        for verdict in ({**dev, "data": None}, {**dev, "data": {**expected, "source": DATA + "x/"}},
-                        {**dev, "data": {**expected, "requests": 0}},
-                        {key: value for key, value in dev.items() if key != "data"}):
-            with self.subTest(verdict=verdict.get("data")), self.assertRaisesRegex(rl.GuardError, "real data"):
-                self.deploy(fp.PRODUCTION, site, info, verdict)
-
-    def test_an_artifact_without_the_monitor_is_not_deployed_even_if_it_was_stamped(self) -> None:
-        """deploy does not trust the build step: it reads the artifact it was given."""
-        site = self.tmp / "handmade"
-        builder_of({**SITE, "dashboard/index.html": REPLAY, "dashboard/dashboard-app.js": ""})(self.tmp, site)
-        files = fp.check_tree(site)
-        stamp = {"sha": SHA1, "build": fp.build_digest(site, files)}
-        (site / fp.VERSION_FILE).write_text(json.dumps(stamp) + "\n", encoding="utf-8")
-        info = {"sha": SHA1, "digest": rl.tree_digest(site)}
-        with self.assertRaisesRegex(rl.GuardError, "is not the factory monitor with real data"):
-            self.deploy(fp.DEV, site, info)
-        self.assertEqual((self.cloud.uploads, self.cloud.requests), ([], []))
+            with self.subTest(message):
+                self.cloud = Cloud()
+                uploaded = self.upload(fp.PREVIEW, site, info)
+                for file, document in changes.items():
+                    if document is None:
+                        del self.cloud.snapshots[file]
+                    else:
+                        self.cloud.snapshots[file] = document
+                unread = self.verify(fp.PREVIEW, site, info, uploaded["url"])
+                self.assertFalse(unread["verified"])
+                self.assertIn(message, unread["failures"][0]["detail"])
+                with self.assertRaisesRegex(rl.GuardError, "did not succeed"):
+                    self.upload(fp.PRODUCTION, site, info, unread)
+                self.assertEqual(self.cloud.uploads, [fp.PREVIEW_BRANCH])
+                with self.assertRaisesRegex(fp.NotReady, re.escape(message)):
+                    fp.check_data(site, REPO, self.cloud.fetch, self.sleeps.append)
+        for repo in ("other-org/other-repo", ""):
+            self.assertIn("another repository",
+                          self.verify(fp.PREVIEW, site, info, preview["url"], REPO=repo)["failures"][0]["detail"])
 
     def test_requests_are_only_built_for_the_sites_own_host(self) -> None:
-        target = rl.Target(fp.PRODUCTION, fp.EXPECTED_PROJECT[fp.PRODUCTION], URLS[fp.PRODUCTION])
+        target = rl.Target(fp.PRODUCTION, fp.PROJECT, fp.SITE_URL)
         for path, query in (("/dashboard", "issue=68&next=https://collector.example.net"), ("/dashboard", "a b"),
                             ("//collector.example.net/", ""), ("/../x", ""), ("/dashboard?issue=68", "")):
             with self.subTest(path=path, query=query), self.assertRaisesRegex(rl.GuardError, "refusing"):
-                fp.site_get(target, path, None, self.cloud.fetch, query)
+                fp.site_get(target, path, self.cloud.fetch, query)
         self.assertEqual(self.cloud.requests, [])
         self.assertEqual(fp.elsewhere("/dashboard/?issue=68", "a.example.org"), "")
         self.assertEqual(fp.elsewhere("https://a.example.org/x", "a.example.org"), "")
         for location in ("https://b.example.org/x", "http://a.example.org/x", "https://a.example.org:8443/x",
                          "//b.example.org/x", "https://a.example.org:x/"):
             self.assertEqual(fp.elsewhere(location, "a.example.org"), "another host", location)
-
-
-class SettingsTest(Portal):
-    def check(self, name: str, event: str = "schedule", **changes) -> dict:
-        return fp.settings(env_of(name, **changes), name, event, fetch=self.cloud.fetch)
-
-    def test_unset_variables_wait_on_automatic_runs_and_fail_on_request(self) -> None:
-        for changes in ({"FACTORY_PAGES_PROJECT": ""}, {"FACTORY_PAGES_URL": " "},
-                        {"FACTORY_PAGES_PROJECT": "", "FACTORY_PAGES_URL": "", "CLOUDFLARE_API_TOKEN": ""}):
-            for event in rl.AUTOMATIC_EVENTS:
-                self.assertEqual(self.check(fp.DEV, event, **changes)["state"], "waiting")
-            with self.assertRaisesRegex(rl.GuardError, "not possible yet"):
-                self.check(fp.DEV, "workflow_dispatch", **changes)
-        self.assertEqual(self.cloud.requests, [])
-
-    def test_invalid_settings_fail_even_on_automatic_runs(self) -> None:
-        for changes in ({"FACTORY_PAGES_PROJECT": "example-app"}, {"FACTORY_PAGES_URL": "http://" + HOSTS[fp.DEV]},
-                        {"FACTORY_PAGES_URL": "https://collector.example.net"},
-                        {"FACTORY_PAGES_URL": URLS[fp.PRODUCTION]}, {"PROD_URL": URLS[fp.DEV]},
-                        {"CF_ACCESS_CLIENT_ID": ""}, {"CF_ACCESS_TEAM_DOMAIN": "example.org"}):
-            with self.subTest(changes=changes), self.assertRaises(rl.GuardError):
-                self.check(fp.DEV, **changes)
-        with self.assertRaisesRegex(rl.GuardError, "must be 'clearpath-factory'"):
-            self.check(fp.PRODUCTION, FACTORY_PAGES_PROJECT=fp.EXPECTED_PROJECT[fp.DEV])
-        self.assertEqual(self.cloud.requests, [], "no request, with or without a token, before the settings are valid")
-
-    def test_waiting_names_what_the_administrator_has_to_enter(self) -> None:
-        reasons = {name: self.check(name, FACTORY_PAGES_PROJECT="", FACTORY_PAGES_URL="")["reasons"][0]
-                   for name in (fp.DEV, fp.PRODUCTION)}
-        self.assertIn("FACTORY_PAGES_URL=https://clearpath-factory.pages.dev and the secrets CLOUDFLARE_API_TOKEN",
-                      reasons[fp.PRODUCTION])
-        self.assertNotIn("CF_ACCESS", reasons[fp.PRODUCTION])
-        self.assertIn("FACTORY_PAGES_PROJECT=government-x-factory-dev", reasons[fp.DEV])
-        self.assertIn("CF_ACCESS_CLIENT_SECRET", reasons[fp.DEV])
-
-    def test_the_public_site_that_still_serves_the_old_demo_is_ready_but_not_current(self) -> None:
-        self.cloud.content[HOSTS[fp.PRODUCTION]] = {"index.html": b"old", "dashboard.html": REPLAY.encode()}
-        result = self.check(fp.PRODUCTION)
-        self.assertEqual((result["state"], result["sha"], result["build"]), ("ready", "", ""))
-        self.assertFalse(any(sent for _, sent in self.cloud.requests))
-        with self.assertRaisesRegex(rl.GuardError, "secrets not set on the factory-production environment"):
-            self.check(fp.PRODUCTION, CLOUDFLARE_API_TOKEN="")
-
-    def test_ready_reports_what_the_environment_serves(self) -> None:
-        self.assertEqual(self.check(fp.PRODUCTION),
-                         {"state": "ready", "reasons": [], "url": URLS[fp.PRODUCTION], "sha": "", "build": ""})
-        site, info = self.build()
-        self.release(site, info)
-        result = self.check(fp.PRODUCTION)
-        self.assertEqual((result["sha"], result["build"]), (SHA1, info["build"]))
 
 
 class FakeRepo:
@@ -521,7 +581,7 @@ class PlanTest(Portal):
         self.form.write_text("name: request\n", encoding="utf-8")
 
     def plan(self, event: str = "schedule", repo: FakeRepo | None = None, **changes) -> tuple[str, list[str]]:
-        env = {**SHARED, "SHA": SHA1, "REPO": REPO, **changes}
+        env = {**SHARED, "SHA": SHA1, **changes}
         return fp.plan(env, event, self.tmp, repo or FakeRepo(SHA1))
 
     def test_green_head_of_main_is_deployed(self) -> None:
@@ -720,17 +780,6 @@ class BuildTest(Portal):
         with self.assertRaisesRegex(rl.GuardError, "no link to /dashboard/"):
             self.build({**SITE, "index.html": '<base href="/demo/">' + form.replace(
                 'href="static/portal.css"', 'href="/static/portal.css"')}, name="moved")
-        # deploy reads the artifact itself, so a base that leaves the site stops it there as well.
-        handmade = self.tmp / "handmade-base"
-        builder_of({**files, "dashboard/index.html": based.replace("/demo/replay/", "//collector.example.net/", 1)})(
-            self.tmp, handmade)
-        listed = fp.check_tree(handmade)
-        (handmade / fp.VERSION_FILE).write_text(
-            json.dumps({"sha": SHA1, "build": fp.build_digest(handmade, listed)}) + "\n", encoding="utf-8")
-        self.cloud = Cloud()
-        with self.assertRaisesRegex(rl.GuardError, "must be a path on the site itself"):
-            self.deploy(fp.DEV, handmade, {"sha": SHA1, "digest": rl.tree_digest(handmade)})
-        self.assertEqual((self.cloud.uploads, self.cloud.requests), ([], []))
 
     def test_page_paths(self) -> None:
         self.assertEqual([fp.page_path(rel) for rel in ("index.html", "dashboard/index.html", "static/a.js")],
@@ -760,25 +809,23 @@ class IndependenceTest(unittest.TestCase):
         parts = re.split(r"(?m)^  ([a-z-]+):\n", body)
         return dict(zip(parts[1::2], parts[2::2]))
 
-    def test_the_application_release_reads_only_its_own_production_environment(self) -> None:
+    def steps(self, job: str) -> list[str]:
+        return re.split(r"(?m)^      - ", self.jobs()[job].split("    steps:\n", 1)[1])[1:]
+
+    def test_the_application_release_is_not_affected(self) -> None:
+        """It reads the deployment records of `production`; the portal's jobs leave none there."""
         repo = FakeRepo(SHA1)
         repo.api = lambda path: repo.paths.append(path) or []  # type: ignore[method-assign]
         self.assertIsNone(rl.last_production_sha(repo))
         self.assertEqual(repo.paths, ["deployments?environment=production&per_page=100&page=1"])
-        self.assertFalse({fp.DEV, fp.PRODUCTION} & {rl.DEV, rl.PRODUCTION})
-        self.assertNotEqual(fp.VERSION_FILE, rl.VERSION_FILE)
-        self.assertFalse(set(fp.EXPECTED_PROJECT.values()) & {"", SHARED["DEV_PAGES_PROJECT"]})
-
-    def test_environments_names_and_groups_are_the_portals_own(self) -> None:
         jobs = self.jobs()
-        self.assertEqual(list(jobs), ["plan", "dev-settings", "production-settings", "build", "dev", "production"])
-        names = {job: re.findall(r"(?m)^    environment:\n      name: (\S+)\n", text) for job, text in jobs.items()}
-        self.assertEqual(names, {"plan": [], "build": [], "dev-settings": [fp.DEV], "dev": [fp.DEV],
-                                 "production-settings": [fp.PRODUCTION], "production": [fp.PRODUCTION]})
-        for job in ("dev-settings", "production-settings"):
-            self.assertIn("      deployment: false\n", jobs[job])
-        for job in ("plan", "build"):
-            self.assertNotIn("secrets.", jobs[job])
+        self.assertEqual(list(jobs), ["plan", "build", "preview", "production"])
+        blocks = {job: re.findall(r"(?m)^    environment:\n((?:      .*\n)+)", text) for job, text in jobs.items()}
+        wanted = [f"      name: {fp.ENVIRONMENT}\n      deployment: false\n"]
+        self.assertEqual(blocks, {"plan": [], "build": [], "preview": wanted, "production": wanted})
+        self.assertNotIn("\n      url:", self.workflow)
+        self.assertNotEqual(fp.VERSION_FILE, rl.VERSION_FILE)
+        self.assertNotIn(fp.PROJECT, {SHARED["DEV_PAGES_PROJECT"], SHARED["PROD_PAGES_PROJECT"]})
         group = re.search(r"(?m)^concurrency:\n  group: (\S+)\n  cancel-in-progress: false$", self.workflow)
         self.assertEqual(group and group.group(1), "factory-portal")
         self.assertNotIn("group: factory-portal", self.app_workflow)
@@ -787,43 +834,76 @@ class IndependenceTest(unittest.TestCase):
         self.assertTrue(ours and all(name.startswith("factory-portal-") for name in ours) and not ours & theirs)
         self.assertNotIn("factory_portal", self.app_workflow)
 
+    def test_no_new_setting_is_needed(self) -> None:
+        """Only what the repository already had for this site: the account id and the upload token."""
+        self.assertEqual(set(re.findall(r"secrets\.([A-Z_]+)", self.workflow)), {"CLOUDFLARE_API_TOKEN"})
+        self.assertEqual(set(re.findall(r"vars\.([A-Z_]+)", self.workflow)),
+                         {"CLOUDFLARE_ACCOUNT_ID", "RELEASE_REQUIRED_CHECK", "DEV_PAGES_PROJECT", "DEV_URL",
+                          "PROD_PAGES_PROJECT", "PROD_URL"})
+        for word in ("factory-dev", "factory-production", "FACTORY_PAGES", "CF_ACCESS_CLIENT", "project create"):
+            self.assertFalse(word in self.workflow, word)
+        source = (ROOT / "deploy/factory_portal_pages.py").read_text(encoding="utf-8")
+        for word in ("FACTORY_PAGES", "CF_ACCESS_CLIENT_ID", '"project", "create"', "factory-dev"):
+            self.assertFalse(word in source, word)
+
+    def test_the_token_is_given_to_the_upload_steps_only(self) -> None:
+        holders = []
+        for job in self.jobs():
+            for step in self.steps(job):
+                if "secrets." in step:
+                    holders.append((job, re.search(r"factory_portal_pages\.py (\S+) --stage (\S+)", step).groups()))
+                    self.assertEqual(step.count("${{ secrets."), 1)
+                    self.assertNotIn("uses:", step)
+                if "factory_portal_pages.py verify" in step:
+                    self.assertNotIn("CLOUDFLARE_API_TOKEN", step)
+        self.assertEqual(holders, [("preview", ("upload", "preview")), ("production", ("upload", "production"))])
+        head = self.workflow.split("\njobs:\n", 1)[0]
+        self.assertNotIn("secrets.", head)
+        for job in ("preview", "production"):  # no job-level env carries it into the verify step
+            self.assertNotIn("secrets.", self.jobs()[job].split("    steps:\n", 1)[0])
+
     def test_nothing_else_writes_to_the_public_site(self) -> None:
         """One writer: no other workflow or deploy command can put the recorded demo on the public project."""
         workflows = {path.name: path.read_text(encoding="utf-8")
                      for path in (ROOT / ".github/workflows").glob("*.y*ml")}
         self.assertNotIn("release-factory.yml", workflows)
-        public = fp.EXPECTED_PROJECT[fp.PRODUCTION]
-        self.assertEqual(public, "clearpath-factory")
+        self.assertEqual(fp.PROJECT, "clearpath-factory")
         for name, text in workflows.items():
             if name != "factory-portal.yml":
-                for word in (public, "factory_portal_pages", "FACTORY_PAGES_", "gov/demo"):
+                for word in (fp.PROJECT, "factory_portal_pages", "FACTORY_PAGES_", "gov/demo"):
                     self.assertFalse(word in text, f"{name} mentions {word}")
         release_source = (ROOT / "deploy/release.py").read_text(encoding="utf-8")
-        for gone in (public, "gov/demo", "FACTORY_DEMO", '"project", "create"'):
+        for gone in (fp.PROJECT, "gov/demo", "FACTORY_DEMO", '"project", "create"'):
             self.assertFalse(gone in release_source, f"deploy/release.py mentions {gone}")
         self.assertFalse([name for name in dir(rl) if "factory" in name.lower()])
-        jobs = self.jobs()
-        for job in ("production-settings", "production"):
-            self.assertNotIn("CF_ACCESS_CLIENT", jobs[job])
-        self.assertEqual(self.workflow.count("wrangler"), 0)  # uploads go through factory_portal_pages.py deploy
-        self.assertEqual(len(re.findall(r"factory_portal_pages\.py deploy --env", self.workflow)), 2)
+        self.assertEqual(self.workflow.count("npx"), 0)  # uploads go through factory_portal_pages.py upload
+        self.assertEqual(re.findall(r"factory_portal_pages\.py upload --stage (\S+)", self.workflow),
+                         [fp.PREVIEW, fp.PRODUCTION])
 
     def test_actions_are_the_pinned_ones_of_the_application_release(self) -> None:
         pinned = set(re.findall(r"uses: (\S+@[0-9a-f]{40})", self.app_workflow))
         used = set(re.findall(r"uses: (\S+)", self.workflow))
         self.assertTrue(used and used <= pinned, used - pinned)
 
-    def test_production_only_follows_a_verified_dev(self) -> None:
+    def test_production_only_follows_a_verified_preview_of_the_same_commit(self) -> None:
         jobs = self.jobs()
-        self.assertIn("needs.dev.outputs.verified == 'true'", jobs["production"])
-        self.assertIn("--verdict", jobs["production"])
-        self.assertIn("needs.dev-settings.outputs.state == 'ready'", jobs["build"])
-        self.assertIn("needs.production-settings.outputs.state == 'ready'", jobs["build"])
-        # A waiting build writes no `current`, so neither Environment is touched.
-        for job in ("dev", "production"):
+        self.assertIn("needs.preview.outputs.verified == 'true'", jobs["production"])
+        self.assertIn("verified: ${{ steps.verify.outputs.verified }}", jobs["preview"])
+        self.assertIn('--verdict "$RUNNER_TEMP/preview/verdict.json"', jobs["production"])
+        # A waiting build writes no `current`, so nothing is uploaded.
+        for job in ("preview", "production"):
             self.assertIn("needs.build.outputs.current == 'false'", jobs[job])
+            self.assertEqual(jobs[job].count('--sha "$SHA" --digest "$DIGEST"'), 2)
+            self.assertIn("DIGEST: ${{ needs.build.outputs.digest }}", jobs[job])
         self.assertIn("if: steps.build.outputs.current == 'false'", jobs["build"])
         self.assertIn('--event "$EVENT"', jobs["build"])
+        head = self.workflow.split("\njobs:\n", 1)[0]
+        self.assertIn("  SHA: ${{ github.sha }}\n", head)
+        self.assertIn("    workflows: [pr-checks]\n    types: [completed]\n    branches: [main]\n", head)
+        self.assertNotIn("ref:", self.workflow)  # nothing but the run's own commit is checked out
+        for line in self.workflow.splitlines():  # no expression inside a shell command
+            if line.lstrip().startswith(("python3 ", "--", "echo ", "exit ")):
+                self.assertNotIn("${{", line)
 
 
 class CommandLineTest(Portal):
@@ -831,43 +911,59 @@ class CommandLineTest(Portal):
         out = self.tmp / f"output{len(list(self.tmp.iterdir()))}"
         with mock.patch.dict(os.environ, {**env, "GITHUB_OUTPUT": str(out)}, clear=True), \
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
-                mock.patch.object(rl, "http_get", self.cloud.fetch), mock.patch.object(fp.time, "sleep"):
+                mock.patch.object(rl, "http_get", self.cloud.fetch), mock.patch.object(fp.time, "sleep"), \
+                mock.patch.object(fp, "run_wrangler", self.cloud.wrangler):
             code = fp.main(argv)
         lines = out.read_text(encoding="utf-8").splitlines() if out.exists() else []
         return code, dict(line.split("=", 1) for line in lines)
 
-    def test_unconfigured_environments_report_waiting_and_invalid_ones_fail(self) -> None:
-        argv = ["settings", "--env", fp.DEV, "--event", "schedule"]
-        self.assertEqual(self.run_cli(argv, SHARED), (0, {"state": "waiting", "url": "", "served_sha": "",
-                                                           "served_build": ""}))
-        self.assertEqual(self.run_cli(argv, env_of(fp.DEV, FACTORY_PAGES_PROJECT="example-app"))[0], 1)
-        self.assertEqual(self.run_cli(argv[:-1] + ["workflow_dispatch"], SHARED)[0], 1)
-
-    def test_build_reports_when_production_is_already_current(self) -> None:
+    def package(self, extra: str = "") -> dict:
         package = self.tmp / "factory_portal"
         package.mkdir()
         (package / "__main__.py").write_text(
-            "import sys\nfrom pathlib import Path\nout = Path(sys.argv[3])\n" + WRITE_SMALLEST,
+            "import sys\nfrom pathlib import Path\nout = Path(sys.argv[3])\n" + WRITE_SMALLEST + extra,
             encoding="utf-8")
-        env = {"PATH": os.environ.get("PATH", "")}
+        return {**SHARED, "PATH": os.environ.get("PATH", "")}
+
+    def test_the_whole_run_from_build_to_the_public_site(self) -> None:
+        env = self.package()
+        site = str(self.tmp / "one")
         with contextlib.chdir(self.tmp):
-            code, first = self.run_cli(["build", "--sha", SHA1, "--out", str(self.tmp / "one")], env)
-            self.assertEqual((code, first["current"]), (0, "false"))
-            code, second = self.run_cli(["build", "--sha", SHA1, "--out", str(self.tmp / "two"), "--production-sha",
-                                         SHA1, "--production-build", first["build"]], env)
-            self.assertEqual((code, second["current"], second["digest"]), (0, "true", first["digest"]))
-            code, third = self.run_cli(["build", "--sha", SHA1, "--out", str(self.tmp / "three"), "--production-sha",
-                                        SHA2, "--production-build", first["build"]], env)
-            self.assertEqual((code, third["current"], third["state"]), (0, "false", "built"))
+            code, built = self.run_cli(["build", "--sha", SHA1, "--out", site, "--event", "schedule"], env)
+            self.assertEqual((code, built["state"], built["current"]), (0, "built", "false"))
+            common = ["--site", site, "--sha", SHA1, "--digest", built["digest"]]
+            verdict = str(self.tmp / "preview.json")
+            code, uploaded = self.run_cli(["upload", "--stage", "preview", *common], {**env, "CLOUDFLARE_API_TOKEN": TOKEN})
+            self.assertEqual((code, uploaded), (0, {"url": f"https://00000001.{HOST}", "uploaded": "true"}))
+            self.assertEqual(self.run_cli(["verify", "--stage", "preview", *common, "--url", uploaded["url"],
+                                           "--out", verdict], {**env, "CLOUDFLARE_API_TOKEN": TOKEN})[0], 1)
+            code, verified = self.run_cli(["verify", "--stage", "preview", *common, "--url", uploaded["url"],
+                                           "--out", verdict], env)
+            self.assertEqual((code, verified), (0, {"verified": "true"}))
+            self.assertEqual(self.run_cli(["upload", "--stage", "production", *common],
+                                          {**env, "CLOUDFLARE_API_TOKEN": TOKEN})[0], 1)  # no verdict
+            code, published = self.run_cli(["upload", "--stage", "production", *common, "--verdict", verdict],
+                                           {**env, "CLOUDFLARE_API_TOKEN": TOKEN})
+            self.assertEqual((code, published), (0, {"url": fp.SITE_URL, "uploaded": "true"}))
+            code, verified = self.run_cli(["verify", "--stage", "production", *common, "--url", published["url"],
+                                           "--out", str(self.tmp / "production.json")], env)
+            self.assertEqual((code, verified), (0, {"verified": "true"}))
+            self.assertEqual(self.cloud.uploads, [fp.PREVIEW_BRANCH, fp.PRODUCTION_BRANCH])
+            self.assertEqual(self.cloud.with_token(), {API_HOST})
+            # The next run of the same commit: the public site is current, nothing is uploaded.
+            code, again = self.run_cli(["build", "--sha", SHA1, "--out", str(self.tmp / "two"), "--event", "schedule"], env)
+            self.assertEqual((code, again["current"], again["digest"]), (0, "true", built["digest"]))
+            code, newer = self.run_cli(["build", "--sha", SHA2, "--out", str(self.tmp / "three")], env)
+            self.assertEqual((code, newer["current"]), (0, "false"))
+            # A preview that does not serve the build fails the step and writes no `verified`.
+            self.cloud.content[f"00000001.{HOST}"]["index.html"] = b"other"
+            self.assertEqual(self.run_cli(["verify", "--stage", "preview", *common, "--url", uploaded["url"],
+                                           "--out", verdict], env), (1, {}))
+            self.assertFalse(json.loads(Path(verdict).read_text())["verified"])
 
     def test_build_waits_while_the_dashboard_is_not_the_monitor_with_real_data(self) -> None:
-        package = self.tmp / "factory_portal"
-        package.mkdir()
-        early = WRITE_SMALLEST + f"(out / 'dashboard' / 'index.html').write_text({REPLAY!r})\n" \
-            "(out / 'dashboard' / 'dashboard-app.js').write_text('')\n"
-        (package / "__main__.py").write_text(
-            "import sys\nfrom pathlib import Path\nout = Path(sys.argv[3])\n" + early, encoding="utf-8")
-        env = {"PATH": os.environ.get("PATH", "")}
+        env = self.package(f"(out / 'dashboard' / 'index.html').write_text({REPLAY!r})\n"
+                           "(out / 'dashboard' / 'dashboard-app.js').write_text('')\n")
         with contextlib.chdir(self.tmp):
             for number, event in enumerate(rl.AUTOMATIC_EVENTS):
                 argv = ["build", "--sha", SHA1, "--out", str(self.tmp / f"wait{number}"), "--event", event]
@@ -876,6 +972,16 @@ class CommandLineTest(Portal):
                 code, outputs = self.run_cli(["build", "--sha", SHA1, "--out", str(self.tmp / f"ask{len(extra)}"),
                                               *extra], env)
                 self.assertEqual((code, outputs), (1, {}))
+        self.assertEqual(self.cloud.requests, [])
+
+    def test_build_waits_while_the_real_data_cannot_be_read(self) -> None:
+        env = self.package()
+        del self.cloud.snapshots["index.json"]
+        with contextlib.chdir(self.tmp):
+            self.assertEqual(self.run_cli(["build", "--sha", SHA1, "--out", str(self.tmp / "w"), "--event", "schedule"],
+                                          env), (0, {"state": "waiting"}))
+            self.assertEqual(self.run_cli(["build", "--sha", SHA1, "--out", str(self.tmp / "x")], env)[0], 1)
+        self.assertEqual(self.cloud.hosts(), {fp.DATA_HOST})
 
 
 if __name__ == "__main__":
