@@ -11,6 +11,8 @@ import os
 import subprocess
 import tempfile
 
+from ci import policy
+
 from .errors import FactoryFailure, PreconditionError
 from .safe_write import ALLOWED_EXTENSIONS, MAX_FILE_BYTES, MAX_FILES
 
@@ -40,6 +42,8 @@ OUTPUT_SCHEMA = {
         },
     },
 }
+
+APP_SCOPE = "app"  # the scope in ci/policy.json this generator works in
 
 # The only tool a tool-less `claude -p --json-schema` session may list.
 ALLOWED_SESSION_TOOLS = {"StructuredOutput"}
@@ -82,7 +86,9 @@ def build_prompts(issue_number, title, spec, app_files, extra_instructions=None)
     `extra_instructions` is trusted, operator-supplied text (for example the
     build-stage instructions of a domain pack). Issue text never goes here.
     """
-    system = SYSTEM_PROMPT
+    # The no-tools model cannot read AGENTS.md: the checked-in rules for app/ changes go into its prompt.
+    system = SYSTEM_PROMPT + "\nチームの共通規約（リポジトリの ci/policy.json。上の出力の規則が優先）:\n" \
+        + policy.load().prompt_rules(APP_SCOPE, "generator")
     if extra_instructions:
         system += "\n追加の規則（運用者が指定。上の出力の規則が優先）:\n" + extra_instructions.strip() + "\n"
     payload = {

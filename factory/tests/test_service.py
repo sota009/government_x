@@ -180,8 +180,22 @@ class CliTest(CommandCase):
         self.assertEqual(code, 2)
         self.assertIn("claude-not-installed", text)
 
+    def test_service_does_not_start_without_the_pinned_check_tools(self):
+        missing = [("ruff-missing", "ruff 0.17.6 is not installed in this interpreter; run `python3 -m ci.bootstrap`")]
+        with mock.patch.object(cli.static_check, "toolchain_problems", return_value=missing), \
+                mock.patch.object(cli.sys, "platform", "darwin"), mock.patch.object(service, "install") as install:
+            for command in ("once", "install"):
+                code, text = self.run_cli(command)
+                self.assertEqual(code, 2, command)
+                self.assertIn("python3 -m ci.bootstrap", text)
+                self.assertIn(".venv/bin/python -m factory", text)
+            install.assert_not_called()
+            self.assertEqual(self.run_cli("once", "--dry-run")[0], 0)  # reading only publishes nothing
+        self.assertEqual([c for c in self.calls() if "--method" in c["args"]], [])
+
     def test_install_registers_the_same_arguments_as_watch(self):
-        with mock.patch.object(cli.sys, "platform", "darwin"), mock.patch.object(service, "install") as install:
+        with mock.patch.object(cli.sys, "platform", "darwin"), mock.patch.object(service, "install") as install, \
+                mock.patch.object(cli.static_check, "toolchain_problems", return_value=[]):
             install.return_value = "/x.plist"
             code, _ = self.run_cli("install", "--interval", "90", "--no-intake")
         self.assertEqual(code, 0)

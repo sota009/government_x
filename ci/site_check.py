@@ -13,7 +13,9 @@ CHECK = "ci-site"
 SITE_DIR = "app"
 MAX_FILE_BYTES = 5 * 1024 * 1024
 FORBIDDEN_NAMES = (".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.sqlite", "*.sqlite3", "*.db",
-                   "id_rsa*", "*.bak", "*.orig", ".DS_Store", ".git", ".gitignore", "*.jsonl", "*.log")
+                   "id_rsa*", "*.bak", "*.orig", ".DS_Store", ".git", ".gitignore", "*.jsonl", "*.log",
+                   # Agent instructions are for the repository, never for the published site.
+                   "AGENTS.md", "CLAUDE.md", ".cursorrules", ".cursor")
 TEXT_SUFFIXES = (".html", ".htm", ".js", ".mjs", ".css", ".json", ".txt", ".md", ".svg", ".xml", ".csv",
                  ".webmanifest", ".map", ".yaml", ".yml")
 BINARY_SUFFIXES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico", ".woff", ".woff2", ".ttf", ".otf")

@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from typing import IO, Optional
 
 from . import render
-from .checks import run_fixed_checks
+from .checks import verify_candidate
 from .errors import (
     ClaimConflict,
     FactoryFailure,
@@ -375,13 +375,16 @@ class Runner:
         audit_tree(root)
         self.log(f"書き込み: {len(plan)} ファイル（app/ のみ）")
 
-        findings, ran = run_fixed_checks(os.path.join(root, APP_DIR), node=cfg.node)
-        findings = [str(f) for f in findings] + (lessons.verify(root) if lessons else [])
+        findings, ran, not_run = verify_candidate(
+            root, [p for p, _ in plan], node=cfg.node, extra=lessons.verify if lessons else None,
+        )
         if findings:
             raise FactoryFailure(
                 "test", f"ローカル固定テストに {len(findings)} 件の指摘があります", findings,
             )
         self.log(f"ローカル固定テスト: 合格（{len(ran)} 項目）")
+        for item in not_run:
+            self.log(f"ローカル検査の未実行: {item}")
 
         work_sha, changed = git.commit_app(
             render.commit_message(cfg.issue_number, self.state["run_id"]), {p for p, _ in plan}
@@ -391,6 +394,7 @@ class Runner:
         meta = {
             "run_id": self.state["run_id"], "base_sha": self.state["base_sha"],
             "branch": cfg.branch, "generator": getattr(self.generator, "name", "generator"),
+            "not_run": not_run,
         }
         self._save(
             phase="pushing", work_sha=work_sha, changed_files=changed, checks_run=ran,

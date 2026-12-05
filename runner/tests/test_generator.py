@@ -50,6 +50,17 @@ class PromptTest(unittest.TestCase):
         system, _ = build_prompts(7, "t", spec, [], "個人情報をログに出さない")
         self.assertIn("個人情報をログに出さない", system)
 
+    def test_checked_in_team_rules_reach_the_tool_less_model(self):
+        from ci import policy
+
+        rules = policy.load()
+        system, user = build_prompts(7, "t", parse_issue_body(ISSUE_BODY), [])
+        expected = rules.prompt_rules("app", "generator")
+        self.assertTrue(expected.strip())
+        self.assertIn(expected, system)
+        self.assertNotIn(expected, user)
+        self.assertNotIn({r["id"]: r["text"] for r in rules.rules}["tests"], system)  # a factory-only rule
+
     def test_no_mandatory_disclaimer_and_deletions_are_respected(self):
         system, _ = build_prompts(7, "t", parse_issue_body(ISSUE_BODY), [])
         self.assertNotIn("架空であることを画面に明示", system)
