@@ -126,12 +126,14 @@ flowchart TD
     S10 -.-> SLACK
 
     classDef proven fill:#d9f2e0,stroke:#1e7b34,stroke-width:2px,color:#111
+    classDef trial fill:#eef8f0,stroke:#1e7b34,stroke-width:2px,stroke-dasharray:6 4,color:#111
     classDef planned fill:#e3ecfa,stroke:#2b5fb4,stroke-dasharray:6 4,color:#111
     classDef filed fill:#f0e6f8,stroke:#7a3fa0,stroke-dasharray:2 3,color:#111
     classDef onmain fill:#fff1d0,stroke:#b26a00,stroke-width:2px,color:#111
     classDef human fill:#ffffff,stroke:#333,color:#111
     classDef info fill:#f1f1f1,stroke:#888,stroke-dasharray:2 3,color:#111
-    class S1,A1,S3,S4,S5,S6,GATE,A3,S7,S8,S9,S10 proven
+    class S1,A1,S3,S4,S6,GATE,A3,S7,S8,S9,S10 proven
+    class S5 trial
     class A2 onmain
     class REC,LEARN planned
     class F1 filed
@@ -144,14 +146,15 @@ flowchart TD
 
 | 色 | 意味 |
 |---|---|
-| 緑（実線） | `main` にあり、実際の GitHub や Cloudflare で通した証跡がある |
+| 緑（実線） | 本経路。1 件の要求（Issue #42 → PR #45）が、人の操作なしで入口から本番まで実際に通った工程 |
+| 薄い緑（破線） | 別の試験で、実際の GitHub 上で実証した工程。本経路の 1 周には含まれていない |
 | 黄（実線） | `main` にある。オフラインのテストは通っているが、実際の GitHub で通した証跡はまだ確認していない |
 | 青（破線） | PR が出ていて、`main` に入っていない |
 | 紫（点線） | Issue の起票だけ。MVP のあとに進める |
 | 白 | 人の入力と、`main` そのもの |
 | 灰（点線） | 情報の通知だけ。合否には関わらない |
 
-緑の工程は、1 件の要求（Issue #42 → PR #45）が入口から本番まで通った経路です。黄・青・紫の部分は、その 1 周では通っていません。
+実線の緑をたどると、Issue #42 → PR #45 が通った本経路になります。PR #45 は 1 回目で④と⑥に合格したので、修復（⑤）は通っていません。⑤は、別の試験（PR #15 と PR #24 での修復、PR #39 での上限の停止）で、人が起動して実証したものです。黄・青・紫の部分は、実際の GitHub ではまだ通していません。
 
 ## 通常運転の流れ
 
@@ -276,7 +279,7 @@ python3 -m repair run --repo sota009/government_x --pr <PR番号> --reviewer <�
 | コーディネーター：Issue の自動検出、自動マージ、Issue のクローズ | 実走確認済み（1 件） | Issue #42 → PR #45 → ④と⑥が同じ SHA `ef59f846` で合格 → 自動マージ → #42 をクローズ。人の操作なし |
 | ⑦ リリース候補の自動特定 | 実走確認済み（対象 1 件ずつ、2 回） | [release 47489375223](https://github.com/sota009/government_x/actions/runs/47489375223) が、前回の本番版 `a2f4701f9` 以降の対象を PR #45 と特定。初回は PR #15。複数 PR が同時に対象になる回は未確認 |
 | ⑧⑨⑩ 開発環境への配備、検証、本番 | 実走確認済み | 同じ実行で、候補 `d70bbaf9475f` の成果物（digest `680558d6…`）を開発環境に配備 → PR #45 を検証（HTTP 200、`verified=true`）→ 本番が成功。Deployments の `dev` と `production` に同じ SHA。検証定義は Issue #42 の完了条件から作られた |
-| ⑤ 修復 | 実走確認済み（起動は人） | 修正 Issue #18 → 同じ PR #15 を更新 → 再検査が成功（[Actions 47482173400](https://github.com/sota009/government_x/actions/runs/47482173400)）。上限での停止は PR #39（修正 Issue #40） |
+| ⑤ 修復 | 実走確認済み（別の試験、起動は人） | 本経路（#42 → PR #45）には含まれない。修正 Issue #18 → 同じ PR #15 を更新 → 再検査が成功（[Actions 47482173400](https://github.com/sota009/government_x/actions/runs/47482173400)）。上限での停止は PR #39（修正 Issue #40） |
 | コーディネーター：修復の自動開始 | `main` にある | PR #45 は 1 回目で合格したので、自動で始まる修復は実際の GitHub では通していない |
 | Slack 通知（開発環境での検証の失敗、本番配備の完了） | `main` にある | 実装は PR #41。release 47489375223 で本番配備の通知のジョブが成功。Slack で届いた内容は、この文書では確かめていない |
 | Slack 通知（復旧の引き継ぎ） | 起票のみ | #28 で継続 |
@@ -288,7 +291,7 @@ python3 -m repair run --repo sota009/government_x --pr <PR番号> --reviewer <�
 
 この 1 周に含まれていないものは次のとおりです。
 
-- 自動で始まる修復（PR #45 は 1 回目で合格した）
+- 修復。PR #45 は 1 回目で合格した。修復そのものは別の試験で実証済み（「確認の記録」の 1〜3）で、コーディネーターが自動で始める修復は未確認
 - 複数の PR が同時に対象になるリリース
 - 障害の検知・復旧と学びの反映（PR #35 は未マージ）
 - マージから本番までの間の `main` の CI の失敗は、ファクトリーではなく、別の作業の直接コミット（`d70bbaf`）で解消した
