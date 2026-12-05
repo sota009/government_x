@@ -336,76 +336,121 @@ body.explain-open .explain-drawer-wrap { pointer-events: auto; }
 .pillar-card p { margin: 0; font-size: 13px; color: var(--secondary); }
 .pillar-card .pillar-go { margin-top: auto; align-self: flex-start; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--hairline); background: var(--accent); color: #fff; font-weight: 500; text-decoration: none; }
 
-body.view-develop .layout { width: 100%; max-width: none; }
-body.view-develop .main { max-width: min(1440px, 100%); width: 100%; margin: 0 auto; }
-body.view-develop .develop-panel { width: 100%; max-width: none; }
-[data-view-panel="develop"] { width: 100%; max-width: none; }
-.pipeline-shell {
-  position: relative; width: 100%; border: 1px solid var(--hairline); border-radius: var(--radius);
-  background: linear-gradient(180deg, #f8fafc 0%, var(--raised) 100%); padding: 16px 12px 20px;
-}
-.pipeline-svg-wrap { width: 100%; overflow-x: auto; }
-svg[data-pipeline-svg] {
-  width: 100%; min-width: 720px; height: auto; display: block; font-family: var(--font, system-ui, sans-serif);
-}
-.pipe-edge { stroke: #a3a3a3; stroke-width: 2; }
-.pipe-loop {
-  fill: none; stroke-width: 3; stroke-dasharray: 10 8; opacity: 0.12; transition: opacity 0.25s;
-}
-.pipe-loop.on { opacity: 1; }
-.pipe-loop-design.on { stroke: #b91c1c; marker-end: url(#arrow-red); }
-.pipe-loop-design.on.fail { stroke: #b91c1c; }
-.pipe-loop-ci.on { stroke: #b91c1c; marker-end: url(#arrow-red); }
-.pipe-loop-token { fill: #1e40af; stroke: #fff; stroke-width: 2; }
-.loop-counter { font-size: 11px; fill: #b91c1c; font-weight: 600; text-anchor: middle; }
-.pipe-node-rect {
-  fill: #fff; stroke: #d4d4d4; stroke-width: 2;
-}
-.pipe-node-rect.pending { fill: #f5f5f4; stroke: #d4d4d4; }
-.pipe-node-rect.active { stroke: #1e40af; fill: #eff6ff; }
-.pipe-node-rect.pass { stroke: #15803d; fill: #f0fdf4; }
-.pipe-node-rect.fail { stroke: #b91c1c; fill: #fef2f2; }
-.pipe-node-g.loop-lit .pipe-node-rect { filter: drop-shadow(0 0 6px rgba(30,64,175,.25)); }
-.pipe-node-g.dimmed { opacity: 0.35; }
-.pipe-node-label { font-size: 11px; fill: #171717; text-anchor: middle; font-weight: 600; }
-.pipe-node-check .ok-dot { fill: #dcfce7; stroke: #15803d; stroke-width: 1; }
-.pipe-node-check .ok-mark { fill: none; stroke: #15803d; stroke-width: 2; }
-.pipe-node-chip { display: none; }
-.pipe-node-chip.show { display: block; }
-.node-reason {
-  font-size: 10px; line-height: 1.3; color: #b91c1c; background: #fee2e2; border-radius: 6px; padding: 4px 6px;
-}
-.agent-avatar { fill: #1e40af; }
-.agent-initial { fill: #fff; font-size: 10px; text-anchor: middle; font-weight: 700; }
-.agent-action { font-size: 10px; color: #525252; line-height: 1.25; }
+body.view-factory-focus .promo-strip,
+body.view-factory-focus .topbar .factory-stages,
+body.view-factory-focus #storageMeter { display: none !important; }
+body.view-factory-focus:not(.explain-open) #explainDrawer { visibility: hidden !important; pointer-events: none !important; }
+body.view-factory-focus .topbar { margin-bottom: 4px; }
+body.view-factory-focus .topbar h2 { font-size: 18px; }
+body.view-factory-focus .layout { width: 100%; max-width: none; }
+body.view-factory-focus .main { max-width: min(1440px, 100%); width: 100%; margin: 0 auto; padding-bottom: 20px; }
+[data-view-panel="develop"], [data-view-panel="operations"] { width: 100%; max-width: none; }
 
-.replay-bar {
-  display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0;
-  padding: 10px; border-radius: 8px; background: var(--card); border: 1px solid var(--hairline);
+.factory-board-root { position: relative; width: 100%; min-height: 420px; }
+.stage-strip {
+  margin-bottom: 12px; padding: 8px 10px 4px; border-radius: 8px;
+  background: var(--raised); border: 1px solid var(--hairline); overflow: hidden;
 }
-.replay-bar input[type=range] { flex: 1 1 160px; min-width: 120px; }
-.replay-bar button { padding: 6px 10px; border-radius: 6px; border: 1px solid var(--hairline); background: var(--raised); }
-.replay-label { font-size: 11px; font-family: var(--mono); color: var(--muted); width: 100%; }
-.replay-history { display: flex; flex-direction: column; gap: 4px; max-height: 200px; overflow: auto; margin-top: 8px; }
-.replay-history button {
-  text-align: left; padding: 8px; border-radius: 6px; border: 1px solid transparent; background: transparent;
-  display: grid; gap: 2px; font-size: 12px;
+.stage-strip svg { width: 100%; height: 36px; display: block; }
+.strip-dot { fill: #d4d4d4; }
+.strip-dot.done { fill: #86efac; }
+.strip-dot.on { fill: #1e40af; }
+.strip-dot.loop { stroke: #b91c1c; stroke-width: 2; fill: #fee2e2; }
+.strip-line { stroke: #a3a3a3; stroke-width: 2; }
+.strip-loop { fill: none; stroke: #b91c1c; stroke-width: 2; stroke-dasharray: 8 6; opacity: 0; }
+.strip-loop.on { opacity: 1; }
+.strip-loop-label { font-size: 10px; fill: #b91c1c; font-weight: 600; }
+
+.kanban-board-wrap { position: relative; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 4px; }
+.kanban-board {
+  display: grid; grid-template-columns: repeat(8, minmax(132px, 1fr)); gap: 8px;
+  min-width: min(100%, 1104px);
 }
-.replay-history button.on { border-color: var(--accent); background: #eff6ff; }
-.replay-history time { color: var(--muted); font-size: 11px; }
+.kanban-card-lane {
+  position: absolute; left: 0; top: 34px; min-height: 200px; pointer-events: none;
+  width: max(100%, 1104px); right: auto;
+}
+@media (max-width: 520px) {
+  .kanban-board { grid-template-columns: repeat(8, minmax(120px, 140px)); }
+}
+.kanban-col { background: #f8fafc; border: 1px solid var(--hairline); border-radius: 8px; min-height: 220px; }
+.kanban-col h5 {
+  margin: 0; padding: 8px; font-size: 11px; font-weight: 600; color: var(--muted);
+  border-bottom: 1px solid var(--hairline); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.kanban-col-body { min-height: 160px; }
+.work-item-card {
+  pointer-events: auto; position: absolute; left: 0; top: 0; width: 124px;
+  background: var(--card); border: 1px solid var(--hairline); border-radius: 10px; padding: 10px;
+  box-shadow: 0 1px 2px rgba(0,0,0,.04); cursor: pointer;
+}
+.work-item-card:hover { border-color: #93c5fd; box-shadow: 0 4px 14px rgba(30,64,175,.08); }
+.work-item-card.wi-failed { border-color: #fca5a5; background: #fffbfb; }
+.work-item-card header { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; }
+.work-item-card h4 { margin: 0; font-size: 12px; font-weight: 600; line-height: 1.3; }
+.work-item-card .wi-fail { margin: 6px 0 0; font-size: 11px; color: var(--fail); line-height: 1.35; }
+.work-item-card .wi-agent { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; font-size: 11px; color: var(--secondary); }
+.wi-avatar {
+  flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff;
+  display: grid; place-items: center; font-size: 10px; font-weight: 700;
+}
+.wi-attempt { display: inline-block; margin-top: 6px; font-size: 10px; font-family: var(--mono); color: var(--fail); }
 
-.pipeline-tasks { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
-.agent-table-wrap { overflow-x: auto; margin-top: 12px; }
-.agent-table { width: 100%; border-collapse: collapse; font-size: 12px; min-width: 480px; }
-.agent-table th { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--hairline); color: var(--muted); font-weight: 500; }
-.agent-table td { padding: 8px 6px; border-bottom: 1px solid var(--hairline); vertical-align: top; }
-.replay-bar button[data-replay-play] { font-weight: 600; background: var(--accent); color: #fff; border-color: var(--accent); }
+.session-panel { position: fixed; inset: 0; z-index: 260; display: flex; justify-content: flex-end; }
+.session-panel[hidden] { display: none !important; }
+.session-panel[aria-hidden="true"] { visibility: hidden; pointer-events: none; }
+.session-backdrop { position: absolute; inset: 0; background: rgba(15,23,42,.35); }
+.session-sheet {
+  position: relative; width: min(420px, 100%); height: 100%; background: var(--card);
+  border-left: 1px solid var(--hairline); display: flex; flex-direction: column; box-shadow: -8px 0 32px rgba(0,0,0,.08);
+}
+.session-sheet header {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 14px 16px; border-bottom: 1px solid var(--hairline);
+}
+.session-sheet h3 { margin: 0; font-size: 15px; }
+.session-steps, motion-list.session-steps {
+  display: block; list-style: none; margin: 0; padding: 12px 16px 24px; overflow-y: auto; flex: 1;
+}
+.session-step { padding: 10px 0; border-bottom: 1px solid var(--hairline); font-size: 12px; }
+.session-step.on { background: #f8fafc; margin: 0 -16px; padding: 10px 16px; }
+.session-step time { display: block; font-family: var(--mono); font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.session-step p { margin: 4px 0 6px; color: var(--secondary); }
+.linkish { background: none; border: 0; padding: 0; color: var(--accent); font-size: 12px; cursor: pointer; }
 
-.ops-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
-@media (min-width: 640px) { .ops-grid { grid-template-columns: 1fr 1fr; } }
-.ops-card { border: 1px solid var(--hairline); border-radius: 8px; padding: 12px; background: var(--raised); }
-.ops-card h4 { margin: 0 0 6px; }
-.ops-meta { font-size: 12px; color: var(--secondary); display: grid; gap: 4px; }
+.replay-dock {
+  margin-top: 14px; padding: 12px 14px; border-radius: var(--radius);
+  border: 1px solid var(--hairline); background: var(--card);
+}
+.replay-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.replay-controls button[data-replay-play] { font-weight: 600; background: var(--accent); color: #fff; border: 1px solid var(--accent); border-radius: 8px; padding: 6px 12px; }
+.replay-controls button { border: 1px solid var(--hairline); background: var(--raised); border-radius: 8px; padding: 6px 10px; }
+.replay-time { font-size: 12px; color: var(--secondary); font-family: var(--mono); flex: 1 1 200px; }
+.motion-scrub { position: relative; flex: 1 1 220px; min-width: 140px; height: 28px; margin: 4px 0; border: 0; padding: 0; }
+.motion-scrub input[type="range"] { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; margin: 0; }
+.motion-scrub-track { display: block; position: absolute; left: 0; right: 0; top: 50%; height: 6px; margin-top: -3px; background: var(--raised); border-radius: 999px; overflow: hidden; }
+.motion-scrub-fill { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 999px; }
+.motion-scrub-thumb {
+  position: absolute; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px;
+  border-radius: 50%; background: var(--card); border: 2px solid var(--accent); pointer-events: none;
+}
+.replay-history { display: flex; gap: 6px; overflow-x: auto; padding: 10px 0 2px; margin-top: 8px; }
+.replay-event {
+  flex: 0 0 auto; min-width: 160px; max-width: 220px; padding: 8px 10px; border-radius: 8px;
+  border: 1px solid var(--hairline); background: var(--raised); font-size: 11px; text-align: left;
+}
+.replay-event.on { border-color: var(--accent); background: #eff6ff; }
+.replay-event time { font-family: var(--mono); color: var(--muted); display: block; margin-bottom: 4px; }
+
+.ops-table-wrap { overflow-x: auto; margin-bottom: 16px; }
+.ops-table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 640px; }
+.ops-table th { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--hairline); color: var(--muted); font-weight: 500; font-size: 11px; }
+.ops-table td { padding: 10px 8px; border-bottom: 1px solid var(--hairline); vertical-align: top; }
+.ops-incident-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.ops-incident-list li {
+  display: grid; grid-template-columns: auto 1fr; gap: 10px; padding: 10px 12px;
+  border: 1px solid var(--hairline); border-radius: 8px; background: var(--raised); font-size: 12px;
+}
 </style>
 </head>
 <body>
@@ -492,36 +537,79 @@ svg[data-pipeline-svg] {
       </section>
 
       <section class="panel develop-panel" data-view-panel="develop" hidden>
-        <h3>Development in progress · ward-office sample run</h3>
-        <p class="hint">Sample timeline only — replay to see agents move through the factory pipeline (UTC plus your local timezone).</p>
-        <div id="pipelineRoot" class="pipeline-shell">
-          <div class="pipeline-svg-wrap" data-pipeline-svg-wrap>
-            <svg data-pipeline-svg viewBox="0 0 1200 340" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Factory pipeline flow diagram"></svg>
+        <h3>Work board · ward-office sample</h3>
+        <p class="hint">Click a card to open the agent session. Replay below is the audit trail for agency staff.</p>
+        <div id="pipelineRoot" class="factory-board-root">
+          <div class="stage-strip" aria-hidden="false">
+            <svg data-stage-strip-svg viewBox="0 0 800 36" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Stage path">
+              <line class="strip-line" x1="20" y1="18" x2="780" y2="18"/>
+              <path class="strip-loop" data-loop-path data-loop="design" d="M 250 18 C 250 6, 210 6, 210 18"/>
+              <path class="strip-loop" data-loop-path data-loop="ci" d="M 520 18 C 520 30, 450 30, 450 18"/>
+              <path class="strip-loop" data-loop-path data-loop="gov" d="M 380 18 C 380 8, 350 8, 350 18"/>
+              <text data-loop-label x="400" y="10" class="strip-loop-label" text-anchor="middle"></text>
+              <circle class="strip-dot" data-strip-dot="intake" cx="40" cy="18" r="5"/>
+              <circle class="strip-dot" data-strip-dot="plan" cx="130" cy="18" r="5"/>
+              <circle class="strip-dot" data-strip-dot="design" cx="210" cy="18" r="5"/>
+              <circle class="strip-dot" data-strip-dot="build" cx="300" cy="18" r="5"/>
+              <circle class="strip-dot" data-strip-dot="checks" cx="390" cy="18" r="5"/>
+              <circle class="strip-dot" data-strip-dot="ci" cx="480" cy="18" r="5"/>
+              <circle class="strip-dot" data-strip-dot="merged" cx="580" cy="18" r="5"/>
+              <circle class="strip-dot" data-strip-dot="deployed" cx="700" cy="18" r="5"/>
+            </svg>
           </div>
-          <div class="replay-bar" role="group" aria-label="Replay factory timeline">
-            <button type="button" data-replay-play>Play</button>
-            <button type="button" data-replay-step-back aria-label="Step back">Step back</button>
-            <input type="range" data-replay-scrub min="0" max="0" value="0" aria-label="Replay position" />
-            <button type="button" data-replay-step-fwd aria-label="Step forward">Step forward</button>
-            <span class="replay-label" data-replay-label></span>
+          <div class="kanban-board-wrap" data-kanban-wrap>
+            <div class="kanban-board" data-kanban-board>
+              <div class="kanban-col" data-col="intake"><h5>Intake</h5><div class="kanban-col-body"></div></div>
+              <div class="kanban-col" data-col="plan"><h5>Plan</h5><div class="kanban-col-body"></div></div>
+              <div class="kanban-col" data-col="design"><h5>Design</h5><div class="kanban-col-body"></div></div>
+              <div class="kanban-col" data-col="build"><h5>Build</h5><div class="kanban-col-body"></div></div>
+              <div class="kanban-col" data-col="checks"><h5>Checks</h5><div class="kanban-col-body"></div></div>
+              <div class="kanban-col" data-col="ci"><h5>CI before merge</h5><div class="kanban-col-body"></div></div>
+              <div class="kanban-col" data-col="merged"><h5>Merged</h5><div class="kanban-col-body"></div></div>
+              <div class="kanban-col" data-col="deployed"><h5>Deployed</h5><div class="kanban-col-body"></div></div>
+            </div>
+            <div class="kanban-card-lane" data-card-lane aria-hidden="true"></div>
           </div>
-          <div class="replay-history" data-replay-history role="list" aria-label="Timestamped event history"></div>
-          <h4 style="font-size:13px;margin:16px 0 8px">Agents at this moment</h4>
-          <div class="agent-table-wrap">
-            <table class="agent-table">
-              <thead><tr><th>Agent</th><th>Task</th><th>Status</th><th>Current action</th></tr></thead>
-              <tbody data-pipeline-agents></tbody>
-            </table>
+          <div class="replay-dock" role="region" aria-label="Replay factory timeline">
+            <div class="replay-controls">
+              <button type="button" data-replay-play>Play</button>
+              <button type="button" data-replay-step-back>Step back</button>
+              <motion-fieldset class="motion-scrub" data-motion-scrub>
+                <motion-track class="motion-scrub-track"><span class="motion-scrub-fill" data-scrub-fill></span></motion-track>
+                <motion-thumb class="motion-scrub-thumb" data-scrub-thumb></motion-thumb>
+                <input type="range" data-replay-scrub min="0" max="0" value="0" aria-label="Replay position" />
+              </motion-fieldset>
+              <button type="button" data-replay-step-fwd>Step forward</button>
+              <span class="replay-time" data-replay-label></span>
+            </div>
+            <div class="replay-history" data-replay-history role="list" aria-label="Event history"></div>
           </div>
+        </div>
+        <div class="session-panel" data-session-panel hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="sessionTitle">
+          <motion-backdrop class="session-backdrop"></motion-backdrop>
+          <motion-sheet class="session-sheet">
+            <header>
+              <h3 id="sessionTitle">Agent session</h3>
+              <button type="button" data-session-close>Close</button>
+            </header>
+            <motion-list class="session-steps" data-session-body role="list"></motion-list>
+          </motion-sheet>
         </div>
       </section>
 
-      <section class="panel" data-view-panel="operations" hidden>
-        <h3>Operations · sample deployed apps</h3>
+      <section class="panel ops-panel" data-view-panel="operations" hidden>
+        <h3>Operations · deployed sample apps</h3>
         <p class="hint" id="opsSampleNote">Synthetic monitoring snapshot — no real citizen traffic.</p>
-        <div class="ops-grid" id="operationsGrid"></div>
-        <h4 style="font-size:13px;margin:16px 0 8px">Recent incidents (sample)</h4>
-        <ul id="operationsIncidents" class="pipeline-tasks"></ul>
+        <div class="ops-table-wrap">
+          <table class="ops-table" id="operationsTable">
+            <thead>
+              <tr><th>App</th><th>Environment</th><th>Health</th><th>Last release</th><th>Production checks</th><th>Incidents</th><th>Uptime (30d)</th></tr>
+            </thead>
+            <tbody id="operationsGrid"></tbody>
+          </table>
+        </div>
+        <h4 style="font-size:13px;margin:0 0 8px">Recent incidents</h4>
+        <ul id="operationsIncidents" class="ops-incident-list"></ul>
       </section>
 
       <section class="panel" data-view-panel="overview" hidden>
@@ -636,7 +724,7 @@ svg[data-pipeline-svg] {
 
 <script src="./demo-copy.js"></script>
 <script src="./motion-widgets.js"></script>
-<script src="./pipeline-diagram.js"></script>
+<script src="./factory-board.js"></script>
 <script src="./accountability-redact.js"></script>
 <script>
 const EMBEDDED_LOG = String.raw`{"ts": "2026-12-05T09:00:00Z", "run_id": "run_ward_office_procedures", "task_id": "task_ward_manifest", "event": "task_created", "actor": "factory", "status": "ok", "detail": "Sample request: ward-office procedures app (synthetic demo run — not a deployed app)", "attempt": null, "gate": null, "stage": "request"}

@@ -719,6 +719,50 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
     if (hooks && hooks.afterUpdate) hooks.afterUpdate({ pct, running, anyFail });
   };
 
+  /* —— Factory board motion ports (DesignBookmark patterns, reimplemented) —— */
+  widgets.createBoardMotion = () => {
+    const motions = new Map();
+    const register = (id, springs, render) => {
+      motions.set(id, { springs, render });
+    };
+    const spring = (x, k = 380, c = 28) => api.S(x, k, c);
+    api.register({
+      frame(dt) {
+        motions.forEach(({ springs }) => {
+          Object.values(springs).forEach((s) => {
+            if (s && typeof s.t === "number") step(s, dt);
+          });
+        });
+      },
+      render() {
+        motions.forEach(({ render }) => {
+          try {
+            render();
+          } catch (_e) {
+            /* layout may not be ready on first frame */
+          }
+        });
+      },
+    });
+    return {
+      spring,
+      track(id, springs, render) {
+        register(id, springs, render);
+        Object.values(springs).forEach((s) => {
+          if (s) s.x = s.t;
+        });
+        try {
+          render();
+        } catch (_e) {
+          /* same guard on first track paint */
+        }
+      },
+      untrack(id) {
+        motions.delete(id);
+      },
+    };
+  };
+
   widgets.init = (opts) => {
     widgets.initThinkingSphere(document.getElementById(opts.thinkingSphereId));
     widgets.initMorphIsland(document.getElementById(opts.morphIslandId));

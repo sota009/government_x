@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture pipeline loop frames and a short webm for the develop view."""
+"""Capture factory work board and operations screenshots (1440x900, Asia/Tokyo)."""
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -16,6 +16,8 @@ def main() -> int:
     with sync_playwright() as p:
         browser = p.chromium.launch()
         context = browser.new_context(
+            timezone_id="Asia/Tokyo",
+            locale="en-US",
             record_video_dir=str(OUT),
             record_video_size={"width": VP_W, "height": VP_H},
             viewport={"width": VP_W, "height": VP_H},
@@ -24,39 +26,63 @@ def main() -> int:
         page.goto(URL, wait_until="networkidle")
         page.wait_for_selector("#content:not([hidden])", timeout=15000)
         page.evaluate("document.querySelector('[data-view=develop]')?.click()")
-        page.wait_for_timeout(400)
+        page.wait_for_timeout(500)
         page.locator('[data-run-id="run_ward_office_procedures"]').click()
-        page.wait_for_timeout(300)
+        page.wait_for_timeout(400)
 
-        develop = page.locator('[data-view-panel="develop"]')
         scrub = page.locator("[data-replay-scrub]")
 
-        shots = (
-            ("pipeline-overview-1440.png", "12"),
-            ("pipeline-design-loop.png", "5"),
-            ("pipeline-ci-loop.png", "19"),
-        )
-        for name, step in shots:
-            scrub.fill(step)
-            page.wait_for_timeout(500)
-            drawer = page.locator("#explainDrawer")
-            if drawer.get_attribute("aria-hidden") == "false":
-                page.locator("#explainClose").click()
-                page.wait_for_timeout(150)
+        def snap(name: str, *, keep_session: bool = False) -> None:
             page.keyboard.press("Escape")
             page.wait_for_timeout(100)
+            page.evaluate(
+                """() => {
+                  const d = document.getElementById('explainDrawer');
+                  if (d?.getAttribute('aria-hidden') === 'false') {
+                    document.getElementById('explainClose')?.click();
+                  }
+                }"""
+            )
+            page.wait_for_timeout(120)
+            if not keep_session:
+                panel = page.locator("[data-session-panel]")
+                if panel.get_attribute("aria-hidden") == "false":
+                    page.evaluate("document.querySelector('[data-session-close]')?.click()")
+                    page.wait_for_timeout(350)
             pth = OUT / name
             page.screenshot(path=str(pth), full_page=False)
             paths.append(pth)
 
-        for step in range(0, 26, 2):
-            scrub.fill(str(step))
-            page.wait_for_timeout(280)
-        page.wait_for_timeout(400)
+        steps = (
+            ("board-overview.png", 12),
+            ("board-design-loop.png", 5),
+            ("board-ci-loop.png", 19),
+        )
+        for name, step in steps:
+            page.evaluate(f"window.pipelineReplay?.goToIndex({step}, true)")
+            page.wait_for_timeout(400)
+            snap(name)
 
-        mobile = OUT / "pipeline-develop-mobile-390.png"
-        page.set_viewport_size({"width": 390, "height": 844})
+        page.evaluate("window.pipelineReplay?.goToIndex(8, true)")
         page.wait_for_timeout(300)
+        page.evaluate("window.pipelineReplay?.openSession?.()")
+        page.wait_for_timeout(700)
+        snap("session-panel.png", keep_session=True)
+
+        page.evaluate("document.querySelector('[data-view=operations]')?.click()")
+        page.wait_for_timeout(400)
+        snap("operations.png")
+
+        for step in range(0, 26, 2):
+            page.evaluate("document.querySelector('[data-view=develop]')?.click()")
+            scrub.fill(str(step))
+            page.wait_for_timeout(260)
+        page.wait_for_timeout(350)
+
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.evaluate("document.querySelector('[data-view=develop]')?.click()")
+        page.wait_for_timeout(300)
+        mobile = OUT / "mobile-390.png"
         page.screenshot(path=str(mobile), full_page=True)
         paths.append(mobile)
         context.close()
@@ -64,7 +90,7 @@ def main() -> int:
 
     videos = sorted(OUT.glob("*.webm"), key=lambda p: p.stat().st_mtime, reverse=True)
     if videos:
-        dest = OUT / "pipeline-replay-loop.webm"
+        dest = OUT / "board-replay-loop.webm"
         videos[0].rename(dest)
         paths.append(dest)
         print("video", dest)

@@ -105,20 +105,20 @@ function renderOperations() {
   if (note && operationsData.sample_note) note.textContent = operationsData.sample_note;
   grid.innerHTML = "";
   (operationsData.apps || []).forEach((app) => {
-    const card = document.createElement("article");
-    card.className = "ops-card";
+    const tr = document.createElement("tr");
     const healthCls = app.health === "healthy" ? "pass" : app.health === "degraded" ? "warn" : "fail";
-    card.innerHTML = `
-      <h4>${app.name}</h4>
-      <div class="ops-meta">
-        <span>Environment: ${app.environment}</span>
-        <span>Health: <span class="pill ${healthCls}">${app.health}</span></span>
-        <span>Last release: ${app.last_release_utc?.replace("T", " ").replace("Z", " UTC") || "—"}</span>
-        <span>Production checks: ${app.checks_passing} / ${app.checks_total} passing</span>
-        <span>Open incidents: ${app.open_incidents}</span>
-        <span>Uptime (30d): ${app.uptime_30d || "—"}</span>
-      </div>`;
-    grid.appendChild(card);
+  const rel = app.last_release_utc
+      ? new Date(app.last_release_utc).toISOString().replace("T", " ").slice(0, 16) + " UTC"
+      : "—";
+    tr.innerHTML = `
+      <td><strong>${app.name}</strong><br><span class="mono" style="font-size:11px;color:var(--muted)">${app.release_label || ""}</span></td>
+      <td>${app.environment}</td>
+      <td><span class="pill ${healthCls}">${app.health}</span></td>
+      <td class="mono" style="font-size:12px">${rel}</td>
+      <td>${app.checks_passing} / ${app.checks_total}</td>
+      <td>${app.open_incidents}</td>
+      <td>${app.uptime_30d || "—"}</td>`;
+    grid.appendChild(tr);
   });
   if (incList) {
     incList.replaceChildren();
@@ -138,6 +138,10 @@ function renderOperations() {
 function syncPipelineReplay() {
   if (!pipelineController) return;
   const evs = runEvents();
+  if (pipelineController._defaultTz) {
+    pipelineController.setTimezone(pipelineController._defaultTz);
+    pipelineController._defaultTz = null;
+  }
   pipelineController.setEvents(evs);
 }
 
@@ -281,13 +285,23 @@ function setActiveRun(runId) {
 
 function setView(view) {
   activeView = view;
-  document.body.classList.toggle("view-develop", view === "develop");
+  const focus = view === "develop" || view === "operations";
+  document.body.classList.toggle("view-factory-focus", focus);
   document.querySelectorAll("#viewNav button").forEach((b) => {
     b.classList.toggle("on", b.dataset.view === view);
   });
   document.querySelectorAll("[data-view-panel]").forEach((p) => {
     p.hidden = p.dataset.viewPanel !== view;
   });
+  if (view === "develop" || view === "operations") {
+    window.MotionDashboard?._explain?.close?.();
+  }
+  const title = document.getElementById("pageTitle");
+  const meta = document.getElementById("meta");
+  if (title && view === "develop") title.textContent = "Factory work board";
+  else if (title && view === "operations") title.textContent = "Operations";
+  else if (title) title.textContent = "Software factory run";
+  if (meta && focus) meta.textContent = RUNS[activeRunId]?.label || meta.textContent;
 }
 
 function setLogFilter(next) {
@@ -1304,15 +1318,19 @@ async function boot() {
     });
   }
 
-  if (window.FactoryPipeline) {
+  if (window.FactoryBoard || window.FactoryPipeline) {
     const tz =
       typeof Intl !== "undefined" && Intl.DateTimeFormat
         ? Intl.DateTimeFormat().resolvedOptions().timeZone
-        : "local";
-    pipelineController = FactoryPipeline.init(document.getElementById("pipelineRoot"), {
+        : "UTC";
+    const init = window.FactoryBoard?.init || window.FactoryPipeline?.init;
+    pipelineController = init(document.getElementById("pipelineRoot"), {
       onExplainEvent: (e) => openExplain(eventExplainCtx(e)),
     });
-    pipelineController?.setTimezone(tz);
+    if (pipelineController) {
+      pipelineController._defaultTz = tz;
+      window.pipelineReplay = pipelineController;
+    }
   }
 
   const [bRes, jRes, m1, m2, accIdx, runCapRes, opsRes] = await Promise.all([
@@ -1360,11 +1378,14 @@ async function boot() {
   try {
     const res = await fetch(LOG_URL, { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    render(parseLog(await res.text()));
+    const events = parseLog(await res.text());
+    render(events);
   } catch (err) {
     try {
       render(parseLog(EMBEDDED_LOG));
-      showError(err, true);
+      if (String(err.message || err).startsWith("HTTP")) {
+        showError(err, true);
+      }
     } catch (e2) {
       showError(e2, false);
     }
