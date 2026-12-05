@@ -139,15 +139,29 @@ function previousKnown(dir, issue, repo) {
   }
 }
 
+// The address must be unchanged by the URL parser (so no `..` segment) and hold no encoded dot, slash or backslash.
+function allowedOrigin(url) {
+  if (typeof url !== "string" || /%2e|%2f|%5c|\\/i.test(url)) return "";
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch (error) {
+    return "";
+  }
+  if (parsed.username || parsed.password || parsed.href !== url) return "";
+  if (parsed.origin === API_ORIGIN && parsed.pathname.startsWith(`/repos/${REPO}/`)) return API_ORIGIN;
+  if (parsed.origin === RAW_ORIGIN && parsed.pathname.startsWith(`/${REPO}/`)) return RAW_ORIGIN;
+  return "";
+}
+
 /** GET only. The token goes to the API origin alone; the raw origin serves the public files without it. */
 function trustedFetch(fetchImpl, token, counter) {
   return (url, init) => {
-    if (typeof url !== "string" || !(url.startsWith(`${API_ORIGIN}/repos/${REPO}/`) || url.startsWith(`${RAW_ORIGIN}/${REPO}/`))) {
-      return Promise.reject(new DataError("the collector reads only the fixed repository"));
-    }
+    const origin = allowedOrigin(url);
+    if (!origin) return Promise.reject(new DataError("the collector reads only the fixed repository"));
     counter.calls += 1;
     const headers = Object.assign({}, (init && init.headers) || {});
-    if (token && url.startsWith(`${API_ORIGIN}/`)) headers.Authorization = `Bearer ${token}`;
+    if (token && origin === API_ORIGIN) headers.Authorization = `Bearer ${token}`;
     return fetchImpl(url, { method: "GET", headers, redirect: "error" });
   };
 }
@@ -285,7 +299,7 @@ async function main(env) {
   }
 }
 
-module.exports = { VERSION, REPO, OPERATOR, MAX_ISSUES, MAX_FILE_BYTES, RATE_RESERVE, sanitize, verify, collectOnce, main, DataError };
+module.exports = { VERSION, REPO, OPERATOR, MAX_ISSUES, MAX_FILE_BYTES, RATE_RESERVE, sanitize, verify, allowedOrigin, collectOnce, main, DataError };
 
 if (require.main === module) {
   main({

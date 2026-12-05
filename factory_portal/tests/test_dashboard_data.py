@@ -265,6 +265,26 @@ class Constants(unittest.TestCase):
         self.assertEqual(repo, build.REPO)
         self.assertEqual(operator, getattr(build, "OPERATOR", "o-shina"))
 
+    def test_only_addresses_inside_the_repository_are_read(self) -> None:
+        api, raw = f"https://api.github.com/repos/{build.REPO}", f"https://raw.githubusercontent.com/{build.REPO}"
+        urls = [
+            f"{api}/issues/7", f"{api}/issues?labels=target%3Aapp&state=all", f"{api}/pulls?head=sota009:factory/issue-7",
+            f"{raw}/0123456789abcdef0123456789abcdef01234567/app/service.json",
+            f"{api}/compare/{'a' * 40}...{'b' * 40}?per_page=1",
+            f"{api}/../../../user", f"{api}/issues/..", f"{api}/./issues/7", f"{api}/%2e%2e/%2E%2E/user", f"{api}/..%2f..%2fuser", f"{api}\\..\\user",
+            f"https://api.github.com/repos/{build.REPO}x/issues/1", f"https://api.github.com/repos/{build.REPO}",
+            f"https://api.github.com.example.com/repos/{build.REPO}/issues/1",
+            f"https://user@api.github.com/repos/{build.REPO}/issues/1",
+            f"http://api.github.com/repos/{build.REPO}/issues/1", f"https://API.github.com/repos/{build.REPO}/issues/1",
+            f"{raw}/../other/main/x", "https://example.com/", "", None,
+        ]
+        proc = subprocess.run(
+            [NODE, "-e", "const c=require(process.argv[1]);let s='';process.stdin.on('data',d=>s+=d).on('end',()=>"
+                         "console.log(JSON.stringify(JSON.parse(s).map(c.allowedOrigin))))", str(COLLECTOR)],
+            input=json.dumps(urls), capture_output=True, text=True, timeout=60, check=True)
+        api_origin, raw_origin = "https://api.github.com", "https://raw.githubusercontent.com"
+        self.assertEqual(json.loads(proc.stdout), [api_origin, api_origin, api_origin, raw_origin, api_origin] + [""] * 16)
+
     def test_the_collector_is_not_published_with_the_site(self) -> None:
         self.assertNotIn("factory_portal/dashboard_data.js", build.ASSETS.values())
         self.assertFalse([dest for dest in build.ASSETS if dest.startswith("dashboard-data/")])
