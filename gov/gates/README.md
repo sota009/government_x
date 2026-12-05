@@ -1,6 +1,6 @@
-# Factory gates G1 to G4
+# Factory gates G1 to G8
 
-Four gates in one stdlib-only Python package. Each gate reads a target, prints one JSON line, and exits 0 on pass or 1 on fail. All sample data under `testdata/` is synthetic.
+Stdlib-only Python package (G5 a11y optional / not shipped here). Each gate reads a target, prints one JSON line, and exits 0 on pass or 1 on fail. All sample data under `testdata/` is synthetic.
 
 ## Run a gate
 
@@ -16,8 +16,19 @@ python3 -m gate <name> --target <path-or-url> [--fixtures DIR] [--determine-cmd 
 | `g2_oracle` | A determine command against eligibility fixtures | Directory the command runs in |
 | `g3_consent` | Requested fields against the consent record | Directory with the consent files |
 | `g4_audit` | Every fetch and determination has an audit event | Directory, or one audit `.jsonl` file |
+| `g6_reuse_provenance` | Reused fields carry fresh provenance per manifest | App dir with `gov-manifest.json` and `logs/*.jsonl` |
+| `g7_purpose_limitation` | `data_used` matches consent purpose and lifetime | Same |
+| `g8_agent_interface` | MCP manifest + human confirmation on agent writes | Same |
 
-Run all good and bad samples. The script exits 0 only when all 8 checks behave as expected.
+Run all gates from a profile (JSONL `gate_result` events):
+
+```sh
+python3 gov/gates/run_all.py --profile gov/profile/gov_baseline.yaml --target <app_dir>
+```
+
+`gov/gates/testdata/gov_baseline.yaml` is a local stub when the shared profile is absent.
+
+Run all good and bad samples. The script exits 0 only when every check behaves as expected.
 
 ```sh
 gov/gates/run_tests.sh

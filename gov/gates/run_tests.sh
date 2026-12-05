@@ -32,10 +32,27 @@ check "g3_consent good" 0 True  g3_consent --target $TD/g3/good
 check "g3_consent bad"  1 False g3_consent --target $TD/g3/bad
 check "g4_audit good"   0 True  g4_audit --target $TD/g4/good
 check "g4_audit bad"    1 False g4_audit --target $TD/g4/bad
+check "g6_reuse good"   0 True  g6_reuse_provenance --target $TD/g6/good
+check "g6_reuse bad"    1 False g6_reuse_provenance --target $TD/g6/bad
+check "g7_purpose good" 0 True  g7_purpose_limitation --target $TD/g7/good
+check "g7_purpose bad"  1 False g7_purpose_limitation --target $TD/g7/bad
+check "g8_agent good"   0 True  g8_agent_interface --target $TD/g8/good
+check "g8_agent bad"    1 False g8_agent_interface --target $TD/g8/bad
+
+# run_all on G6-G8 sample profile (exit 0 on all-pass target)
+run_all_out=$(python3 run_all.py --profile $TD/gov_baseline.yaml --target $TD/g6/good)
+run_all_code=$?
+if [[ $run_all_code != 0 ]]; then
+  echo "FAIL  run_all g6 good (exit=$run_all_code)"
+  echo "      $run_all_out"
+  failures=$((failures + 1))
+else
+  echo "PASS  run_all g6 good (exit=0)"
+fi
 
 echo
 if [[ $failures == 0 ]]; then
-  echo "ALL 8 CHECKS PASSED"
+  echo "ALL CHECKS PASSED"
 else
   echo "$failures CHECK(S) FAILED"
   exit 1

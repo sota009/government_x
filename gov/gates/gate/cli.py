@@ -1,7 +1,7 @@
 import argparse
 from pathlib import Path
 
-from . import g1_pii, g2_oracle, g3_consent, g4_audit
+from . import g1_pii, g2_oracle, g3_consent, g4_audit, g6_reuse_provenance, g7_purpose_limitation, g8_agent_interface
 from .result import Finding, GateResult, emit_one_json_line
 from .walk import is_url
 
@@ -10,11 +10,14 @@ GATES = {
     "g2_oracle": g2_oracle.run,
     "g3_consent": g3_consent.run,
     "g4_audit": g4_audit.run,
+    "g6_reuse_provenance": g6_reuse_provenance.run,
+    "g7_purpose_limitation": g7_purpose_limitation.run,
+    "g8_agent_interface": g8_agent_interface.run,
 }
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="gate", description="Factory gates G1-G4. Prints one JSON line.")
+    parser = argparse.ArgumentParser(prog="gate", description="Factory gates G1-G8. Prints one JSON line.")
     parser.add_argument("name", choices=GATES)
     parser.add_argument("--target", required=True, help="path (or URL, g1_pii only) to check")
     parser.add_argument("--fixtures", help="g2_oracle: fixtures dir (default <target>/gov/fixtures/hidden)")

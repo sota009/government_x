@@ -1,0 +1,14 @@
+# Local profile stub for gate runner tests (synthetic; mirrors shared gov/profile contract shape).
+items:
+  - id: gov-g6
+    title: Reuse with provenance
+    gate: G6
+    factory_instruction: Require provenance on reused fields.
+  - id: gov-g7
+    title: Purpose limitation
+    gate: G7
+    factory_instruction: Match data use to consent purpose.
+  - id: gov-g8
+    title: Citizen agent MCP
+    gate: G8
+    factory_instruction: Expose MCP with human confirmation on writes.
