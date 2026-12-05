@@ -2,7 +2,7 @@
 
 This is the one Python validator for the declaration; other components import it rather than
 re-implementing the rules. gov_api/worker.mjs enforces the same rules again on env.SERVICE_CONFIG
-(gov_api/tests keeps the two in step, case by case) and gov_api/service.schema.json publishes the
+(gov_api/tests keeps the two in step, case by case) and gov_api/service.schema.json (version 1) and gov_api/docs/service.v2.schema.json publish the
 shape. Standard library only.
 """
 from __future__ import annotations

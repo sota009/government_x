@@ -13,7 +13,7 @@ Cloudflare Workers と D1 で動きます。生成されるアプリ（`app/`）
 |---|---|
 | `worker.mjs` | Worker の入口（ES モジュール、単一ファイル、依存なし） |
 | `migrations/0001_init.sql` | D1 のスキーマ（版 1） |
-| `service.schema.json` / `contract.py` | `app/service.json`（版 1・版 2）の JSON Schema と Python の検証 |
+| `service.schema.json` / `docs/service.v2.schema.json` / `contract.py` | `app/service.json` の JSON Schema（版 1 / 版 2）と、両方の版の Python の検証。版 2 のスキーマは説明用で、配備物には含まれません |
 | `smoke.mjs` | Node 20+ で動く MCP クライアント兼スモークテスト |
 | `local/` | Cloudflare なしで Worker を実 SQLite ファイルに対して動かす手元用の実行環境（配備しない） |
 | `tests/` | `python3 -m ci.checks unit` で実行されるテスト |

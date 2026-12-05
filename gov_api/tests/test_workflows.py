@@ -180,7 +180,8 @@ class DeclarationRules(unittest.TestCase):
         self.assertEqual(contract.contract_errors({"version": 2, "procedures": ["move-in"]}), ["version 2 needs workflows"])
 
     def test_published_schema_states_the_same_rules(self):
-        v1, v2 = json.loads((h.GOV_API / "service.schema.json").read_text(encoding="utf-8"))["oneOf"]
+        v1 = json.loads((h.GOV_API / "service.schema.json").read_text(encoding="utf-8"))
+        v2 = json.loads((h.GOV_API / "docs" / "service.v2.schema.json").read_text(encoding="utf-8"))
         self.assertEqual(v2["properties"]["version"]["const"], contract.WORKFLOW_CONTRACT_VERSION)
         self.assertEqual(v2["properties"]["procedures"], v1["properties"]["procedures"])
         self.assertEqual(sorted(v2["required"]), ["procedures", "version", "workflows"])

@@ -170,7 +170,7 @@ class ConfigurationGuards(unittest.TestCase):
         self.assertEqual(len(contract.contract_errors({"procedures": "x", "extra": 1})), 3)
 
     def test_published_schema_states_the_same_rules(self):
-        schema = json.loads((h.GOV_API / "service.schema.json").read_text(encoding="utf-8"))["oneOf"][0]
+        schema = json.loads((h.GOV_API / "service.schema.json").read_text(encoding="utf-8"))
         self.assertEqual(schema["properties"]["version"]["const"], contract.CONTRACT_VERSION)
         self.assertEqual(tuple(schema["properties"]["procedures"]["items"]["enum"]), contract.PROCEDURE_IDS)
         self.assertEqual(sorted(schema["required"]), ["procedures", "version"])
