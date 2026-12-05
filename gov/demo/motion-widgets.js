@@ -377,15 +377,18 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
         </div>
       </div>`;
     const CMDS = [
+      ["Factory: what it does", "view-factory-hub", "H"],
+      ["Factory: development in progress", "view-develop", "D"],
+      ["Factory: deployed apps (sample)", "view-operations", "O"],
       ["Run: ward-office procedures (sample)", "run-ward-office", "0"],
       ["Run: once-only benefits", "run-once-only", "1"],
       ["Run: certificate request", "run-certificate", "2"],
       ["Run: FY2027 policy incident", "run-accountability", "3"],
-      ["View: factory overview", "view-overview", "O"],
+      ["View: check details overview", "view-overview", "V"],
       ["View: compliance matrix", "view-compliance", "C"],
       ["View: citizen journey map", "view-journey", "J"],
       ["View: consent ledger and citizen tools", "view-agent", "M"],
-      ["View: app settings file", "view-manifest", "V"],
+      ["View: app settings file", "view-manifest", "F"],
       ["View: audit evidence pack", "view-evidence", "E"],
       ["View: task board", "view-tasks", "T"],
       ["View: agent logs", "view-logs", "L"],
@@ -714,6 +717,50 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
       else widgets._island.set("idle", "Monitoring", events.length + " log events");
     }
     if (hooks && hooks.afterUpdate) hooks.afterUpdate({ pct, running, anyFail });
+  };
+
+  /* —— Factory board motion ports (DesignBookmark patterns, reimplemented) —— */
+  widgets.createBoardMotion = () => {
+    const motions = new Map();
+    const register = (id, springs, render) => {
+      motions.set(id, { springs, render });
+    };
+    const spring = (x, k = 380, c = 28) => api.S(x, k, c);
+    api.register({
+      frame(dt) {
+        motions.forEach(({ springs }) => {
+          Object.values(springs).forEach((s) => {
+            if (s && typeof s.t === "number") step(s, dt);
+          });
+        });
+      },
+      render() {
+        motions.forEach(({ render }) => {
+          try {
+            render();
+          } catch (_e) {
+            /* layout may not be ready on first frame */
+          }
+        });
+      },
+    });
+    return {
+      spring,
+      track(id, springs, render) {
+        register(id, springs, render);
+        Object.values(springs).forEach((s) => {
+          if (s) s.x = s.t;
+        });
+        try {
+          render();
+        } catch (_e) {
+          /* same guard on first track paint */
+        }
+      },
+      untrack(id) {
+        motions.delete(id);
+      },
+    };
   };
 
   widgets.init = (opts) => {

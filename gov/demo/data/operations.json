@@ -1,0 +1,50 @@
+{
+  "sample_note": "Synthetic operations snapshot — no live citizen traffic.",
+  "apps": [
+    {
+      "id": "ward_sample",
+      "name": "Ward procedures (sample)",
+      "environment": "production",
+      "health": "healthy",
+      "last_release_utc": "2026-12-05T09:02:58Z",
+      "release_label": "ward-sample-2026.12.05",
+      "checks_passing": 8,
+      "checks_total": 9,
+      "open_incidents": 0,
+      "uptime_30d": "99.95% (demo)"
+    },
+    {
+      "id": "once_only",
+      "name": "Once-only benefits (sample)",
+      "environment": "production",
+      "health": "degraded",
+      "last_release_utc": "2026-12-05T11:29:00Z",
+      "release_label": "once-only-demo",
+      "checks_passing": 9,
+      "checks_total": 9,
+      "open_incidents": 1,
+      "uptime_30d": "99.2% (demo)"
+    },
+    {
+      "id": "certificate",
+      "name": "Certificate request (sample)",
+      "environment": "development",
+      "health": "healthy",
+      "last_release_utc": "2026-12-05T14:05:00Z",
+      "release_label": "cert-preview",
+      "checks_passing": 9,
+      "checks_total": 9,
+      "open_incidents": 0,
+      "uptime_30d": "n/a (dev)"
+    }
+  ],
+  "recent_incidents": [
+    {
+      "id": "inc_demo_001",
+      "app_id": "once_only",
+      "opened_utc": "2026-12-05T10:45:00Z",
+      "title": "Elevated error rate on eligibility API (synthetic)",
+      "status": "monitoring"
+    }
+  ]
+}

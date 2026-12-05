@@ -33,6 +33,7 @@ _DASHBOARD_DATA = (
     "manifests.json",
     "once-only-app.gov-manifest.json",
     "run-capabilities.json",
+    "operations.json",
     "accountability/index.json",
     "accountability/inc_f6_resolved.json",
     "accountability/inc_f7_leaky.json",
@@ -53,8 +54,10 @@ ASSETS: dict[str, str] = {
     "dashboard/dashboard-app.js": "gov/demo/dashboard-app.js",
     "dashboard/demo-copy.js": "gov/demo/demo-copy.js",
     "dashboard/motion-widgets.js": "gov/demo/motion-widgets.js",
+    "dashboard/factory-board.js": "gov/demo/factory-board.js",
     "dashboard/accountability-redact.js": "gov/demo/accountability-redact.js",
     "dashboard/sample-log.jsonl": "gov/demo/sample-log.jsonl",
+    "dashboard/runs/run_ward_office_live.jsonl": "gov/demo/runs/run_ward_office_live.jsonl",
     **{f"dashboard/data/{name}": f"gov/demo/data/{name}" for name in _DASHBOARD_DATA},
 }
 GENERATED = ("static/config.js",)
