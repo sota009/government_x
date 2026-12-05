@@ -3,7 +3,7 @@
 > このファイルとフォルダ `_dev_share/` は開発中の参照用です。**提出前に削除**してください。
 > 提出物・README・デモ・ファクトリーのプロンプトからは参照しないこと。
 
-最終更新: 2026-12-05 13:35 JST（聡汰側）
+最終更新: 2026-12-05 13:40 JST（聡汰側 / Dev Lead が随時更新）
 
 ---
 
@@ -26,7 +26,11 @@
    → 1行ずつの JSON `{ts, type:"gate_result", gate, status, findings}` を出す。1つでも fail があれば、修復ループに戻す（findings をそのまま修復エージェントに渡す）。
    単体なら `cd gov/gates && python3 -m gate <gate_id> --target <dir>`（終了コード 0 で pass、1 で fail）。
 4. **ログの形式**（ダッシュボード用）：`gov/demo/README.md` に JSONL の形式あり。本体のログがこれに近いと、ダッシュボードがそのまま使える。合わないところは変換を1枚かませれば済む。
-5. **説明責任の記録**：検知と修復が起きるたびに `gov/contracts/accountability-record.schema.json` の形で1件出す。公開用と行政用は `gov/accountability/redact.py --audience public|agency` で伏せ字にかける（作成中）。
+5. **説明責任の記録**：検知と修復が起きるたびに `gov/contracts/accountability-record.schema.json` の形で1件出す。公開用と行政用は `python3 gov/accountability/redact.py --audience public|agency --in <record.json> --out <out.json>` で伏せ字にかける。ルールは `gov/profile/disclosure_policy.yaml` とスキーマの `x-audience` だけを見る。
+
+> **作業中（変換の層）**：上の接続点を、コアの形式に依存しないようにする `gov/adapter/` を作っている。
+> コアからの入口は3つ：`python3 -m gov.adapter inject --stage plan|build|review|repair`（工程ごとの指示）、`check --target <dir> --config adapter.yaml --format json|jsonl|junit|sarif|markdown`（全ゲートの検査）、`events`（JSONL、標準出力、webhook に出す）。
+> 生成物の場所やログの形は `adapter.yaml` で対応づけるだけで済む。完成したら、この節を書き換える。
 
 ## 3. ゲート（行政向けの検査）
 
@@ -40,9 +44,9 @@
 | G6 reuse_provenance | 再利用データに出どころと鮮度があり、古ければ確認し直しているか | ✅ |
 | G7 purpose_limitation | 同意した目的の外（手続き A の同意で B に使う、取り消し後に使う）での利用がないか | ✅ |
 | G8 agent_interface | アプリの MCP 窓口で、書き込みの前に本人の確認があり、権限が最小になっているか | ✅ |
-| G9 accountability | 説明責任の記録が揃っているか、公開版に個人情報や小さな件数が漏れていないか | 作成中 |
+| G9 accountability | 説明責任の記録が揃っているか、公開版に個人情報や小さな件数が漏れていないか | ✅ |
 
-テスト：`cd gov/gates && bash run_tests.sh`（G1〜G8 と、利用パターン23件の通し確認が全部通る）。
+テスト：`cd gov/gates && bash run_tests.sh`（G1〜G9、伏せ字のチェック、利用パターン23件の通し確認が全部通る）。
 
 ## 4. 仕込みの失敗（デモで赤から緑になる流れ）
 
@@ -69,7 +73,7 @@
 ## 6. デモとダッシュボード
 
 - `cd gov/demo && python3 -m http.server 8765` → http://127.0.0.1:8765/dashboard.html
-- ファクトリー製品の型（実行の一覧、計画から公開までの流れ、作業ボード、ログ）に、行政向けの画面を足している：規制の対応表、市民の手続きの流れ図、同意の記録と MCP 窓口、manifest の表示、監査に出せる証拠パック。「説明責任」の画面（委託会社の内部、行政、一般公開の切り替え）は作成中。
+- ファクトリー製品の型（実行の一覧、計画から公開までの流れ、作業ボード、ログ）に、行政向けの画面を足している：規制の対応表、市民の手続きの流れ図、同意の記録と MCP 窓口、manifest の表示、監査に出せる証拠パック。「説明責任」の画面あり：インシデントの一覧と詳細、対応の段階、誰が何をしたかの時系列、委託会社の内部・行政・一般公開の切り替え、相手ごとの書き出し（JSON と HTML）。F7 は G9 を通過していないので公開版がブロックされる。スクリーンショットは `gov/demo/screenshots/accountability-*.png`。
 - 台本は `gov/demo/script.md`（約2分）、ピッチは `gov/demo/pitch.md`。
 - Motion（DesignBookmark Pro）の部品を使用。有料の中身そのものはリポジトリに入れていない。
 
@@ -79,3 +83,16 @@
 - 本体が生成したアプリのディレクトリ構成（`gov-manifest.json` と `logs/` をどこに出すか）
 - 本体で実アプリを生成しての、G1〜G9 の通し実行（まだ一度もやっていない）
 - `gov-pack` → main のマージ：本体が一通り動いてから、聡汰の OK を取って行う
+
+## 8. 進捗とタスク（聡汰側、新しい順）
+
+| 時刻 (JST) | 内容 | 状態 |
+|---|---|---|
+| 13:35〜 | `gov/adapter/`：どんなコアにも挿せる入口（inject / check / events）と、形の違う3種類の架空のコア出力でのテスト | 作業中 |
+| 13:36 | G9 と伏せ字のツールを、正式なスキーマと公開範囲のルールだけで動くように統一（`0c9ef19`） | ✅ |
+| 13:35 | ダッシュボードに説明責任の画面を追加、F6 と F7 のデモを含む（`d716ba8`） | ✅ |
+| 13:30 | G9、伏せ字のツール、F6・F7 の課題を追加（`4afb829`） | ✅ |
+| 13:20 | 説明責任の記録のスキーマ、公開範囲のルール、GOV-011・012 を追加（`181c1f9`） | ✅ |
+| 〜13:00 | 行政の共通ルール、manifest の契約、G1〜G8、F1〜F5、デモとダッシュボード | ✅ |
+| 次 | コアが main に入ったら：指示の差し込み、manifest の義務化、check を修復ループにつなぐ、実アプリで G1〜G9 を通す | 待ち（コア） |
+| 次 | `gov-pack` → main のマージ（聡汰の OK を取ってから） | 待ち |
