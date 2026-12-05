@@ -56,11 +56,11 @@ workflow は `.github/workflows/release.yml`、判定は `deploy/release.py`（�
 | dev | 束のダイジェストを照合 → D1 のマイグレーションを適用 → Worker を配備 → `/health` を確認 → `smoke.mjs` を実行。ここまで通ってから Pages に画面を配備し、PR ごとの検証へ進む |
 | production | 検証結果（verdict）が「この束を dev で証明した」と記録しているときだけ、同じ束で同じ手順を本番の Worker と D1 に行う。そのあとで画面を配備する |
 
-- **健全の条件**：`/health` が `ok: true` で、`sha` が候補の SHA と一致し、`schema_version` が束のマイグレーションの数と一致し、`procedures` が宣言と一致すること。画面の文言や `/health` だけでは通しません。`smoke.mjs`（架空住民2人が MCP 経由で申請を書き、読み戻し、再実行しても増えないことを確かめる）の成功が必要です。
-- **宣言の受け渡し**：Worker の変数 `SERVICE_CONFIG` には、`gov_api/contract.py` の `service_config_text` が検証して出力した文字列をそのまま渡します。`RELEASE_SHA` は候補の SHA です。wrangler の設定はリリースがその場で生成し、リポジトリの設定ファイルは読みません。
+- **健全の条件**：`/health` が `ok: true` で、`sha` が候補の SHA と一致し、`schema_version` が束のマイグレーションの数と一致し、`procedures` と `contract_version` が宣言と一致すること。画面の文言や `/health` だけでは通しません。`smoke.mjs`（架空住民2人が MCP 経由で申請を書き、読み戻し、再実行しても増えないことを確かめる）の成功が必要です。
+- **宣言の受け渡し**：Worker の変数 `SERVICE_CONFIG` には、`gov_api/contract.py` の `service_config_text` が検証して出力した文字列をそのまま渡します。version 2 の `workflows`（アプリが定義した手続きの名前・再利用する範囲・保存する項目）も削らずに渡り、`smoke.mjs` が Worker の応答と突き合わせます。version 1 の宣言を持つ以前のアプリも、そのまま配備できます。`RELEASE_SHA` は候補の SHA です。wrangler の設定はリリースがその場で生成し、リポジトリの設定ファイルは読みません。
 - **トークンの送り先**：`GOV_API_URL` は `https://<Worker 名>.<アカウントのサブドメイン>.workers.dev` の形だけを受け付けます（独自ドメインは不可）。さらに、このジョブ自身の Cloudflare 資格情報で行った `wrangler deploy` が報告した URL と一致したときだけ、`/health` と `smoke.mjs` を実行します。架空住民のトークンは `smoke.mjs` にだけ渡し、wrangler には渡しません。配備トークンと Access のトークンは `smoke.mjs` に渡しません。`smoke.mjs` はリダイレクトに従いません。出力に含まれたトークンは伏せます。
 - **dev と本番の分離**：Worker 名は `government-x-agent-dev` / `government-x-agent-prod` に固定です。本番では、マイグレーションを適用する前に、Worker・URL・D1 の ID が dev と異なることを確かめます。
-- **ランタイムだけの変更**：宣言のあるアプリでは、前回の本番版より後に `gov_api/` だけを変えた PR もリリースの対象です。その PR の検証は「dev でこの束が健全で `smoke.mjs` が通った」という証明で、画面の文言では代用できません（宣言ファイルにこの検証を書くことはできません）。宣言のないサイトでは、`gov_api/` の変更だけではリリースしません。
+- **ランタイムだけの変更**：宣言のあるアプリでは、前回の本番版より後に `gov_api/` だけを変えた PR もリリースの対象です。その PR の検証は「dev でこの束が健全で `smoke.mjs` が通った」という証明で、画面の文言では代用できません（宣言ファイルにこの検証を書くことはできません）。調べる範囲は「API を配備した最後の本番版」より後です。本番版に宣言がなかった（静的サイトだった）ときは `gov_api/` の履歴すべてを調べるので、静的サイトのリリースが通り過ぎたランタイムの変更も、マージ済みの PR と CI の成功が必要です。宣言のないサイトでは、`gov_api/` の変更だけではリリースしません。
 - **要求との一致**：PR が閉じる Issue が API を選択している（`<!-- intake-capabilities-v1:… -->` に `citizen-agent-mcp`）のに候補に宣言がなければ止まります。Issue が手続きを名指ししている（`<!-- intake-agent-procedures-v1:… -->`）ときは、いちばん新しい名指しと候補の宣言が一致しなければ止まります。
 - **設定がまだないとき**：宣言があるのに `GOV_*` のどれかが未設定なら、dev のジョブが **何も配備せずに赤で止まり**、足りない名前を表示します（値は表示しません）。本番は始まりません。設定が入ると、次の定期実行がそのまま進めます。障害対応（`resilience/`）はこれを外部要因として扱い、アプリの修正は試みません。
 

@@ -47,6 +47,9 @@ def commit_message(issue_number, run_id):
     )
 
 
+FAILURE_HEADING = "🤖 factory runner は PR を作成できませんでした。"
+
+
 def start_comment(login, branch, run_id):
     return (
         f"🤖 factory runner が着手しました。\n\n"
@@ -57,7 +60,7 @@ def start_comment(login, branch, run_id):
 
 def failure_comment(branch, run_id, phase, message, findings, released):
     lines = [
-        "🤖 factory runner は PR を作成できませんでした。",
+        FAILURE_HEADING,
         "",
         f"- run: `{run_id}`",
         f"- 失敗した段階: `{phase}`",
@@ -71,6 +74,15 @@ def failure_comment(branch, run_id, phase, message, findings, released):
     else:
         lines.append(f"⚠️ 着手の解除が完了していません。`python3 -m runner release` で `{branch}` を解除してください。")
     return "\n".join(lines)
+
+
+def failure_phase(body):
+    """The phase a failure comment (as written above) reports, else None. Model text comes only after that line."""
+    lines = (body or "").split("\n")
+    if len(lines) < 4 or lines[0] != FAILURE_HEADING:
+        return None
+    m = re.fullmatch(r"- 失敗した段階: `([a-z]+)`", lines[3])
+    return m.group(1) if m else None
 
 
 def pr_title(issue_number, title):
@@ -108,7 +120,11 @@ def pr_body(issue, spec, output, plan, checks_run, meta):
         lines.append(f"- `{path}` — {len(data)} bytes, sha256 `{digest[:12]}`")
     service = meta.get("service")
     if service:  # validated by the host (runner/service_contract.py), not model text
-        lines += ["", "## 行政手続き API の宣言", "`app/service.json`: " + " ".join(f"`{p}`" for p in service["procedures"])]
+        lines += ["", "## 行政手続き API の宣言", "`app/service.json`（version %d）: " % service["version"]
+                  + " ".join(f"`{p}`" for p in service["procedures"])]
+        for procedure, flow in (service.get("workflows") or {}).items():  # ids and enumerated names only; the title
+            lines.append(f"- `{procedure}`: reuse " + " ".join(f"`{x}`" for x in flow["reuse"])  # is in the marker below
+                         + " / persist " + (" ".join(f"`{x}`" for x in flow["persist"]) or "なし"))
     lines += [
         "",
         "## ローカル固定テスト",

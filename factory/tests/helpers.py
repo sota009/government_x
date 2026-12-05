@@ -81,7 +81,9 @@ class Model:
         extra = f"<p>修正 {len(self.calls)}</p>" if repair else "<p>夏祭り（架空）</p>"
         files = [{"path": f"app/issue-{number}.html", "content": page(extra)}]
         if "`app/service.json` を必ず" in system and not self.static_only:
-            files.append({"path": "app/service.json", "content": '{"version": 1, "procedures": ["move-in"]}\n'})
+            files.append({"path": "app/service.json", "content": (
+                '{"version": 2, "procedures": ["move-in"], "workflows": {"move-in": '
+                '{"title": "転入の届出", "reuse": ["identity", "address"], "persist": ["current_address"]}}}\n')})
         return {"summary": "作りました", "criteria": [], "files": files}
 
 
@@ -277,6 +279,7 @@ class FlowCase(TempDirMixin, unittest.TestCase):
         self.formatter = Formatter()
         self.clock = Clock()
         self.logs = []
+        self.gate_revision = "1" * 12  # ci.gate.revision of the checkout the service runs from
 
     def coordinator(self, state="flow", **over):
         """A new one each time = the service was restarted. Another `state` = another machine."""
@@ -284,7 +287,7 @@ class FlowCase(TempDirMixin, unittest.TestCase):
                        runner_state_dir=os.path.join(self.tmp, state + "-runner"), node="", **over)
         intake_dir = os.path.join(self.tmp, state, "form-intake")
         return Coordinator(cfg, self.hub, self.model, State(os.path.join(self.tmp, state)), log=self.logs.append,
-                           clock=self.clock, sleep=self.clock.sleep,
+                           clock=self.clock, sleep=self.clock.sleep, gate_revision=self.gate_revision,
                            form_intake=lambda number: form_service(self.formatter, intake_dir, REPO, number))
 
     def tick(self, **over):

@@ -29,7 +29,20 @@ from test_release import CONFIG, M11, M12, SECRETS, World, rl, sha, write_tree
 from resilience.classify import EXTERNAL, diagnose
 
 ROOT = Path(__file__).resolve().parents[2]
-FULL = '{"version": 1, "procedures": ["move-in", "childbirth"]}'
+FULL = '{"version": 1, "procedures": ["move-in", "childbirth"]}'  # an earlier app: procedures only
+# What a newly generated app declares: its own workflows (fictional), written as a model writes a file.
+WORKFLOWS = """{
+  "version": 2,
+  "procedures": ["move-in", "childbirth"],
+  "workflows": {
+    "move-in": {"title": "転入の届出", "reuse": ["address", "identity"], "persist": ["current_address"]},
+    "childbirth": {"title": "出生の届出と児童手当", "reuse": ["identity", "address", "household"], "persist": []}
+  }
+}
+"""
+WORKFLOWS_VAR = ('{"version":2,"procedures":["move-in","childbirth"],"workflows":{"move-in":{"title":"転入の届出",'
+                 '"reuse":["identity","address"],"persist":["current_address"]},"childbirth":{"title":'
+                 '"出生の届出と児童手当","reuse":["identity","address","household"],"persist":[]}}}')
 SUBDOMAIN = "example-team.workers.dev"
 WORKER = dict(rl.API_WORKERS)
 API_URL = {name: f"https://{worker}.{SUBDOMAIN}" for name, worker in WORKER.items()}
@@ -37,6 +50,7 @@ D1 = {rl.DEV: "11111111-1111-4111-8111-111111111111", rl.PRODUCTION: "22222222-2
 TOKENS = {name: {"GOV_DEMO_AGENT_TOKEN_A": f"{name}-resident-a-" + "a" * 40,
                  "GOV_DEMO_AGENT_TOKEN_B": f"{name}-resident-b-" + "b" * 40} for name in WORKER}
 M13, M14 = sha("merge13"), sha("merge14")
+BASE_RUNTIME = sha("runtime0")
 MARKER = "<!-- intake-capabilities-v1:citizen-agent-mcp -->"
 RUNTIME = {
     "worker.mjs": "export default { fetch() { return new Response('ok'); } };\n",
@@ -69,6 +83,7 @@ class ApiWorld(World):
         (self.app / "service.json").write_text(FULL, encoding="utf-8")
         self.gov_api = write_tree(tmp / "gov_api", RUNTIME)
         self.api_changes: dict = {}
+        self.api_released: set = set()  # production versions whose app carried the declaration
         self.databases: dict = {D1[rl.DEV]: [], D1[rl.PRODUCTION]: []}
         self.records: dict = {D1[rl.DEV]: [], D1[rl.PRODUCTION]: []}
         self.workers: dict = {}
@@ -91,6 +106,9 @@ class ApiWorld(World):
             numbers = self.app_changes.get(m.group(1), []) + self.api_changes.get(m.group(1), [])
             return [self.pulls[n] for n in dict.fromkeys(numbers)]
         return super().api(path)
+
+    def declared_api_at(self, sha_):
+        return sha_ in self.api_released
 
     def merge_runtime_pr(self, number, merge_sha):
         """A reviewed pull request that changed only gov_api/ (a fix of the Worker), merged after production."""
@@ -132,6 +150,7 @@ class ApiWorld(World):
         checks = {"release_sha": True, "service_config": True, "agent_tokens": len(set(secrets.values())) == 2,
                   "database": schema == deployed["expects"]}
         body = {"ok": all(checks.values()), "sha": deployed["vars"]["RELEASE_SHA"], "procedures": declared["procedures"],
+                "contract_version": declared["version"],
                 "schema_version": schema or None, "expected_schema_version": deployed["expects"], "checks": checks,
                 **self.health_changes}
         return (200 if body["ok"] else 503), "", json.dumps(body).encode()
@@ -207,6 +226,8 @@ class ApiWorld(World):
             self.api_step(r, rl.PRODUCTION)
         self.site_step(r, rl.PRODUCTION)
         self.production_history.append(r.sha)
+        if r.api_digest:
+            self.api_released.add(r.sha)
 
     def release_all(self):
         r = self.prepare()
@@ -253,6 +274,26 @@ class ApiReleaseTest(ApiCase):
         self.assertEqual(r.prod["migrations"], ["0001_init.sql"])
         self.assertEqual((r.prod["health"], r.prod["smoke"]), ("verified", "passed"))
         self.assertEqual(w.production_history[-1], M12)
+
+    def test_workflows_the_app_defined_reach_both_workers_whole(self):
+        w = self.world
+        (w.app / "service.json").write_text(WORKFLOWS, encoding="utf-8")
+        r = w.release_all()
+        self.assertEqual(rl.service_config_text(r.api / "service.json"), WORKFLOWS_VAR)
+        for name in (rl.DEV, rl.PRODUCTION):  # the trusted serializer's text, unchanged: nothing is cut down to ids
+            self.assertEqual(w.workers[WORKER[name]]["vars"]["SERVICE_CONFIG"], WORKFLOWS_VAR)
+        for call in w.api_calls:
+            self.assertEqual(call["config"]["vars"]["SERVICE_CONFIG"], WORKFLOWS_VAR)
+        self.assertEqual((r.dev["contract"], r.prod["contract"], r.prod["procedures"]), (2, 2, ["move-in", "childbirth"]))
+        self.assertEqual((r.api / "service.json").read_text(encoding="utf-8"), WORKFLOWS)  # the file itself, as written
+
+    def test_worker_running_another_contract_version_is_not_healthy(self):
+        w = self.world
+        (w.app / "service.json").write_text(WORKFLOWS, encoding="utf-8")
+        w.health_changes.update(contract_version=1)  # e.g. an older runtime that reads only the ids
+        r = w.prepare()
+        self.blocked("does not run the declared contract version", w.api_step, r, rl.DEV)
+        self.assertEqual((w.smokes, w.deploys(rl.DEV)), ([], []))
 
     def test_only_the_runtime_is_bundled_and_the_configuration_is_written_by_the_release(self):
         w = self.world
@@ -649,6 +690,34 @@ class RuntimeOnlyReleaseTest(ApiCase):
         self.assertEqual(rl.load_checks(resolved, 13, resolved=True), [rl.API_CHECK])
         self.blocked("allowed keys", rl.load_checks, resolved, 13)
 
+    def test_first_api_release_vets_the_runtime_history_that_static_releases_passed_over(self):
+        """gov_api/ changed while the site was static: production moved past it without shipping or checking it."""
+        w = self.world
+        (w.app / "service.json").unlink()
+        w.merge_runtime_pr(13, M13)
+        w.checks[sha("head13")] = [base.ci_run(conclusion="failure")]  # merged although its CI failed
+        w.production_history.append(M13)  # a static release: no runtime went out, nothing of gov_api/ was looked at
+        (w.app / "service.json").write_text(FULL, encoding="utf-8")
+        w.declare(14, [{"name": "入口", "path": "/", "contains": ["手続き"]}])
+        w.main.append(M14)
+        w.pulls[14] = w.pull(14, M14)
+        w.checks[M14] = w.checks[sha("head14")] = [base.ci_run()]
+        w.app_changes[M14] = [14]
+        self.blocked("#13: CI on", w.prepare)  # the runtime commit before the production version is still vetted
+        w.checks[sha("head13")] = [base.ci_run()]
+        r = w.prepare()
+        self.assertEqual(r.prs, [13, 14])
+        w.api_changes[BASE_RUNTIME] = []  # and a runtime commit that no pull request owns blocks, however old
+        w.main.insert(0, BASE_RUNTIME)
+        self.blocked("belong to no merged pull request", w.prepare)
+
+    def test_after_an_api_release_only_newer_runtime_changes_are_collected(self):
+        w = self.world
+        w.merge_runtime_pr(13, M13)
+        self.assertEqual(w.release_all().prs, [11, 12, 13])
+        w.merge_runtime_pr(14, M14)
+        self.assertEqual(w.prepare().prs, [14])
+
     def test_runtime_changes_do_not_release_a_static_site(self):
         w = self.world
         (w.app / "service.json").unlink()
@@ -776,16 +845,21 @@ class RealRuntimeTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
-        self.app = write_tree(self.tmp / "app", {"index.html": "<h1>手続き</h1>", "service.json": FULL})
-        self.site, self.api = self.tmp / "site", self.tmp / "api"
-        self.site.mkdir()
-        self.api.mkdir()
-        self.digest = rl.stage(self.app, self.site, M12)
-        self.api_digest = rl.bundle_api(self.app, ROOT / "gov_api", self.api, M12)
+        self.build(FULL)
         self.running: dict = {}
         self.addCleanup(self.stop_all)
         self.worker_tokens = {name: dict(TOKENS[name]) for name in WORKER}
         self.skip_migration = False
+
+    def build(self, declaration):
+        """What the candidate job does for an app with this declaration: stage the site, bundle the runtime."""
+        root = Path(tempfile.mkdtemp(dir=self.tmp))
+        self.app = write_tree(root / "app", {"index.html": "<h1>手続き</h1>", "service.json": declaration})
+        self.site, self.api = root / "site", root / "api"
+        self.site.mkdir()
+        self.api.mkdir()
+        self.digest = rl.stage(self.app, self.site, M12)
+        self.api_digest = rl.bundle_api(self.app, ROOT / "gov_api", self.api, M12)
 
     def stop_all(self):
         for proc, _ in self.running.values():
@@ -875,6 +949,28 @@ class RealRuntimeTest(unittest.TestCase):
         self.assertEqual((status, health["sha"], health["ok"]), (200, M12, True))
         self.assertEqual(rl.api_health(rl.ApiTarget(rl.DEV, WORKER[rl.DEV], API_URL[rl.DEV], D1[rl.DEV]), M12, self.fetch,
                                        procedures=["move-in", "childbirth"])[0], True)
+
+    def test_app_defined_workflows_run_on_the_real_worker_and_its_smoke_client_proves_them(self):
+        self.build(WORKFLOWS)
+        dev = self.deploy(rl.DEV)  # the smoke client is given SERVICE_CONFIG and compares titles, scopes and stored fields
+        self.assertEqual((dev["contract"], dev["health"], dev["smoke"]), (2, "verified", "passed"))
+        self.assertIn("SMOKE_RESULT", self.output)
+        url = self.running[rl.DEV][1]
+        self.assertEqual(json.loads(rl.http_get(url + "/health")[2])["contract_version"], 2)
+        request = urllib.request.Request(url + "/mcp", method="POST", data=json.dumps({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "list_procedures", "arguments": {}}}).encode(), headers={
+                "Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+                "Authorization": "Bearer " + TOKENS[rl.DEV]["GOV_DEMO_AGENT_TOKEN_A"]})
+        with urllib.request.urlopen(request) as response:  # an authenticated agent sees what the app defined
+            answer = json.loads(response.read())["result"]["structuredContent"]
+        listed = {p["procedure_id"]: p for p in answer["procedures"]}
+        self.assertEqual({k: v["title"] for k, v in listed.items()},
+                         {"move-in": "転入の届出", "childbirth": "出生の届出と児童手当"})
+        self.assertEqual((listed["move-in"]["records"], listed["childbirth"]["records"]), (["current_address"], []))
+        # the same bundle with an older declaration still deploys: an earlier app is not broken by the new contract
+        self.build(FULL)
+        self.assertEqual(self.deploy(rl.DEV)["contract"], 1)
 
     def test_real_worker_without_migration_or_with_other_secrets_is_not_released(self):
         self.skip_migration = True

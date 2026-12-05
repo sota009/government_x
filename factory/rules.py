@@ -13,6 +13,7 @@ from repair.signals import parse_fix_marker
 from reviewer.github import target_issue
 from runner.errors import RunnerError
 from runner.issue_spec import parse_issue_body
+from runner.render import failure_phase
 from runner.safe_write import APP_DIR
 
 # intake/ ends the body with its marker, alone on a line. The incident agent (resilience/) starts the body
@@ -122,16 +123,68 @@ def digest(text):
 
 
 # --- text the coordinator posts (no untrusted text in any of it) -----------
-def park_marker(issue_number, body_digest):
-    return f"<!-- factory-flow-parked issue={int(issue_number)} body={body_digest} reason=runner -->"
+def park_marker(issue_number, body_digest, gate=""):
+    """`gate` (ci.gate.revision) is given when the last attempt was refused by the local checks."""
+    return (f"<!-- factory-flow-parked issue={int(issue_number)} body={body_digest} reason=runner"
+            + (f" gate={gate}" if gate else "") + " -->")
 
 
-def park_comment(issue_number, body_digest, attempts):
+def park_comment(issue_number, body_digest, attempts, gate=""):
     return (
-        f"{park_marker(issue_number, body_digest)}\n"
+        f"{park_marker(issue_number, body_digest, gate)}\n"
         f"🤖 factory: 実装の自動試行が上限（{attempts} 回）に達したため、この Issue の自動処理を止めました。"
         "Issue の本文を直すと、次の巡回でやり直します。"
+        + ("ローカル検査で止まったので、ファクトリーのローカル検査が変わったときも 1 度やり直します。" if gate else "")
     )
+
+
+def gate_retry_marker(issue_number, body_digest, gate):
+    return f"<!-- factory-flow-gate-retry issue={int(issue_number)} body={body_digest} gate={gate} -->"
+
+
+def gate_retry_comment(issue_number, body_digest, gate, attempts):
+    return (
+        f"{gate_retry_marker(issue_number, body_digest, gate)}\n"
+        f"🤖 factory: 前回はローカル検査で止まりました。ファクトリーのローカル検査が変わった（版 `{gate}`）ので、"
+        f"実装をもう 1 度試みます（上限 {attempts} 回）。同じ版の検査でやり直すのはこの 1 度だけです。"
+    )
+
+
+_PARKED = re.compile(r"<!-- factory-flow-parked issue=(\d+) body=([0-9a-f]+) reason=runner(?: gate=([0-9a-f]+))? -->")
+_GATE_RETRY = re.compile(r"<!-- factory-flow-gate-retry issue=(\d+) body=([0-9a-f]+) gate=([0-9a-f]+) -->")
+
+
+def runner_park(comments, login, issue_number, body_digest, gate):
+    """Where the give-up on this issue body stands, from the operator's own comments, oldest first.
+
+    None = not given up on (or a retry was already announced after the last give-up).
+    "parked" = given up on, and it stays so.
+    "retry" = given up on because the local checks refused the last attempt (phase `test`), by checks
+    other than `gate` (this checkout's ci.gate.revision), and this revision was never retried for this
+    body. A give-up that names no revision was written before revisions were recorded, so by other checks.
+    Each revision judges an issue body in one round of attempts at most; with an unreadable revision ("") nothing is reopened."""
+    park = None  # (by the local checks, their revision) of the last give-up
+    phase, announced, tried = None, False, set()
+    for c in comments:
+        if c.get("user") != login:
+            continue
+        body = c.get("body") or ""
+        first = body.split("\n", 1)[0].strip()
+        m = _PARKED.fullmatch(first)
+        if m and (int(m.group(1)), m.group(2)) == (int(issue_number), body_digest):
+            park, announced = (bool(m.group(3)) or phase == "test", m.group(3) or ""), False
+            tried.add(m.group(3) or "")
+            continue
+        m = _GATE_RETRY.fullmatch(first)
+        if m and (int(m.group(1)), m.group(2)) == (int(issue_number), body_digest):
+            tried.add(m.group(3))
+            announced = True
+            continue
+        phase = failure_phase(body) or phase
+    if park is None or announced:
+        return None
+    by_checks, parked_under = park
+    return "retry" if by_checks and gate and gate != parked_under and gate not in tried else "parked"
 
 
 def accept_marker(issue_number, request_id, spec):
