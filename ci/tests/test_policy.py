@@ -23,7 +23,7 @@ def full_output(failing: str = "", drop: str = "", status: dict[str, str] | None
                 notes: dict[str, list[str]] | None = None, extra: list[str] | None = None) -> str:
     """What `ci.checks all --report` writes: one result per check (`extra` adds further entries by name)."""
     results = []
-    for name in ["ci-static", "ci-unit", "ci-e2e", "ci-site", *(extra or [])]:
+    for name in ["ci-static", "ci-unit", "ci-e2e", "ci-site", "ci-gov", *(extra or [])]:
         if name == drop:
             continue
         bad = name == failing
@@ -163,7 +163,7 @@ class GateTest(TempTree):
         result = gate.run(self.root, ["app/index.html"])
         self.full.assert_called_once_with(self.root)
         self.assertTrue(result.ok)
-        self.assertEqual(result.ran, ["ci-hygiene", "ci-site", "ci-static", "ci-unit", "ci-e2e", "ci-site"])
+        self.assertEqual(result.ran, ["ci-hygiene", "ci-site", "ci-gov", "ci-static", "ci-unit", "ci-e2e", "ci-site", "ci-gov"])
         self.assertEqual(result.not_run, [])
 
     def test_failing_full_check_blocks_with_its_findings(self) -> None:
@@ -247,7 +247,7 @@ class GateTest(TempTree):
             result = gate.run(self.root, paths)
             self.assertEqual(result.findings, ["[error] gate/ruff-missing ruff 0.17.6 is not installed in this "
                                                "interpreter; run `python3 -m ci.bootstrap`"], paths)
-            self.assertEqual(result.ran, ["ci-hygiene", "ci-site"])
+            self.assertEqual(result.ran, ["ci-hygiene", "ci-site", "ci-gov"])
         self.full.assert_not_called()
 
     def test_removing_a_marker_file_does_not_turn_the_full_check_off(self) -> None:
@@ -271,7 +271,7 @@ class GateTest(TempTree):
         self.assertFalse(gate.is_factory_repository(self.root))
         app = gate.run(self.root, ["app/index.html"])
         self.assertTrue(app.ok)
-        self.assertEqual(app.ran, ["ci-hygiene", "ci-site"])  # never listed as having passed the full check
+        self.assertEqual(app.ran, ["ci-hygiene", "ci-site", "ci-gov"])  # never listed as having passed the full check
         self.assertEqual(len(app.not_run), 1)
         self.assertIn("ci.checks all", app.not_run[0])
         self.assertFalse(gate.run(self.root, ["runner/cli.py"]).ok)

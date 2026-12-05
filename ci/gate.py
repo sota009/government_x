@@ -52,7 +52,9 @@ REQUIRED_CHECKS = [name for name, _ in CHECKS.values()]
 # Set only by this module for its child process; it can make a nested gate fail, never pass.
 _DEPTH_ENV = "FACTORY_GATE_ACTIVE"
 # The code that judges a candidate before a push: the checks, and the runner's fixed tests that call the gate.
-REVISION_SOURCES = ("ci", "runner/checks.py", "runner/service_contract.py")
+REVISION_SOURCES = ("ci", "runner/checks.py", "runner/service_contract.py",
+                    # ci-gov: its own code, the pack's gates and contracts it applies, the runtime it observes
+                    "gov_gate", "gov/gates", "gov/adapter", "gov/capabilities", "gov/profile", "gov_api")
 _ENV_PASS = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "TERM",
              # The operator's choice of browser for runner/gov_output_ui.py: a path, not a credential. The child's HOME
              # is empty, so a browser in the user's cache is only reachable through this.

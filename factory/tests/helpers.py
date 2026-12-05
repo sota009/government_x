@@ -9,10 +9,12 @@ needs the exact head SHA, and merging a PR that says `Closes #N` closes N.
 
 import json
 import os
+import re
 import subprocess
 import threading
 import unittest
 
+from gov_gate.tests.helpers import declare
 from intake.errors import IntakeError
 from intake.formatter import Formatted, render_issue_body, validate_formatted
 from intake.issue_form import FORM_HEADING, FORM_LABELS, form_service
@@ -64,7 +66,8 @@ class Formatter:
 class Model:
     """Stands in for `claude -p`: one page per issue, rewritten on a repair.
     `bad` returns output the host refuses (a file outside app/). When the fixed
-    instructions ask for the API declaration it writes one, unless `static_only`."""
+    instructions ask for the API declaration it writes one, and when they carry the government
+    pack's rules it writes the manifest for the capabilities they name, unless `static_only`."""
 
     name = "stub"
 
@@ -84,7 +87,11 @@ class Model:
             files.append({"path": "app/service.json", "content": (
                 '{"version": 2, "procedures": ["move-in"], "workflows": {"move-in": '
                 '{"title": "転入の届出", "reuse": ["identity", "address"], "persist": ["current_address"]}}}\n')})
-        return {"summary": "作りました", "criteria": [], "files": files}
+        out = {"summary": "作りました", "criteria": [], "files": files}
+        selected = re.search(r"この Issue は行政機能 ([a-z, -]+) を選択しています", system)
+        if selected and not self.static_only:  # the government pack's rules ask for the manifest of those capabilities
+            declare(out, selected.group(1).split(", "))
+        return out
 
 
 class Hub:

@@ -338,7 +338,7 @@ class ReportTest(TempRepo):
             code = checks.main(["app", "--root", str(self.root), "--report", str(out)])
         data = json.loads(out.read_text(encoding="utf-8"))
         self.assertEqual(data["type"], "check_report")
-        self.assertEqual([r["check"] for r in data["results"]], ["ci-hygiene", "ci-site"])
+        self.assertEqual([r["check"] for r in data["results"]], ["ci-hygiene", "ci-site", "ci-gov"])
         printed = [json.loads(ln.split(" ", 1)[1]) for ln in buf.getvalue().splitlines() if ln.startswith("CHECK_RESULT ")]
         self.assertEqual(data["results"], printed)
         self.assertEqual(code, max(r["status"] == "fail" for r in data["results"]))

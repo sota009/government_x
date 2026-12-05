@@ -28,7 +28,7 @@
   const DETAIL_PATH = "/dashboard/detail/";
   // Jobs of pr-checks.yml that factory-ci waits for. The build passes the workflow's own list (config.ciChildren);
   // this one is used where there is no build (the snapshot collector, an older config).
-  const CI_CHILDREN = ["ci-static", "ci-unit", "ci-e2e", "ci-site", "ci-gov-ui"];
+  const CI_CHILDREN = ["ci-static", "ci-unit", "ci-e2e", "ci-site", "ci-gov", "ci-gov-ui"];
   const childJobs = (list) => (Array.isArray(list) && list.length && list.every((name) => typeof name === "string" && /^[A-Za-z0-9_-]{1,60}$/.test(name))
     ? list : CI_CHILDREN);
   const BASE_BRANCH = "main";
