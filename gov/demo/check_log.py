@@ -163,6 +163,10 @@ def write_embedded(html: str, log_text: str) -> str:
 def main() -> None:
     text = LOG.read_text(encoding="utf-8")
     events = check_log(text)
+    live = HERE / "runs" / "run_ward_office_live.jsonl"
+    if live.is_file():
+        live_events = check_log(live.read_text(encoding="utf-8"))
+        print(f"ok live run log: {len(live_events)} events in {live.name}")
     html = DASHBOARD.read_text(encoding="utf-8")
     embedded = extract_embedded(html)
     if "--embed" in sys.argv[1:]:

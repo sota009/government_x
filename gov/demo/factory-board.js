@@ -69,8 +69,18 @@
     return "plan";
   }
 
-  function buildBoardState(events, endIndex) {
-    const slice = events.slice(0, endIndex + 1);
+  function taskCardTitle(taskId, slice) {
+    if (taskId.includes("manifest")) return "Ward-office procedures";
+    if (taskId === "task_ward_prescan") return "Reuse rules pre-scan";
+    const created = slice.find((e) => e.task_id === taskId && e.event === "task_created");
+    if (created) {
+      const d = created.detail.replace(/^(live|sample) pipeline run[^—]*—\s*/i, "");
+      return d.slice(0, 56) || "Work item";
+    }
+    return taskId.replace(/^task_/, "").replace(/_/g, " ");
+  }
+
+  function replayTask(slice, taskId, global) {
     let designLoop = false;
     let ciLoop = false;
     let govFail = false;
@@ -81,9 +91,9 @@
     let failReason = "";
     let cardStatus = "active";
     const openAttempts = new Map();
-    const transcript = [];
+  const taskEvents = slice.filter((e) => e.task_id === taskId);
 
-    slice.forEach((e, i) => {
+    taskEvents.forEach((e) => {
       if (e.pipeline_loop === "design_repair") designLoop = true;
       if (e.pipeline_loop === "ci_repair") ciLoop = true;
 
@@ -97,16 +107,6 @@
               : e.event === "deploy"
                 ? "Release"
                 : "Factory step";
-
-      transcript.push({
-        idx: i,
-        ts: e.ts,
-        actor: actorLabel(e.actor),
-        detail: e.detail,
-        status: e.status || "ok",
-        tool,
-        event: e,
-      });
 
       if (e.event === "attempt_started") {
         openAttempts.set(e.actor, { attempt: e.attempt, action: e.detail, task: e.task_id, stage: e.stage });
@@ -151,18 +151,10 @@
       if (e.event === "deploy" && /production/i.test(e.detail)) cardStatus = "done";
     });
 
-    const lastEvent = slice[slice.length - 1];
+    const lastEvent = taskEvents[taskEvents.length - 1];
     const stage = lastEvent ? stageFromEvent(lastEvent) : "request";
     const ctx = { designLoop, ciLoop, lastEvent };
     const column = columnFromStage(stage, ctx);
-    const loopKind = designLoop && (lastEvent?.event === "design_review" && lastEvent.status === "fail" || lastEvent?.pipeline_loop === "design_repair")
-      ? "design"
-      : ciLoop
-        ? "ci"
-        : govFail && lastEvent?.event === "gate_result"
-          ? "gov"
-          : "";
-
     const agents = [];
     openAttempts.forEach((o, actor) => {
       agents.push({ actor, name: actorLabel(actor), action: o.action.slice(0, 64) });
@@ -171,51 +163,147 @@
       agents.push({ actor: lastEvent.actor, name: actorLabel(lastEvent.actor), action: lastEvent.detail.slice(0, 64) });
     }
 
-    let parallel = null;
-    if (openAttempts.has("worker:w_04") && openAttempts.has("worker:w_06")) {
-      const o = openAttempts.get("worker:w_06");
-      parallel = {
-        id: "ward_parallel",
-        title: "Reuse rules pre-scan",
-        column: "checks",
-        status: "active",
-        agents: [{ name: actorLabel("worker:w_06"), action: o.action.slice(0, 56) }],
-      };
-    }
-
     return {
+      taskId,
       column,
       cardStatus,
       failReason,
       designLoop,
       ciLoop,
       govFail,
-      loopKind,
       designAttempt,
       designAttemptMax,
       ciAttempt,
       ciAttemptMax,
       agents,
-      transcript,
+      openAttempts,
       lastEvent,
-      cards: [
-        {
-          id: "ward_main",
-          title: "Ward-office procedures",
-          column,
-          status: cardStatus,
-          failReason,
-          attempt:
-            designLoop && (cardStatus === "failed" || designAttempt >= 2)
-              ? designAttempt
-              : ciLoop
-                ? ciAttempt
-                : 0,
-          attemptMax: designLoop ? designAttemptMax : ciLoop ? ciAttemptMax : 0,
-          agents,
-        },
-        ...(parallel ? [parallel] : []),
-      ],
+    };
+  }
+
+  function buildBoardState(events, endIndex) {
+    const slice = events.slice(0, endIndex + 1);
+    const transcript = [];
+    slice.forEach((e, i) => {
+      const tool =
+        e.event === "gate_result"
+          ? `Government check ${e.gate}`
+          : e.event === "design_review"
+            ? "Design review"
+            : e.event === "ci_result"
+              ? "CI pipeline"
+              : e.event === "deploy"
+                ? "Release"
+                : "Factory step";
+      transcript.push({
+        idx: i,
+        ts: e.ts,
+        actor: actorLabel(e.actor),
+        detail: e.detail,
+        status: e.status || "ok",
+        tool,
+        event: e,
+      });
+    });
+
+    const taskIds = [...new Set(slice.map((e) => e.task_id))];
+    const primaryId =
+      taskIds.find((id) => id.includes("manifest")) || taskIds.find((id) => slice.some((e) => e.task_id === id && e.event === "task_created")) || taskIds[0];
+
+    const primary = replayTask(slice, primaryId, {});
+    const loopKind =
+      primary.designLoop &&
+      ((primary.lastEvent?.event === "design_review" && primary.lastEvent.status === "fail") ||
+        primary.lastEvent?.pipeline_loop === "design_repair")
+        ? "design"
+        : primary.ciLoop
+          ? "ci"
+          : primary.govFail && primary.lastEvent?.event === "gate_result"
+            ? "gov"
+            : "";
+
+    const cards = [];
+    taskIds.forEach((tid) => {
+      const st = replayTask(slice, tid, {});
+      if (!st.lastEvent) return;
+      const status =
+        st.cardStatus === "failed"
+          ? "failed"
+          : st.cardStatus === "done"
+            ? "done"
+            : st.cardStatus === "repairing"
+              ? "repairing"
+              : "active";
+      const openCount = st.openAttempts?.size || 0;
+      const isPrescan = tid.includes("prescan");
+      const finishedOnly =
+        !isPrescan && tid !== primaryId && !openCount && st.lastEvent?.event === "attempt_finished";
+      if (finishedOnly) return;
+
+      cards.push({
+        id: tid,
+        title: taskCardTitle(tid, slice),
+        column: st.column,
+        status,
+        failReason: st.failReason,
+        attempt:
+          st.designLoop && (status === "failed" || st.designAttempt >= 2)
+            ? st.designAttempt
+            : st.ciLoop
+              ? st.ciAttempt
+              : 0,
+        attemptMax: st.designLoop ? st.designAttemptMax : st.ciLoop ? st.ciAttemptMax : 0,
+        agents: st.agents,
+        row: 0,
+      });
+    });
+    const rowInCol = {};
+    cards.forEach((c) => {
+      const ci = COL_INDEX[c.column] ?? 0;
+      c.row = rowInCol[ci] = (rowInCol[ci] || 0);
+      rowInCol[ci] += 1;
+    });
+
+    // Fallback: any concurrent open attempt on another column becomes its own card
+    const openByActor = new Map();
+    slice.forEach((e) => {
+      if (e.event === "attempt_started") openByActor.set(e.actor, e);
+      if (e.event === "attempt_finished") {
+        const o = openByActor.get(e.actor);
+        if (o && o.attempt === e.attempt) openByActor.delete(e.actor);
+      }
+    });
+    openByActor.forEach((e, actor) => {
+      if (cards.some((c) => c.agents.some((a) => a.actor === actor))) return;
+      const col = columnFromStage(e.stage || stageFromEvent(e), { designLoop: primary.designLoop, ciLoop: primary.ciLoop, lastEvent: e });
+      cards.push({
+        id: `lane_${actor}`,
+        title: actorLabel(actor),
+        column: col,
+        status: actor.startsWith("repair:") ? "repairing" : "active",
+        failReason: "",
+        attempt: e.attempt || 0,
+        attemptMax: 0,
+        agents: [{ actor, name: actorLabel(actor), action: e.detail.slice(0, 64) }],
+      });
+    });
+
+    return {
+      column: primary.column,
+      cardStatus: primary.cardStatus,
+      failReason: primary.failReason,
+      designLoop: primary.designLoop,
+      ciLoop: primary.ciLoop,
+      govFail: primary.govFail,
+      loopKind,
+      designAttempt: primary.designAttempt,
+      designAttemptMax: primary.designAttemptMax,
+      ciAttempt: primary.ciAttempt,
+      ciAttemptMax: primary.ciAttemptMax,
+      agents: primary.agents,
+      transcript,
+      lastEvent: slice[slice.length - 1],
+      cards,
     };
   }
 
@@ -266,7 +354,10 @@
     let tzId = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
     let sessionOpen = false;
     let prevColumn = "intake";
+    let primaryCardId = "task_ward_manifest";
     const cardSprings = new Map();
+
+    const ROW_STEP = 132;
 
     function placeCard(el, colIdx, row, scale = 1) {
       const col = root.querySelector(`[data-col="${COLUMNS[colIdx]?.id}"]`);
@@ -276,7 +367,8 @@
       const colBox = col.getBoundingClientRect();
       if (!laneBox.width || !colBox.width) return;
       const left = colBox.left - laneBox.left + 6;
-      const top = 8 + row * 112;
+      const h = el.offsetHeight || 120;
+      const top = 8 + row * Math.max(ROW_STEP, h + 10);
       el.style.transform = `translate(${left}px, ${top}px) scale(${scale})`;
     }
 
@@ -337,15 +429,15 @@
         if (animate && !reduce) springs.s.t = 0.94;
         else springs.s.t = 1;
         springs.x.t = colIdx;
-        springs.y.t = card.id === "ward_parallel" ? 1 : 0;
+        springs.y.t = card.row ?? 0;
         if (!animate) {
           springs.x.x = colIdx;
           springs.y.x = springs.y.t;
           springs.s.x = 1;
         }
-        placeCard(el, colIdx, card.id === "ward_parallel" ? 1 : 0, animate ? springs.s.x : 1);
+        placeCard(el, colIdx, card.row ?? 0, animate ? springs.s.x : 1);
       } else {
-        placeCard(el, colIdx, card.id === "ward_parallel" ? 1 : 0, 1);
+        placeCard(el, colIdx, card.row ?? 0, 1);
       }
       if (badgePop && animate) badgePop.t = 1.12;
     }
@@ -524,6 +616,7 @@
     function applyState(idx, instant) {
       replayIdx = idx;
       const st = buildBoardState(events, idx);
+      primaryCardId = st.cards[0]?.id || primaryCardId;
       const moved = st.column !== prevColumn;
       renderCards(st, moved && !instant);
       paintStrip(st);
@@ -532,7 +625,7 @@
         timeLabel.textContent = `${formatLocal(events[idx].ts, tzId)} · step ${idx + 1} / ${events.length}`;
       }
       historyList?.querySelectorAll(".replay-event").forEach((b, i) => b.classList.toggle("on", i === idx));
-      if (sessionOpen) renderSession("ward_main");
+      if (sessionOpen) renderSession(primaryCardId);
       hooks?.onReplayIndex?.(idx, events[idx], st);
     }
 
@@ -578,7 +671,7 @@
         applyState(Math.max(0, Math.min(events.length - 1, i)), instant ?? reduce);
       },
       openSession() {
-        openSession("ward_main");
+        openSession(primaryCardId || "task_ward_manifest");
       },
     };
   }

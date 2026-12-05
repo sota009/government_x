@@ -27,8 +27,15 @@ def main() -> int:
         page.wait_for_selector("#content:not([hidden])", timeout=15000)
         page.evaluate("document.querySelector('[data-view=develop]')?.click()")
         page.wait_for_timeout(500)
-        page.locator('[data-run-id="run_ward_office_procedures"]').click()
+        page.locator('[data-run-id="run_ward_office_live"]').click()
         page.wait_for_timeout(400)
+
+        meta_path = HERE / "runs" / "run_ward_office_live.meta.json"
+        capture_steps = {"overview": 10, "design_loop": 5, "ci_loop": 18, "session": 10, "replay_max": 25}
+        if meta_path.is_file():
+            import json
+
+            capture_steps = json.loads(meta_path.read_text(encoding="utf-8")).get("capture", capture_steps)
 
         scrub = page.locator("[data-replay-scrub]")
 
@@ -54,16 +61,16 @@ def main() -> int:
             paths.append(pth)
 
         steps = (
-            ("board-overview.png", 12),
-            ("board-design-loop.png", 5),
-            ("board-ci-loop.png", 19),
+            ("board-overview.png", capture_steps.get("overview", 10)),
+            ("board-design-loop.png", capture_steps.get("design_loop", 5)),
+            ("board-ci-loop.png", capture_steps.get("ci_loop", 18)),
         )
         for name, step in steps:
             page.evaluate(f"window.pipelineReplay?.goToIndex({step}, true)")
             page.wait_for_timeout(400)
             snap(name)
 
-        page.evaluate("window.pipelineReplay?.goToIndex(8, true)")
+        page.evaluate(f"window.pipelineReplay?.goToIndex({capture_steps.get('session', 10)}, true)")
         page.wait_for_timeout(300)
         page.evaluate("window.pipelineReplay?.openSession?.()")
         page.wait_for_timeout(700)
@@ -73,7 +80,8 @@ def main() -> int:
         page.wait_for_timeout(400)
         snap("operations.png")
 
-        for step in range(0, 26, 2):
+        replay_max = int(capture_steps.get("replay_max", 25))
+        for step in range(0, replay_max + 1, 2):
             page.evaluate("document.querySelector('[data-view=develop]')?.click()")
             scrub.fill(str(step))
             page.wait_for_timeout(260)

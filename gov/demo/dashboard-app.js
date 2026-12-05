@@ -1,13 +1,18 @@
 /* Gov pack factory monitor — application logic (no build). */
-const LOG_URL = "./sample-log.jsonl";
+const LOG_URLS = ["./sample-log.jsonl", "./runs/run_ward_office_live.jsonl"];
 const GATE_ORDER = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"];
 const C = () => window.GovDemoCopy;
 const PIPELINE = ["Plan", "Build", "Test", "Gate", "Repair", "Deploy"];
 const RUNS = {
+  run_ward_office_live: {
+    label: "Ward-office procedures (live pipeline)",
+    request: "gov/requests/ward-office-procedures.md",
+    blurb: "Recorded from a local intake and core pipeline run. Government checks and CI steps are real.",
+  },
   run_ward_office_procedures: {
-    label: "Ward-office procedures (sample run)",
+    label: "Ward-office procedures (synthetic fallback)",
     request: "intake example · ward-office procedures",
-    blurb: "Synthetic demo only — shows selected government capabilities and their automatic checks (not a live app).",
+    blurb: "Hand-written timeline for demo fallback only — not from a live pipeline run.",
   },
   run_once_only_benefits: {
     label: "Once-only benefits",
@@ -36,7 +41,7 @@ function seedExplain(taskId) {
 const FIELDS = ["ts", "run_id", "task_id", "event", "actor", "status", "detail", "attempt", "gate"];
 
 let allEvents = [];
-let activeRunId = "run_ward_office_procedures";
+let activeRunId = "run_ward_office_live";
 let capabilityCatalog = null;
 let runCapabilities = {};
 let activeView = "factory-hub";
@@ -1120,7 +1125,7 @@ function handlePaletteCommand(cmd) {
     setView("logs");
     setLogFilter("repair");
   }
-  else if (cmd === "run-ward-office") setActiveRun("run_ward_office_procedures");
+  else if (cmd === "run-ward-office") setActiveRun("run_ward_office_live");
   else if (cmd.startsWith("explain-cap-")) {
     const rest = cmd.slice("explain-cap-".length);
     let cap = null;
@@ -1263,6 +1268,20 @@ function showError(err, usedFallback) {
     <pre>${String(err.message || err)}</pre>`;
 }
 
+async function loadEventLogs() {
+  const chunks = [];
+  for (const url of LOG_URLS) {
+    try {
+      const res = await fetch(url, { cache: "no-store" });
+      if (res.ok) chunks.push(await res.text());
+    } catch (_e) {
+      /* optional run log */
+    }
+  }
+  if (chunks.length) return parseLog(chunks.join("\n"));
+  return parseLog(EMBEDDED_LOG);
+}
+
 async function boot() {
   document.querySelectorAll("#viewNav button").forEach((b) => {
     b.addEventListener("click", () => setView(b.dataset.view));
@@ -1375,17 +1394,16 @@ async function boot() {
   );
   window.MotionDashboard?._palette?.setExtras(buildPaletteExtras());
 
+  const params = new URLSearchParams(typeof location !== "undefined" ? location.search : "");
+  const runParam = params.get("run");
+  if (runParam && RUNS[runParam]) activeRunId = runParam;
+
   try {
-    const res = await fetch(LOG_URL, { cache: "no-store" });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const events = parseLog(await res.text());
-    render(events);
+    render(await loadEventLogs());
   } catch (err) {
     try {
       render(parseLog(EMBEDDED_LOG));
-      if (String(err.message || err).startsWith("HTTP")) {
-        showError(err, true);
-      }
+      showError(err, true);
     } catch (e2) {
       showError(e2, false);
     }
