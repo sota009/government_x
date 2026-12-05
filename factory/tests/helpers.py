@@ -63,12 +63,13 @@ class Formatter:
 
 class Model:
     """Stands in for `claude -p`: one page per issue, rewritten on a repair.
-    `bad` returns output the host refuses (a file outside app/)."""
+    `bad` returns output the host refuses (a file outside app/). When the fixed
+    instructions ask for the API declaration it writes one, unless `static_only`."""
 
     name = "stub"
 
-    def __init__(self, bad=False):
-        self.bad, self.calls = bad, []
+    def __init__(self, bad=False, static_only=False):
+        self.bad, self.static_only, self.calls = bad, static_only, []
 
     def generate(self, system, user):
         payload = json.loads(user.split("\n", 1)[1])
@@ -78,8 +79,10 @@ class Model:
         if self.bad:
             return {"summary": "x", "files": [{"path": "ci/evil.py", "content": "X = 1\n"}], "criteria": []}
         extra = f"<p>修正 {len(self.calls)}</p>" if repair else "<p>夏祭り（架空）</p>"
-        return {"summary": "作りました", "criteria": [],
-                "files": [{"path": f"app/issue-{number}.html", "content": page(extra)}]}
+        files = [{"path": f"app/issue-{number}.html", "content": page(extra)}]
+        if "`app/service.json` を必ず" in system and not self.static_only:
+            files.append({"path": "app/service.json", "content": '{"version": 1, "procedures": ["move-in"]}\n'})
+        return {"summary": "作りました", "criteria": [], "files": files}
 
 
 class Hub:
