@@ -52,6 +52,18 @@ class CheckResultTest(unittest.TestCase):
         ])
         self.assertEqual(parse_check_results(""), [])
 
+    def test_escape_sequences_in_the_log_are_removed_before_parsing(self):
+        log = (
+            "\x1b[36;1mRun python3 -m ci.checks site\x1b[0m\r\n"
+            '2026-12-05T04:50:00.1Z \x1b[31mCHECK_RESULT {"check":"ci-site","findings":[{"check":"ci-site",'
+            '"rule":"broken-link","path":"app/index.html","line":39,"level":"error",'
+            '"message":"missing-demo-page.html\\u001b[2J does not exist"}]}\x1b[0m\r\n'
+            "\x1b]0;title\x07##[error]Process completed with exit code 1.\n"
+        )
+        (found,) = parse_check_results(log)
+        self.assertEqual((found["path"], found["line"], found["rule"]), ("app/index.html", 39, "broken-link"))
+        self.assertNotIn("\x1b", repr(parse_check_results(log.replace("\\u001b", "\x1b"))))
+
 
 class ReviewTest(unittest.TestCase):
     def test_comment_format(self):

@@ -41,11 +41,19 @@ class RepairGh(GhClient):
         return self._lines(f"commits/{sha}/check-runs?per_page=100", ".check_runs[] | " + _RUN)
 
     def job_log(self, job_id):
-        """Plain-text log of one Actions job; empty when it cannot be read."""
-        try:
-            return self._run(["api", f"repos/{self.repo}/actions/jobs/{int(job_id)}/logs"])
-        except GitHubError:
-            return ""
+        """Plain-text log of one Actions job; empty when it cannot be read.
+
+        Logs carry terminal escape sequences, which newer gh refuses to output
+        unless asked; older gh does not know the flag. The text is captured,
+        never shown, and the caller strips control characters before parsing.
+        """
+        path = f"repos/{self.repo}/actions/jobs/{int(job_id)}/logs"
+        for flags in (["--allow-escape-sequences"], []):
+            try:
+                return self._run(["api", *flags, path])
+            except GitHubError:
+                continue
+        return ""
 
     def issue_comments(self, number):
         return self._lines(f"issues/{int(number)}/comments?per_page=100", ".[] | " + _COMMENT)

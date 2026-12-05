@@ -15,6 +15,8 @@ MAX_FINDINGS = 30
 
 _SHA = r"[0-9a-f]{40}"
 _CHECK_RESULT = re.compile(r"CHECK_RESULT (\{.*\})\s*$")
+# CSI / OSC escape sequences first, then any control character that is left.
+_ESCAPES = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 _REVIEW_HEAD = re.compile(r"^factory-review:\s*(changes-requested|approved)$")
 _REVIEW_SHA = re.compile(rf"^sha:\s*({_SHA})$")
 _FIX = re.compile(rf"<!-- factory-repair pr=(\d+) sha=({_SHA}) origin=(\d+) -->")
@@ -59,8 +61,8 @@ def ci_status(check_runs):
 def parse_check_results(log_text):
     """Error findings from the CHECK_RESULT lines of a job log (untrusted)."""
     out = []
-    for line in (log_text or "").splitlines():
-        m = _CHECK_RESULT.search(line)
+    for line in (log_text or "").split("\n"):
+        m = _CHECK_RESULT.search(_ESCAPES.sub("", line))
         if not m:
             continue
         try:
