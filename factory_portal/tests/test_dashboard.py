@@ -2,7 +2,7 @@
 
 The fixtures follow what the repository really recorded for a finished request (issue #42, pull request #45,
 merge aa3eea4, release run 47489375223 at d70bbaf) and the text the factory itself writes (factory.rules,
-runner.render), so a change of those formats fails here instead of silently showing 未確認.
+runner.render), so a change of those formats fails here instead of silently showing Unconfirmed.
 """
 from __future__ import annotations
 
@@ -221,14 +221,15 @@ class DashboardTest(unittest.TestCase):
         site = Site(57, title="[開発要求]", body=FORM_BODY, labels=("target:app", "intake:request"))
         view = view_of(site)
         self.assertStates(view, "done waiting waiting waiting waiting waiting waiting")
-        self.assertEqual(view["issue"]["title"], "[開発要求]")
-        self.assertEqual(view["summary"], "現在の位置: 2/7 仕様化（待ち）")
+        # The title is kept as filed and shown in English; a title nobody has summarised gets a plain description.
+        self.assertEqual((view["issue"]["title"], view["issue"]["originalTitle"]), ("Request #57 (title recorded in Japanese)", "[開発要求]"))
+        self.assertEqual(view["summary"], "Current position: 2/7 Spec (Waiting)")
         self.assertFalse(view["final"])
         self.assertEqual(stage(view, "intake")["evidence"], [{"label": "Issue #57", "url": f"{WEB}/issues/57"}])
         self.assertEqual(view["content"]["spec"]["state"], "pending")
         for name in ("manifest", "service"):
             self.assertEqual(view["content"][name]["state"], "absent")
-            self.assertIn("未生成", view["content"][name]["text"])
+            self.assertIn("Not generated", view["content"][name]["text"])
         self.assertEqual([link["url"] for link in view["links"]], [
             f"{WEB}/issues/57", f"{WEB}/pulls?q=is%3Apr%20head%3Afactory%2Fissue-57",
             f"{WEB}/actions/workflows/release.yml"])
@@ -241,7 +242,7 @@ class DashboardTest(unittest.TestCase):
         self.assertIn(rules.spec_digest(SPEC_BODY), stage(view, "spec")["detail"])
         self.assertEqual(view["content"]["spec"], {
             "state": "recorded", "capabilities": ["citizen-agent-mcp", "consent-ledger"],
-            "procedures": ["move-in", "childbirth"], "source": {"label": "Issue #57 の仕様", "url": f"{WEB}/issues/57"}})
+            "procedures": ["move-in", "childbirth"], "source": {"label": "Spec in Issue #57", "url": f"{WEB}/issues/57"}})
         # Ticking a completion box keeps the fingerprint (factory.rules.spec_digest); any other edit does not.
         ticked = Site(57, labels=labels, body=SPEC_BODY.replace("- [ ] 1.", "- [x] 1.").replace("\n", "\r\n")).accept(SPEC_BODY)
         self.assertEqual(states(view_of(ticked))["spec"], "done")
@@ -291,14 +292,14 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(states(view_of(site))["pr"], "failed")
         view = view_of(site.say(stop))
         self.assertEqual(states(view)["pr"], "failed")
-        self.assertIn("検査が更新されると", stage(view, "pr")["detail"])
-        self.assertEqual(stage(view, "pr")["evidence"], [{"label": "失敗の記録", "url": f"{WEB}/issues/42#issuecomment-3"}])
-        self.assertNotIn("検査が更新されると", stage(view_of(Site().say(rules.park_comment(42, body, 2))), "pr")["detail"])
+        self.assertIn("when the checks are updated", stage(view, "pr")["detail"])
+        self.assertEqual(stage(view, "pr")["evidence"], [{"label": "Failure record", "url": f"{WEB}/issues/42#issuecomment-3"}])
+        self.assertNotIn("when the checks are updated", stage(view_of(Site().say(rules.park_comment(42, body, 2))), "pr")["detail"])
         # Announced retry: queued, not the earlier failure; then running once the runner starts; then the PR.
         view = view_of(site.say(retry))
         self.assertStates(view, "done done waiting waiting waiting waiting waiting")
-        self.assertEqual(stage(view, "pr")["evidence"], [{"label": "やり直しの記録", "url": f"{WEB}/issues/42#issuecomment-4"}])
-        self.assertEqual(view["summary"], "現在の位置: 3/7 実装PR（待ち）")
+        self.assertEqual(stage(view, "pr")["evidence"], [{"label": "Retry record", "url": f"{WEB}/issues/42#issuecomment-4"}])
+        self.assertEqual(view["summary"], "Current position: 3/7 Implementation PR (Waiting)")
         self.assertEqual(states(view_of(site.say(start)))["pr"], "running")
         self.assertEqual(states(view_of(site.pull()))["pr"], "done")
         # Not a record: the same marker from somebody else, for another issue, or not on the first line.
@@ -316,7 +317,7 @@ class DashboardTest(unittest.TestCase):
     def test_review_and_ci_count_only_for_the_head_commit_and_from_the_trusted_sources(self):
         view = view_of(Site().pull())
         self.assertStates(view, "done done done waiting waiting waiting waiting")
-        self.assertIn("まだ始まっていません", stage(view, "review")["detail"])
+        self.assertIn("not started yet", stage(view, "review")["detail"])
         running = Site().pull().checks((5, signals.CI_CHECK, "in_progress", None, signals.ACTIONS_APP))
         self.assertEqual(states(view_of(running))["review"], "running")
         self.assertEqual(states(view_of(Site().pull().passed()))["review"], "waiting")
@@ -352,10 +353,10 @@ class DashboardTest(unittest.TestCase):
         view = view_of(early)
         found = stage(view, "review")
         self.assertEqual(found["state"], "running")
-        self.assertIn("GitHub Actions が検査中（ci-e2e、ci-static、ci-unit。判定はこのあとの factory-ci）", found["detail"])
-        self.assertIn("独立レビュー: 承認", found["detail"])  # the accepted verdict is reported on its own
-        self.assertEqual(found["evidence"][0], {"label": "GitHub Actions の検査", "url": f"{WEB}/actions/runs/1/job/3"})
-        self.assertEqual(found["evidence"][1]["label"], "レビューの判定")
+        self.assertIn("GitHub Actions is checking (ci-e2e, ci-static, ci-unit; the result comes from factory-ci afterwards)", found["detail"])
+        self.assertIn("independent review: approved", found["detail"])  # the accepted verdict is reported on its own
+        self.assertEqual(found["evidence"][0], {"label": "GitHub Actions checks", "url": f"{WEB}/actions/runs/1/job/3"})
+        self.assertEqual(found["evidence"][1]["label"], "Review verdict")
         # Every child green and the review approved is still not a pass: only factory-ci decides.
         green = Site().pull().verdict().checks(*[(i, name, "completed", "success", app) for i, name in enumerate(
             ["ci-static", "ci-unit", "ci-e2e", "ci-site"], 1)])
@@ -371,7 +372,7 @@ class DashboardTest(unittest.TestCase):
                        Site().pull().verdict().checks((1, "ci-unit", "in_progress", None, app), head=OTHER)):
             view = view_of(forged)
             self.assertEqual(states(view)["review"], "waiting")
-            self.assertIn("まだ始まっていません", stage(view, "review")["detail"])
+            self.assertIn("not started yet", stage(view, "review")["detail"])
         out = run([])
         workflow = (ROOT / ".github/workflows/pr-checks.yml").read_text(encoding="utf-8")
         jobs = re.findall(r"^  ([a-z0-9-]+):\n    name: \1\n", workflow, re.M)
@@ -386,7 +387,7 @@ class DashboardTest(unittest.TestCase):
         for site, state in ((added, "running"), (dropped, "waiting")):
             view = run([{"issue": 42, "rounds": [site.round()]}], config=newer)["sessions"][0]["rounds"][0]["view"]
             self.assertEqual(states(view)["review"], state)
-        self.assertIn("ci-gov。判定はこのあとの factory-ci", stage(run([{"issue": 42, "rounds": [added.round()]}], config=newer)["sessions"][0]["rounds"][0]["view"], "review")["detail"])
+        self.assertIn("ci-gov; the result comes from factory-ci afterwards", stage(run([{"issue": 42, "rounds": [added.round()]}], config=newer)["sessions"][0]["rounds"][0]["view"], "review")["detail"])
         # A list that is not a list of job names is ignored, never trusted.
         for bad in ("ci-unit", [], ["<b>"], [1]):
             view = run([{"issue": 42, "rounds": [dropped.round()]}], config={**CONFIG, "ciChildren": bad})["sessions"][0]["rounds"][0]["view"]
@@ -402,13 +403,13 @@ class DashboardTest(unittest.TestCase):
         view = out[0]["view"]
         self.assertStates(view, "done done done done done done done")
         self.assertTrue(view["final"])
-        self.assertEqual(view["summary"], "本番検証まで確認済みです。")
-        self.assertEqual(stage(view, "merge")["evidence"], [{"label": "コミット aa3eea4", "url": f"{WEB}/commit/{MERGE}"}])
+        self.assertEqual(view["summary"], "Confirmed through production verification.")
+        self.assertEqual(stage(view, "merge")["evidence"], [{"label": "Commit aa3eea4", "url": f"{WEB}/commit/{MERGE}"}])
         for stage_id, name in (("dev", "dev"), ("production", "production")):
             found = stage(view, stage_id)
             self.assertIn("47489375223", found["detail"])
             self.assertIn("aa3eea4", found["detail"])
-            self.assertEqual(found["evidence"][0], {"label": f"{name} ジョブ", "url": next(j["html_url"] for j in RELEASED_JOBS if j["name"] == name)})
+            self.assertEqual(found["evidence"][0], {"label": f"{name} job", "url": next(j["html_url"] for j in RELEASED_JOBS if j["name"] == name)})
             self.assertEqual(found["evidence"][1]["url"], f"{WEB}/compare/{MERGE}...{BATCH}")
         asked = [r["url"] for r in out[0]["requests"]]
         self.assertEqual(len(asked), len(set(asked)))
@@ -425,12 +426,12 @@ class DashboardTest(unittest.TestCase):
         merged.routes[merged.url("deployments")] = {"body": []}
         view = view_of(merged)
         self.assertStates(view, "done done done done done waiting waiting")
-        self.assertIn("まだ記録されていません", stage(view, "dev")["detail"])
+        self.assertIn("is recorded yet", stage(view, "dev")["detail"])
         # A dev deployment record exists for the commit, but every run of release.yml there skipped the jobs.
         skipped = Site().approved_and_merged().deployed(MERGE).release(MERGE, 47488698937, SKIPPED_JOBS)
         view = view_of(skipped)
         self.assertStates(view, "done done done done done waiting waiting")
-        self.assertIn("スキップ", stage(view, "production")["detail"])
+        self.assertIn("skipped", stage(view, "production")["detail"])
         self.assertEqual(stage(view, "production")["evidence"], [])
         self.assertFalse(view["final"])
         # dev verified, production skipped: only dev is confirmed.
@@ -505,7 +506,7 @@ class DashboardTest(unittest.TestCase):
         self.assertStates(view, "done unavailable unavailable unknown unknown unknown unknown")
         self.assertEqual({e["kind"] for e in view["errors"]}, {"network", "server"})
         self.assertEqual(view["content"]["manifest"]["state"], "unavailable")
-        self.assertIn("取得できません", view["content"]["manifest"]["text"])
+        self.assertIn("Unavailable", view["content"]["manifest"]["text"])
 
     def test_a_failed_read_keeps_what_was_already_known(self):
         site = Site().pull().passed().verdict()
@@ -526,7 +527,7 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(session["rounds"][1]["delay"], 240_000)
         self.assertStates(third, "done done done done waiting waiting waiting")
         self.assertTrue(all(s["stale"] for s in third["stages"][:4]))
-        self.assertEqual(third["issue"]["title"], site.issue["title"])
+        self.assertEqual(third["issue"]["originalTitle"], site.issue["title"])
         self.assertEqual(len(session["rounds"][2]["requests"]), 1)
         # The same holds across a reload: what the page stored is used when GitHub cannot be reached at all.
         reload = run([{"issue": 42, "known": session["known"], "rounds": [{"now": NOW + 300_000, "routes": {
@@ -553,7 +554,7 @@ class DashboardTest(unittest.TestCase):
         self.assertTrue(all(s["checkedAt"] == NOW - 600_000 for s in view["stages"] if s["stale"]))
         self.assertEqual(view["rateLimit"]["resetAt"], (NOW // 1000 + 1400) * 1000)
         self.assertEqual(view["content"]["manifest"]["appName"], "受付デモ")
-        self.assertEqual(view["issue"]["title"], site.issue["title"])
+        self.assertEqual(view["issue"]["originalTitle"], site.issue["title"])
         self.assertEqual(stage(view, "production")["evidence"], stage(exported["rounds"][0]["view"], "production")["evidence"])
         self.assertEqual(view["readAt"], NOW - 600_000)
         # Until the reset nothing more is sent to the API, in this page or after a reload; the portal's snapshot
@@ -605,6 +606,88 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(out["rounds"][0]["view"]["problem"], "unavailable")
         self.assertNotIn("別の要求", json.dumps(out, ensure_ascii=False))
 
+    def test_what_is_printed_is_english_and_the_record_stays_as_filed(self):
+        """#84: the judges' screen is English; the Issue, its title and the evidence on GitHub are not rewritten."""
+        titles = [(86, "公開モック行政手続きアプリの英語化（Move-in and Birth Registration）"), (68, "転入・出産の模擬受付を1画面で作成する"), (42, "受付デモのトップページを見出しのみの表示にする"),
+                  (27, "[factory-repair] PR #24 の修正"), (57, "[開発要求]"), (99, "転入・出産の模擬受付を2画面で作成する"),
+                  (86, "Make the move-in and birth registration app English"), (7, ""), (8, None), (9, "  Mixed 題名 ")]
+        out = run([], titles=[list(pair) for pair in titles])["titles"]
+        self.assertEqual(out, [
+            "Make the public mock government procedures app English (Move-in and Birth Registration)", "Build a one-screen mock intake for move-in and childbirth", "Show only the heading on the intake demo's top page",
+            "[factory-repair] Fix for PR #24", "Request #57 (title recorded in Japanese)",
+            "Request #99 (title recorded in Japanese)",  # edited since it was summarised: no summary is invented for it
+            "Make the move-in and birth registration app English", "Request #7", "Request #8", "Request #9 (title recorded in Japanese)"])
+        # Every text of a view, in every state of the fixtures, is English; only the title as filed is not.
+        japanese = re.compile(r"[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]")
+        app = signals.ACTIONS_APP
+        sites = [
+            Site(57, title="[開発要求]", body=FORM_BODY, labels=("target:app", "intake:request")),
+            Site(57, body=FORM_BODY, labels=("target:app", "intake:request")).say(rules.form_park_comment(57, "0" * 12, "too-short", "短すぎます。")),
+            Site(57, labels=("target:app", "intake:request")).accept(), Site(57, labels=("target:app", "intake:request")),
+            Site().say(render.start_comment(OPERATOR, "factory/issue-42", "r")),
+            Site().say(render.failure_comment("factory/issue-42", "r", "test", "4 件の指摘", [], True)),
+            Site().pull(), Site().pull(state="closed"), Site().pull().verdict("changes-requested").checks((5, signals.CI_CHECK, "completed", "failure", app)),
+            Site().pull().verdict().checks((2, "ci-unit", "in_progress", None, app)),
+            Site().pull().verdict().checks((5, signals.CI_CHECK, "completed", "cancelled", app)),
+            Site().approved_and_merged(), Site().approved_and_merged().deployed(MERGE).release(MERGE, 1, SKIPPED_JOBS),
+            Site().approved_and_merged().deployed(MERGE).release(MERGE, 1, [job("dev", "failure", {VERIFY: "failure"}), job("production", "skipped")]),
+            Site().approved_and_merged().deployed(MERGE).release(MERGE, 1, [job("dev", None, status="in_progress"), job("production", None, status="waiting")], status="in_progress"),
+            Site(state="closed").approved_and_merged().deployed(BATCH).compare(BATCH, "ahead").release(BATCH, 2, RELEASED_JOBS),
+        ]
+        limited = {"status": 403, "body": {"message": "API rate limit exceeded"}, "headers": {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(NOW // 1000 + 600)}}
+        rounds = [site.round() for site in sites]
+        rounds += [sites[6].round(**{kind: answer}) for kind in ("issue", "comments", "pulls") for answer in ("NETWORK", limited, {"status": 500, "body": {}}, {"status": 404, "body": {}}, {"text": "{"})]
+        seen = set()
+        for site, this in zip([*sites, *[sites[6]] * 15], rounds):
+            view = run([{"issue": site.n, "rounds": [this]}])["sessions"][0]["rounds"][0]["view"]
+            seen.update(stage["state"] for stage in view["stages"])
+            if view.get("issue"):
+                self.assertEqual(view["issue"].pop("originalTitle"), site.issue["title"])
+            self.assertFalse(japanese.findall(json.dumps(view, ensure_ascii=False)), view.get("summary") or view.get("problemText"))
+        self.assertEqual(seen, {"done", "running", "failed", "waiting", "unknown", "unavailable"})
+        source = DASHBOARD_JS.read_text(encoding="utf-8")
+        # What is left in Japanese in the script: the titles it summarises, and the marks of the records it reads.
+        left = [line.strip() for line in source.splitlines() if japanese.search(line)]
+        self.assertEqual(len(left), 12, left)
+        self.assertEqual(len([line for line in left if re.match(r'"[^"]+": "[ -~]+",$', line)]), 7)
+        self.assertNotIn("originalTitle })", source)  # the title as filed is data; the page links to the Issue instead
+        for mark in ('const FORM_PREFIX = "### 何を作ってほしいか\\n\\n";', 'const SPEC_HEADINGS = ["達成したいこと", "仕様・制約", "完了条件"];',
+                     "factory runner が着手しました", "factory runner は PR を作成できませんでした", "の修正$/"):
+            self.assertEqual(len([line for line in left if mark in line]), 1, mark)
+        self.assertNotIn("ja-JP", source)
+        page = (HERE.parent / "static" / "dashboard.html").read_text(encoding="utf-8")
+        self.assertIn('<html lang="en">', page)
+        self.assertFalse(japanese.findall(page))
+
+    def test_a_request_closed_as_not_planned_is_not_a_run(self):
+        """#57, #40, #38: withdrawn. A completed request (#68) stays, closed or not."""
+        url = f"{API}/issues?labels=target%3Aapp&state=all&sort=created&direction=desc&per_page=50"
+        items = [{"number": n, "title": f"t{n}", "state": state, "state_reason": reason, "created_at": "2026-12-05T07:30:29Z"}
+                 for n, state, reason in ((86, "open", None), (68, "closed", "completed"), (57, "closed", "not_planned"),
+                                          (51, "open", "reopened"), (40, "closed", "not_planned"), (12, "closed", None))]
+        out = run([{"issue": 0, "rounds": [{"now": NOW, "list": True, "routes": {url: {"body": items}}}]}])["sessions"][0]["rounds"]
+        self.assertEqual([item["number"] for item in out[0]["list"]["data"]], [86, 68, 51, 12])
+        # A published list that still names one (written before it was closed) does not bring it back.
+        index = {"version": 1, "repo": REPO, "generatedAt": NOW, "requests": [
+            {"number": 68, "title": "a", "state": "closed", "stateReason": "completed", "createdAt": "x"},
+            {"number": 57, "title": "b", "state": "closed", "stateReason": "not_planned", "createdAt": "x"},
+            {"number": 51, "title": "c", "state": "open", "stateReason": "not_planned", "createdAt": "x"}]}
+        self.assertEqual([item["number"] for item in run([], indexes=[index])["indexes"][0]["items"]], [68, 51])
+        # Opened by its number, or read from an older snapshot: no stage, no progress, and nothing more is read.
+        withdrawn = Site(57, title="[開発要求]", state="closed", labels=("target:app", "intake:request")).accept().pull(70)
+        withdrawn.issue["state_reason"] = "not_planned"
+        first = run([{"issue": 57, "rounds": [withdrawn.sync().round()]}])["sessions"][0]
+        view = first["rounds"][0]["view"]
+        self.assertEqual((view["problem"], view["stages"], view["final"], view["content"]), ("cancelled", [], True, None))
+        self.assertEqual(view["problemText"], "Issue #57 was closed as not planned. It is not shown as a run.")
+        self.assertEqual(len(view["links"]), 3)
+        snapshot = {"version": 1, "repo": REPO, "issue": 57, "generatedAt": NOW, "known": first["known"]}
+        later = run([{"issue": 57, "snapshot": snapshot, "limitedUntil": NOW + 600_000, "rounds": [withdrawn.round()]}])["sessions"][0]["rounds"][0]
+        self.assertEqual((later["view"]["problem"], later["requests"]), ("cancelled", []))
+        done = Site(68, state="closed").approved_and_merged()
+        done.issue["state_reason"] = "completed"
+        self.assertEqual(states(view_of(done.sync()))["merge"], "done")
+
     def test_published_request_list_is_validated(self):
         good = {"version": 1, "repo": REPO, "generatedAt": NOW, "requests": [
             {"number": 57, "title": "t" * 400, "state": "open", "createdAt": "2026-12-05T07:30:29Z", "extra": {"x": 1}}]}
@@ -643,7 +726,7 @@ class DashboardTest(unittest.TestCase):
         garbled["routes"][site.url("service")] = {"text": "[1]"}
         out = run([{"issue": 57, "rounds": [r]} for r in (good, site.round(), offline, garbled)])["sessions"]
         present, absent, failed, invalid = (s["rounds"][0]["view"]["content"] for s in out)
-        source = {"label": "PR #70 のコミット ef59f84 の app/gov-manifest.json", "url": f"{WEB}/blob/{HEAD}/app/gov-manifest.json"}
+        source = {"label": "app/gov-manifest.json at commit ef59f84 of PR #70", "url": f"{WEB}/blob/{HEAD}/app/gov-manifest.json"}
         self.assertEqual(present["manifest"], {
             "state": "present", "path": "app/gov-manifest.json", "source": source, "appName": "転入・出産の手続き",
             "capabilities": ["citizen-agent-mcp"], "programs": ["move_in_2026"], "tools": ["submit_move_in"],
@@ -658,10 +741,10 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(present["service"]["source"]["url"], f"{WEB}/blob/{HEAD}/app/service.json")
         for name in ("manifest", "service"):
             self.assertEqual(absent[name]["state"], "absent")
-            self.assertIn("未生成", absent[name]["text"])
+            self.assertIn("Not generated", absent[name]["text"])
             self.assertEqual(failed[name]["state"], "unavailable")
-            self.assertIn("取得できません", failed[name]["text"])
-            self.assertNotIn("未生成", failed[name]["text"])
+            self.assertIn("Unavailable", failed[name]["text"])
+            self.assertNotIn("Not generated", failed[name]["text"])
             self.assertEqual(invalid[name]["state"], "invalid")
             for content in (absent, failed, invalid):
                 self.assertFalse({"appName", "procedures", "programs", "settings", "titles"} & set(content[name]))
@@ -752,7 +835,7 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(out["ciCheck"], signals.CI_CHECK)
         self.assertEqual(OPERATOR, factory_cli.DEFAULT_LOGIN)
         self.assertEqual(out["artifacts"], {"manifest": "app/gov-manifest.json", "service": "app/service.json"})
-        self.assertEqual([label for _, label in out["stages"]], ["受付", "仕様化", "実装PR", "独立レビューとCI", "マージ", "開発検証", "本番検証"])
+        self.assertEqual([label for _, label in out["stages"]], ["Intake", "Spec", "Implementation PR", "Review and CI", "Merge", "Dev verification", "Production verification"])
 
     def test_the_page_only_reads_public_github(self):
         js = DASHBOARD_JS.read_text(encoding="utf-8")

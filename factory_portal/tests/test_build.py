@@ -86,6 +86,40 @@ class BuildTest(unittest.TestCase):
             # Nothing else is fetched at run time: no API host, no absolute path into the repository.
             self.assertFalse(re.findall(r"localhost|127\.0\.0\.1|/api/", html + app))
 
+    def test_replay_text_is_english_and_the_live_monitor_keeps_its_source(self):
+        cjk = re.compile(r"[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]")
+        with tempfile.TemporaryDirectory() as tmp:
+            out = built(tmp)
+            for name in published(out):
+                if name.startswith("demo/") and name.endswith((".html", ".js", ".css", ".json", ".jsonl")):
+                    self.assertIsNone(cjk.search((out / name).read_text(encoding="utf-8")), name)
+            replay = json.loads((out / build.DEMO / "data/gov_baseline.json").read_text(encoding="utf-8"))
+            live = json.loads((out / "dashboard/data/gov_baseline.json").read_text(encoding="utf-8"))
+            source = json.loads((ROOT / "gov/demo/data/gov_baseline.json").read_text(encoding="utf-8"))
+            self.assertEqual(live, source)
+        english = json.loads((ROOT / "gov/demo/replay-data/gov_baseline.json").read_text(encoding="utf-8"))
+
+        def compare(a, b, path):
+            # Same structure and values, except that each name the source writes in Japanese is English in the replay.
+            if isinstance(a, dict):
+                self.assertEqual(sorted(a), sorted(b), path)
+                for key in a:
+                    compare(a[key], b[key], f"{path}.{key}")
+            elif isinstance(a, list):
+                self.assertEqual(len(a), len(b), path)
+                for i, (x, y) in enumerate(zip(a, b)):
+                    compare(x, y, f"{path}[{i}]")
+            elif path.endswith(".name") and cjk.search(a):
+                self.assertIsNone(cjk.search(b), path)
+                self.assertTrue(b, path)
+            else:
+                self.assertEqual(a, b, path)
+
+        compare(source, replay, "gov_baseline")
+        compare(source, english, "gov_baseline")
+        self.assertEqual(replay, english)
+        self.assertNotEqual(replay, source)
+
     def test_dashboard_is_the_live_page_and_the_replay_is_labelled_as_a_demo(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = built(tmp)
@@ -103,13 +137,16 @@ class BuildTest(unittest.TestCase):
         self.assertFalse(re.findall(r"dashboard-app|demo-copy|sample-log|synthetic", live))
         self.assertEqual(re.findall(r'href="(/[^"]*)"', live),
                          ["/static/app.css", "/static/portal.css", "/static/dashboard.css", "/", "/dashboard/", "/demo/"])
-        self.assertRegex(live, r'<a class="nav-link" href="/demo/">デモ[^<]*</a>')
+        self.assertRegex(live, r'<a class="nav-link" href="/demo/">Recorded demo</a>')
         # The recorded replay is reachable only as a demo, and says so above the replay itself.
-        self.assertIn("<title>デモ", demo)
-        self.assertRegex(demo, r"<strong>デモ</strong>[^<]*実際の要求の進捗ではありません")
+        self.assertIn("<title>Demo", demo)
+        self.assertRegex(demo, r"<strong>Demo</strong>[^<]*not the progress of real requests")
+        self.assertRegex(demo, r'<a class="nav-link" href="/dashboard/">Live request progress</a>')
+        self.assertIn('<html lang="en">', demo)
+        self.assertIn('title="Demo: recorded sample replay"', demo)
         self.assertEqual(re.findall(r'<iframe[^>]*\ssrc="([^"]+)"', demo), ["/" + build.DEMO])
         self.assertIn('href="/dashboard/"', demo)
-        self.assertLess(demo.index("<strong>デモ</strong>"), demo.index("<iframe"))
+        self.assertLess(demo.index("<strong>Demo</strong>"), demo.index("<iframe"))
         self.assertNotIn("<script", demo)
         # The form leads to the live page by name; nothing links straight into the replay.
         self.assertRegex(form, r'<a class="nav-link" href="/dashboard/">View request progress</a>')

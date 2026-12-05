@@ -150,6 +150,18 @@ class Collector(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["index.json"])
         self.assertEqual(self.read("index.json")["requests"], [])
 
+    def test_a_request_closed_as_not_planned_is_not_published(self) -> None:
+        """#84: a withdrawn request leaves the published list and its file is removed; a completed one stays."""
+        routes = {LIST: listed(7, 5), f"{API}/issues/7": issue(7, state="open"), f"{API}/issues/5": issue(5, state="open")}
+        self.run_collector(routes)
+        routes = {LIST: listed(7, 5), f"{API}/issues/7": issue(7, state="closed", stateReason="not_planned"),
+                  f"{API}/issues/5": issue(5, state="closed", stateReason="completed")}
+        result = self.run_collector(routes)
+        self.assertEqual(result["code"], 0, result["log"])
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["index.json", "issue-5.json"])
+        self.assertEqual([r["number"] for r in self.read("index.json")["requests"]], [5])
+        self.assertEqual(self.verify(self.out).returncode, 0)
+
     def test_the_earlier_state_is_the_trackers_starting_state_and_unlisted_issues_are_removed(self) -> None:
         routes = {LIST: listed(7, 5), f"{API}/issues/7": issue(7, round=1), f"{API}/issues/5": issue(5)}
         self.run_collector(routes)

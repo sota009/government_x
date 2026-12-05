@@ -56,7 +56,7 @@
         const pr = `PR #${review.pr}`;
         if (review.verdict === "approved" || review.verdict === "changes") {
           add(review.verdictAt, "attempt_finished", review.reviewer, review.verdict === "approved" ? "pass" : "fail",
-            `${pr} 独立レビュー: ${review.verdictText}`, "gov_check", 1);
+            `${pr} independent review: ${review.verdictText}`, "gov_check", 1);
         }
         if (review.ci === "pass" || review.ci === "fail") add(review.ciAt, "ci_result", ACTIONS, review.ci, `${pr} CI: ${review.ciText}`, "ci");
         else if (review.ci === "running" || review.ci === "children") add(review.ciAt, "attempt_started", `${ACTIONS} · CI`, "ok", `${pr} CI: ${review.ciText}`, "ci", 1);
@@ -87,6 +87,21 @@
     return { items: Array.isArray(fallback) && fallback.length ? fallback : current, problem };
   }
 
+  // The compliance profile cites some laws by their Japanese names; the matrix prints an English name and
+  // keeps the link to the citation itself.
+  const LAW_NAMES = {
+    "個人情報保護法": "Act on the Protection of Personal Information (Japan)",
+    "デジタル庁ワンスオンリー": "Digital Agency once-only policy (Japan)",
+    "行政手続オンライン化法（ワンスオンリー）": "Act on Online Administrative Procedures, once-only (Japan)",
+    "番号法（マイナンバー法）": "My Number Act (Japan)",
+    "個人情報保護法 — 利用目的の限定": "Act on the Protection of Personal Information, purpose limitation (Japan)",
+  };
+  const lawName = (name) => (Object.prototype.hasOwnProperty.call(LAW_NAMES, name) ? LAW_NAMES[name] : "Citation recorded in Japanese (open the link)");
+
+  /** The runs: the listed requests without those a reading shows to be withdrawn (closed as not planned). */
+  const isCancelled = (view) => Boolean(view && view.problem === "cancelled");
+  const runItems = (items, viewOf) => items.filter((item) => !isCancelled(viewOf(item.number)));
+
   /** Milliseconds until the run list is read again while the page is shown. */
   const listDelay = (failures) => Math.min(30, 2 * 2 ** Math.min(failures, 5)) * 60 * 1000;
 
@@ -94,9 +109,9 @@
   function runLine(view, item) {
     if (!view || !view.stages || !view.stages.length) return { dot: "", text: item && item.state === "closed" ? "closed" : "open" };
     const total = view.stages.length;
-    if (!view.current) return { dot: "ok", text: `${total}/${total} ${view.stages[total - 1].label}・${view.stages[total - 1].stateLabel}` };
+    if (!view.current) return { dot: "ok", text: `${total}/${total} ${view.stages[total - 1].label} · ${view.stages[total - 1].stateLabel}` };
     const failed = view.stages.some((s) => s.state === "failed");
-    return { dot: failed ? "warn" : "", text: `${view.position}/${total} ${view.current.label}・${view.current.stateLabel}` };
+    return { dot: failed ? "warn" : "", text: `${view.position}/${total} ${view.current.label} · ${view.current.stateLabel}` };
   }
 
   const pillClass = (state) => ({ done: "done", running: "on", failed: "fail" }[state] || "wait");
@@ -113,22 +128,22 @@
     const review = view && view.review;
     const failed = stages.some((s) => s.state === "failed");
     const done = stages.length > 0 && !view.current && stages.every((s) => s.state === "done");
-    const unread = view ? view.problemText || "—" : selected ? "GitHub から読み込んでいます。" : "—";
+    const unread = view ? view.problemText || "—" : selected ? "Loading from GitHub." : "—";
     return {
       branch: selected ? `factory/issue-${selected}${review ? ` · PR #${review.pr}` : ""}` : "—",
-      checks: review ? `CI（${ciCheck}）: ${review.ciText}・独立レビュー: ${review.verdictText}`
+      checks: review ? `CI (${ciCheck}): ${review.ciText} · independent review: ${review.verdictText}`
         : stages.length ? stages.find((s) => s.id === "review").detail : "—",
       state: stages.length ? view.summary : unread,
       cls: done ? "ready" : failed ? "blocked" : "",
       reason: stages.length && view.current ? view.current.detail : "",
       island: done ? ["pass", view.summary, ""]
-        : stages.length ? [failed ? "fail" : "run", `${view.current.label}・${view.current.stateLabel}`, `${view.position}/${stages.length}`]
+        : stages.length ? [failed ? "fail" : "run", `${view.current.label} · ${view.current.stateLabel}`, `${view.position}/${stages.length}`]
           : ["run", unread, ""],
       running: stages.some((s) => s.state === "running"),
     };
   }
 
-  const api = { HOOKS, GLOBALS, UNMEASURED, GUARD, clean, runId, issueOf, toEvents, mergeList, listDelay, runLine, pillClass, boardState, top };
+  const api = { HOOKS, GLOBALS, UNMEASURED, GUARD, clean, runId, issueOf, toEvents, mergeList, listDelay, runItems, lawName, runLine, pillClass, boardState, top };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof window === "undefined" || typeof document === "undefined") return;
   window.FactoryMonitor = api;
@@ -158,7 +173,7 @@
   const external = (item, label) => (item && typeof item.url === "string" && item.url.startsWith(`https://github.com/${repo}/`)
     ? el("a", { href: item.url, target: "_blank", rel: "noopener noreferrer", text: label || item.label })
     : el("span", { text: label || (item && item.label) || "" }));
-  const clock = (ms) => new Date(ms).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+  const clock = (ms) => new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   const stamp = (value) => (iso(value) ? `${iso(value).replace("T", " ").slice(0, 16)} UTC` : "");
   let storage = { getItem: () => null, setItem: () => {} };
   try {
@@ -200,10 +215,10 @@
 
   const viewOf = (number) => (number === state.selected && state.view ? state.view : state.views.get(number) || null);
   const shownItems = () => {
-    const items = state.items.slice();
-    if (state.selected && !items.some((item) => item.number === state.selected)) {
+    const items = runItems(state.items, viewOf);
+    if (state.selected && !isCancelled(viewOf(state.selected)) && !items.some((item) => item.number === state.selected)) {
       const issue = (state.view && state.view.issue) || {};
-      items.unshift({ number: state.selected, title: issue.title || "", state: issue.state || "", createdAt: issue.createdAt || "", user: issue.user || "" });
+      items.unshift({ number: state.selected, title: issue.originalTitle || issue.title || "", state: issue.state || "", createdAt: issue.createdAt || "", user: issue.user || "" });
     }
     return items;
   };
@@ -216,7 +231,7 @@
     for (const key of Object.keys(RUNS)) delete RUNS[key];
     for (const item of shownItems()) {
       RUNS[runId(item.number)] = {
-        label: clean(`#${item.number} ${item.title || ""}`, 90), request: `https://github.com/${repo}/issues/${item.number}`,
+        label: clean(`#${item.number} ${F.displayTitle(item.number, item.title)}`, 90), request: `https://github.com/${repo}/issues/${item.number}`,
         blurb: "", live: true,
       };
     }
@@ -228,7 +243,7 @@
     if (state.selected) {
       runCapabilities[runId(state.selected)] = {
         capability_ids: spec && spec.state === "recorded" ? spec.capabilities.map((id) => clean(id, 80)) : [],
-        checks, sample_note: spec ? (spec.state === "recorded" ? spec.source.label : spec.text) : "未取得",
+        checks, sample_note: spec ? (spec.state === "recorded" ? spec.source.label : spec.text) : "Not read",
       };
     }
   }
@@ -270,7 +285,7 @@
       const line = runLine(viewOf(item.number), item);
       const button = el("button", { type: "button", class: "run-card", "data-run-id": id, "aria-pressed": id === activeRunId ? "true" : "false" }, [
         el("span", { class: `run-dot ${line.dot}` }),
-        el("span", { class: "run-txt" }, [el("strong", { text: `#${item.number} ${item.title || ""}` }), el("small", { text: line.text })]),
+        el("span", { class: "run-txt" }, [el("strong", { text: `#${item.number} ${F.displayTitle(item.number, item.title)}` }), el("small", { text: line.text })]),
       ]);
       button.addEventListener("click", () => window.setActiveRun(id));
       return button;
@@ -332,7 +347,7 @@
     if (!grid) return;
     const view = state.view;
     const manifest = view && view.content ? view.content.manifest : null;
-    const name = (manifest && manifest.state === "present" && manifest.appName) || (view && view.issue && view.issue.title) || "";
+    const name = (manifest && manifest.state === "present" && F.english(manifest.appName, "")) || (view && view.issue && view.issue.title) || "";
     const unmeasured = () => el("td", {}, [el("span", { class: "pill pending", text: UNMEASURED })]);
     grid.replaceChildren(...((view && view.stages) || []).filter((s) => s.id === "dev" || s.id === "production").map((s) => el("tr", {}, [
       el("td", {}, [el("strong", { text: name }), el("br"), el("span", { class: "mono", style: "font-size:11px;color:var(--muted)", text: `#${view.issueNumber}` })]),
@@ -421,13 +436,13 @@
     if (state.listProblem) parts.push(state.listProblem);
     if (view && view.problem) parts.push(view.problemText);
     else if (view && view.rateLimit) {
-      parts.push("GitHub のログインなしでの閲覧回数の上限に達しています。"
-        + (view.rateLimit.resetAt ? `${clock(view.rateLimit.resetAt)} 以降に GitHub から直接読み直します。` : "")
-        + (view.stages.length && view.readAt ? `${clock(view.readAt)} に読み取った内容です。` : ""));
+      parts.push("GitHub's limit for reads without sign-in has been reached."
+        + (view.rateLimit.resetAt ? ` After ${clock(view.rateLimit.resetAt)} it is read from GitHub directly again.` : "")
+        + (view.stages.length && view.readAt ? ` Showing what was read at ${clock(view.readAt)}.` : ""));
     } else if (view && view.errors.length) {
-      parts.push(`一部を取得できません（${[...new Set(view.errors.map((e) => `${e.label}: ${F.failureText(e)}`))].join("、")}）。`);
+      parts.push(`Some of it could not be read (${[...new Set(view.errors.map((e) => `${e.label}: ${F.failureText(e)}`))].join("; ")}).`);
     } else if (view) parts.push(`GitHub · ${clock(view.at)}`);
-    else if (state.selected) parts.push("GitHub から読み込んでいます。");
+    else if (state.selected) parts.push("Loading from GitHub.");
     return parts.join(" ");
   }
 
@@ -437,7 +452,7 @@
     if (meta) {
       const issue = view && view.issue;
       meta.textContent = issue ? `#${issue.number} ${issue.title} · ${issue.user} · ${issue.state}`
-        : state.selected ? `Issue #${state.selected}` : !state.listed ? "GitHub から読み込んでいます。"
+        : state.selected ? `Issue #${state.selected}` : !state.listed ? "Loading from GitHub."
           : state.listProblem || "No target:app Issue yet.";
     }
     const note = $("demoDataNote");
@@ -448,12 +463,15 @@
     document.querySelectorAll("#gateList .gate-status, #matrixBody .pill").forEach((node) => {
       if (node.textContent === "pending") node.textContent = UNMEASURED;
     });
+    document.querySelectorAll("#matrixBody .legal a").forEach((node) => {
+      if (F.english(node.textContent, "") === "") node.textContent = lawName(node.textContent);
+    });
     const manifest = view && view.content ? view.content.manifest : null;
     const hint = document.querySelector('[data-view-panel="manifest"] > .hint');
     if (hint) hint.replaceChildren(manifest && manifest.source ? external(manifest.source) : document.createTextNode(manifest ? manifest.text || "" : ""));
     const picks = document.querySelector("#capabilitiesRun > p.hint");
     const spec = view && view.content ? view.content.spec : null;
-    if (picks) picks.textContent = spec && spec.state === "recorded" ? "仕様に機能の選択は記録されていません" : "";
+    if (picks) picks.textContent = spec && spec.state === "recorded" ? "The spec records no selected capabilities" : "";
     window.renderOperations(); // dashboard-app.js draws this table once at start, before anything is read
     const pct = $("meterPct");
     if (pct) pct.textContent = "—";
@@ -464,7 +482,7 @@
   // ---- reading -------------------------------------------------------------------------------------------
 
   async function loadList() {
-    const key = `factory-dashboard:1:${repo}:list`;
+    const key = `factory-dashboard:2:${repo}:list`;
     const cached = load(key);
     const stored = cached && Number.isFinite(cached.at) && Array.isArray(cached.items) ? cached : null;
     const snapshot = (await published("index.json")).map((payload) => F.readSnapshotIndex(payload, repo))
@@ -480,8 +498,8 @@
       const result = await tracker.listRequests();
       if (result.data) save(key, { at: Date.now(), items: result.data });
       const older = [snapshot, stored].filter(Boolean).sort((x, y) => y.at - x.at)[0] || null;
-      merged = mergeList(state.items, result.data, older && older.items, result.data ? "" : `GitHub から一覧を取得できません（${F.failureText(result.error)}）。`
-        + (older ? `${clock(older.at)} 時点の一覧です。` : ""));
+      merged = mergeList(state.items, result.data, older && older.items, result.data ? "" : `The list could not be read from GitHub (${F.failureText(result.error)}).`
+        + (older ? ` Showing the list as of ${clock(older.at)}.` : ""));
     }
     state.items = merged.items;
     state.listProblem = merged.problem;
@@ -514,7 +532,7 @@
       const tracker = F.createTracker({ repo, operator, issue: item.number, fetch: () => Promise.reject(new Error("not read")), now: () => Date.now(), digest: F.digest, limitedUntil: Infinity });
       known.forEach((value) => tracker.seed(value));
       const view = F.derive(await tracker.collect(), { repo, operator, ciChildren: config.ciChildren });
-      if (view.stages.length) state.views.set(item.number, view);
+      if (view.stages.length || view.problem === "cancelled") state.views.set(item.number, view);
     }));
     update();
   }
@@ -544,7 +562,7 @@
       save(limitKey, view.limitedUntil);
       failures = view.errors.length ? failures + 1 : 0;
       state.view = view;
-      if (view.stages.length) state.views.set(number, view);
+      if (view.stages.length || view.problem === "cancelled") state.views.set(number, view);
       update();
       if (view.final) return;
       timer = window.setTimeout(() => {
@@ -570,7 +588,7 @@
   decorate();
   const guard = $(GUARD);
   if (guard) guard.remove();
-  const ready = loadList().catch(() => { state.listProblem = "GitHub から一覧を取得できません。"; }).then((snapshots) => {
+  const ready = loadList().catch(() => { state.listProblem = "The list could not be read from GitHub."; }).then((snapshots) => {
     state.listed = true;
     const wanted = F.parseIssueParam(window.location.search);
     const first = Number.isInteger(wanted) && wanted > 0 ? wanted : state.items.length ? state.items[0].number : 0;

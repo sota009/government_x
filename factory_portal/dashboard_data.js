@@ -207,6 +207,13 @@ async function collectOnce(options) {
     const before = JSON.stringify(previousKnown(out, request.number, REPO));
     const one = tracker(request.number, JSON.parse(before));
     const snap = await one.collect();
+    // A request closed as not planned was withdrawn: it is not listed, and a snapshot of it is not kept
+    // (the removal below takes an earlier one away).
+    const read = one.known.issue && one.known.issue.data;
+    if (read && read.state === "closed" && read.stateReason === "not_planned") {
+      log(`#${request.number}: closed as not planned; not published`);
+      continue;
+    }
     const blocked = (snap.errors || []).some((error) => error.kind === "rate");
     low = blocked || Boolean(snap.rate && snap.rate.remaining < RATE_RESERVE);
     const document = sanitize({ version: VERSION, repo: REPO, issue: request.number, generatedAt: now(), known: one.known }, REPO);

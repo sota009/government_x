@@ -14,6 +14,9 @@ async function main() {
     board: (scenario.views || []).map((view) => monitor.boardState(view)),
     tops: (scenario.views || []).map((view) => monitor.top(view, view ? view.issueNumber : 7, "factory-ci")),
     guard: monitor.GUARD,
+    shown: (scenario.views || []).length ? monitor.runItems((scenario.views || []).filter(Boolean).map((view) => ({ number: view.issueNumber })),
+      (number) => (scenario.views || []).find((view) => view && view.issueNumber === number)).map((item) => item.number) : [],
+    laws: (scenario.laws || []).map((name) => monitor.lawName(name)),
     lists: (scenario.lists || []).reduce((seen, step) => {
       const last = seen.length ? seen[seen.length - 1] : { items: [], problem: "" };
       return [...seen, monitor.mergeList(last.items, step.fresh, step.fallback, step.problem)];
