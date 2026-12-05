@@ -1,0 +1,202 @@
+name: release
+
+# Two Cloudflare Pages environments: dev and production (static app/ only).
+# Setup and operation: deploy/README.md
+#
+#   merge to main (app/**)  -> dev only. Never production.
+#   Run workflow, with PRs  -> dev, then each selected PR is verified on dev,
+#                              then the same commit and the same staged
+#                              artifact go to production. Any gap: no production.
+#
+# Until the dev variables are set, merges end green in "waiting" state
+# without touching Cloudflare.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app/**"
+  workflow_dispatch:
+    inputs:
+      prs:
+        description: "Pull requests to release (numbers, space or comma separated)"
+        required: true
+        type: string
+
+permissions: {}
+
+# One run at a time: dev cannot be replaced by another run while it is verified.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  SHA: ${{ github.sha }}
+  CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+  CF_ACCESS_TEAM_DOMAIN: ${{ vars.CF_ACCESS_TEAM_DOMAIN }}
+  DEV_PAGES_PROJECT: ${{ vars.DEV_PAGES_PROJECT }}
+  DEV_URL: ${{ vars.DEV_URL }}
+  PROD_PAGES_PROJECT: ${{ vars.PROD_PAGES_PROJECT }}
+  PROD_URL: ${{ vars.PROD_URL }}
+  RELEASE_REQUIRED_CHECK: ${{ vars.RELEASE_REQUIRED_CHECK }}
+
+jobs:
+  candidate:
+    name: candidate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+      deployments: read
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      prs: ${{ steps.candidate.outputs.prs }}
+      digest: ${{ steps.stage.outputs.digest }}
+    steps:
+      - name: Only main is released
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::release only runs for main"
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Plan
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+        run: python3 deploy/release.py plan --event "$EVENT" --app app
+
+      - name: Check the candidate and every selected pull request
+        id: candidate
+        if: steps.plan.outputs.mode != 'waiting'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MODE: ${{ steps.plan.outputs.mode }}
+          PRS: ${{ inputs.prs }}
+        run: >
+          python3 deploy/release.py candidate --mode "$MODE" --repo "$REPO"
+          --sha "$SHA" --prs "$PRS"
+
+      - name: Stage app/ only (built once, reused by every environment)
+        id: stage
+        if: steps.plan.outputs.mode != 'waiting'
+        run: python3 deploy/release.py stage --src app --dest "$RUNNER_TEMP/site" --sha "$SHA"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: steps.plan.outputs.mode != 'waiting'
+        with:
+          name: site
+          path: ${{ runner.temp }}/site
+          if-no-files-found: error
+          retention-days: 7
+
+  dev:
+    name: dev
+    needs: candidate
+    if: needs.candidate.outputs.mode == 'dev' || needs.candidate.outputs.mode == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    environment:
+      name: dev
+      url: ${{ vars.DEV_URL }}
+    outputs:
+      verified: ${{ steps.verify.outputs.verified }}
+    env:
+      MODE: ${{ needs.candidate.outputs.mode }}
+      PRS: ${{ needs.candidate.outputs.prs }}
+      DIGEST: ${{ needs.candidate.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: site
+          path: ${{ runner.temp }}/site
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Deploy the staged artifact to dev
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ "$MODE" = "release" ]; then extra+=(--require-content); fi
+          python3 deploy/release.py deploy --env dev --site "$RUNNER_TEMP/site" \
+            --sha "$SHA" --digest "$DIGEST" "${extra[@]}"
+
+      - name: Verify every selected pull request on dev
+        id: verify
+        if: env.MODE == 'release'
+        env:
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: >
+          python3 deploy/release.py verify --sha "$SHA" --digest "$DIGEST"
+          --prs "$PRS" --out "$RUNNER_TEMP/verdict.json"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always() && env.MODE == 'release'
+        with:
+          name: verdict
+          path: ${{ runner.temp }}/verdict.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  production:
+    name: production
+    needs: [candidate, dev]
+    if: needs.candidate.outputs.mode == 'release' && needs.dev.outputs.verified == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    environment:
+      name: production
+      url: ${{ vars.PROD_URL }}
+    env:
+      PRS: ${{ needs.candidate.outputs.prs }}
+      DIGEST: ${{ needs.candidate.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: site
+          path: ${{ runner.temp }}/site
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: verdict
+          path: ${{ runner.temp }}/verdict
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+
+      - name: Deploy the verified artifact to production
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: >
+          python3 deploy/release.py deploy --env production --site "$RUNNER_TEMP/site"
+          --sha "$SHA" --digest "$DIGEST" --prs "$PRS"
+          --verdict "$RUNNER_TEMP/verdict/verdict.json"

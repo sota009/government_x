@@ -1,101 +1,107 @@
-# デモ環境への配備（Cloudflare Pages、チーム限定）
+# 開発環境と本番環境への配備（Cloudflare Pages、チーム限定）
 
-`main` に検査済みでマージされた `app/` だけを、チームの Cloudflare Pages へ配備する。
-workflow は `.github/workflows/deploy-demo.yml`、判定は `deploy/demo_deploy.py`（標準ライブラリのみ）。
+`app/`（静的ファイルだけ）を、Cloudflare Pages の **開発環境（dev）** と **本番環境（production）** に配備する。
+workflow は `.github/workflows/release.yml`、判定は `deploy/release.py`（標準ライブラリのみ）。
 
-## 最短の手順（管理者）
+| きっかけ | 行き先 |
+|---|---|
+| `main` へのマージ（`app/**` の変更） | dev だけ。本番には出ない |
+| Actions の `release` を手動実行し、PR 番号を指定 | dev に配備 → 指定した PR を1件ずつ dev で検証 → 全件成功なら同じ SHA・同じ成果物を本番へ |
 
-1. Cloudflare：Pages のプロジェクトを Direct Upload で作る（production ブランチ `main`）。
-2. Cloudflare：Access のアプリケーションで `<ホスト>` と `*.<ホスト>` をチームメンバーだけに限定する。
-3. Cloudflare：API トークンを作る（Account / Cloudflare Pages / Edit だけ、対象アカウント1つ）。
-4. GitHub：Environment `demo` を作り、`main` のみに制限し、secret `CLOUDFLARE_API_TOKEN` を入れる。
-5. GitHub：リポジトリの variables に `CLOUDFLARE_ACCOUNT_ID` `CF_PAGES_PROJECT` `DEMO_URL` `CF_ACCESS_TEAM_DOMAIN` を入れる。
-6. 未ログインのブラウザで `DEMO_URL` がログイン画面になるのを見てから、variable `DEMO_DEPLOY_ENABLED` に `true` を入れる。
+## リリースのしかた（開発者）
 
-これで全部。サービストークンによる内容の自動照合は任意で、なくても配備できる。詳細と完了の確認は下の節。
+1. リリースしたい PR ごとに、期待する動きを `deploy/release-checks/<PR番号>.json` に書く。
 
-## 動き
+   ```json
+   {
+     "pr": 15,
+     "checks": [
+       {"name": "受付時間が表示される", "path": "/", "contains": ["受付時間は9時から17時です。"]}
+     ]
+   }
+   ```
 
-| 段階 | 内容 | 満たさないとき |
-|---|---|---|
-| 1. 待機の判定 | `app/index.html`、スイッチ `DEMO_DEPLOY_ENABLED`、必須の変数が揃っているか | **緑のまま待機**。Cloudflare には何も送らない |
-| 2. マージの確認 | 対象コミットが `main` へのマージ済み PR のマージコミットで、PR の head で必須チェック `factory-ci`（名前と発行元 `github-actions` が一致）が success | 失敗。直接 push、無関係なチェックだけの success、必須チェックの skipped では配備しない |
-| 3. 配備物の作成 | `app/` を空のディレクトリへ複製。静的ファイルの拡張子だけを許可 | 失敗。シンボリックリンク、ドットファイル、`_worker.js` `_routes.json` `_headers` `_redirects`、許可外の拡張子は拒否 |
-| 4. 配備前の確認 | デモ URL が未ログインでチームの Access ログインへ転送されるか | 失敗。**公開状態のプロジェクトには配備しない** |
-| 5. 配備 | `wrangler pages deploy`（版を固定）。既存のプロジェクトを名前で指定。作成はしない | 失敗 |
-| 6. 配備後の確認 | デモ URL と配備ごとの URL の両方がチーム限定のままか。サービストークンがあれば配備された SHA も照合 | 失敗 |
+   書けるのは `name`、`path`（サイト内のパス）、`contains`（応答に含まれるはずの文言、1〜10個）、任意の `status`（既定 200）だけ。コマンドは書けない。
+   ほかの PR と同じ確認を混ぜてもよいが、その PR だけの確認が1つ以上必要。
 
-配備されるのは `app/` の複製と、SHA だけを書いた `demo-version.json`。リポジトリのほかの場所は送らない。
-トリガーは `main` への push（`app/**` の変更）と手動実行だけ。PR からは動かない。
+   宣言は、対象の PR 番号が決まってから **別の設定 PR** で追加する。ファクトリーが生成する PR は `app/` だけを変更し、修復ループもその範囲で回るので、宣言はそこに入れない。Codex またはリリース担当が、対象 PR の番号を見て宣言を書いた PR を出す（同梱の `15.json` は、PR #15 の宣言をこの形で別の PR から追加したもの）。人が手で書く PR では、同じ PR に宣言を含めてもよい。
+   設定 PR は `app/` を変更しないので、`prs` に指定する必要はない。宣言は候補の SHA にあるものを読むので、リリースの前に `main` へマージしておく。
+2. 対象の PR と宣言の PR を `main` にマージし、`main` の CI（`factory-ci`）が緑になるのを待つ。
+3. Actions → `release` → Run workflow（ブランチは `main`）。`prs` にリリース対象の PR 番号を入れる（例 `15 18`）。
+4. 実行の Summary で、PR ごとの検証結果、SHA、URL、本番の配備結果を確認する。
+
+本番が始まらない条件（どれか1つでも）：
+
+- 指定が空、または PR 番号でないものが混ざっている
+- PR が `main` にマージされていない、候補の SHA に含まれていない、すでに本番に入っている
+- PR の最新の CI、または候補の SHA の CI で `factory-ci`（発行元 `github-actions`）が success でない
+- **前回の本番版から候補までの `app/` の変更に、指定していない PR のもの（または PR を通っていないもの）がある**。初回のリリースでは `app/` の履歴すべてが対象
+- 確認の宣言がない・形式が違う、dev での確認が1つでも失敗・未実行
+- 検証の前後で dev が別の版に変わった、成果物が検証したものと違う
+
+候補は実行開始時点の `main` の SHA で固定する。実行中に `main` が進んでも、配備するのは固定した SHA と、最初に1回だけ作った成果物。
+実行は1本ずつ順に動く。待ち行列に入れられるのは1件だけなので、キャンセルされた実行はやり直す。
 
 ## 管理者（sota）が行う設定
 
-### Cloudflare（対象のチーム所有アカウント）
+### Cloudflare
 
-1. Pages のプロジェクトを Direct Upload で1つ用意する。production ブランチは `main`。
-2. Zero Trust の Access で self-hosted のアプリケーションを作り、次の **2つ** のホストを対象にする。
-   - `<プロジェクトのホスト>`（例 `xxx.pages.dev`）
-   - `*.<プロジェクトのホスト>`（配備ごとの URL。これがないと配備ごとの URL が公開になる）
-3. ポリシーはチームメンバーのメールアドレスだけを Allow。
-4. API トークンを作る。権限は **Account / Cloudflare Pages / Edit だけ**、対象アカウントはこの1つだけ。期限をハッカソン終了後すぐに設定。
-5. 任意：内容の自動照合を使うなら、Access のサービストークンを作り、上のアプリケーションに Service Auth のポリシーを追加する。
+1. Pages のプロジェクトを Direct Upload で **2つ** 作る（dev 用と本番用。production ブランチはどちらも `main`）。
+2. Access のアプリケーションで、それぞれ `<ホスト>` と `*.<ホスト>` をチームメンバーだけに限定する。
+3. dev 用の Access サービストークンを作り、dev のアプリケーションに Service Auth のポリシーを追加する（PR ごとの検証が dev の中身を読むために必須）。
+4. API トークンを **2つ** 作る（権限は Account / Cloudflare Pages / Edit だけ）。dev 用と本番用で別のトークンにする。
 
 ### GitHub
 
-Environment **`demo`** を作る（Settings → Environments）。
+Environment を2つ作る：**`dev`** と **`production`**。承認者（required reviewers）は付けない。
 
-- Deployment branches and tags：**Selected branches → `main` のみ**
-- Environment secrets（Cloudflare の資格情報はここだけに置く。リポジトリの secrets には置かない）
-
-| 種類 | 名前 | 値 | 必須 |
+| Environment | 種類 | 名前 | 必須 |
 |---|---|---|---|
-| Environment secret | `CLOUDFLARE_API_TOKEN` | 上の API トークン | 必須 |
-| Environment secret | `CF_ACCESS_CLIENT_ID` | サービストークンの Client ID | 任意 |
-| Environment secret | `CF_ACCESS_CLIENT_SECRET` | サービストークンの Client Secret | 任意 |
-| Environment variable | `CF_ACCESS_ALLOWED_HOST` | サービストークンを送ってよいホスト（`DEMO_URL` のホストと完全一致。例 `xxx.pages.dev`） | サービストークンを使うなら必須 |
+| `dev` | secret | `CLOUDFLARE_API_TOKEN` | 必須 |
+| `dev` | secret | `CF_ACCESS_CLIENT_ID`、`CF_ACCESS_CLIENT_SECRET` | リリースに必須 |
+| `production` | secret | `CLOUDFLARE_API_TOKEN` | 必須 |
+| `production` | secret | `CF_ACCESS_CLIENT_ID`、`CF_ACCESS_CLIENT_SECRET` | 任意（配備後に本番の SHA を自動で照合する） |
 
-リポジトリの variables（Settings → Secrets and variables → Actions → Variables）。秘密ではない値だけ。
+リポジトリの variables（秘密でない値だけ）：
 
 | 名前 | 値 |
 |---|---|
-| `CLOUDFLARE_ACCOUNT_ID` | 対象アカウントの ID（16進32文字） |
-| `CF_PAGES_PROJECT` | Pages のプロジェクト名 |
-| `DEMO_URL` | `https://<プロジェクトのホスト>` |
+| `CLOUDFLARE_ACCOUNT_ID` | アカウントの ID（16進32文字） |
 | `CF_ACCESS_TEAM_DOMAIN` | `<team>.cloudflareaccess.com` |
-| `DEMO_DEPLOY_ENABLED` | `true`（**最後に入れる**。これが入るまで待機） |
+| `DEV_PAGES_PROJECT`、`DEV_URL` | dev のプロジェクト名と `https://<ホスト>` |
+| `PROD_PAGES_PROJECT`、`PROD_URL` | 本番のプロジェクト名と `https://<ホスト>` |
 
-必須チェックの名前は既定で `factory-ci`（通常の CI の job、発行元 `github-actions`）。設定は不要。job 名を変えたときだけ、リポジトリの variable `DEMO_REQUIRED_CHECK` に新しい名前を入れる。
-
-ブランチ保護などリポジトリ側の追加設定は要らない。マージ済み PR であることと `factory-ci` の success は、配備のたびに workflow が自分で照合する。
+dev と本番に同じプロジェクト名や同じホストを入れると、実行は何も配備せずに失敗する。
+secret を先に、variables を最後に入れる。dev の variables が揃うまで、マージ時の実行は緑のまま「waiting」で終わり、Cloudflare には何も送らない。
 
 ### 完了の確認
 
-1. 設定前：workflow の実行が緑で、Summary に「waiting」と理由が出る。
-2. `DEMO_DEPLOY_ENABLED` を入れる前に、ログインしていないブラウザで `DEMO_URL` を開き、Access のログイン画面になる。
-3. `app/` を変更する PR をマージ（または Actions から手動実行）し、`deploy` が緑になる。
-4. Summary に Issue → PR → チェック → SHA → URL が並び、`before-deploy` `demo-url` `deployment-url` の3つが「requires team login」。
-5. チームのアカウントでログインして `DEMO_URL/demo-version.json` を開き、SHA がマージコミットと一致する（サービストークンを設定した場合は自動で照合）。
-6. リポジトリの Deployments に `demo` の記録が SHA つきで残る。
+1. 設定前：`app/` を変更するマージの実行が緑で、Summary に waiting と出る。
+2. 未ログインのブラウザで `DEV_URL` と `PROD_URL` がどちらも Access のログイン画面になる。
+3. `app/` を変更する PR をマージすると `dev` だけが動き、`production` は skipped になる。
+4. `release` を手動実行すると、Summary に候補の SHA、PR ごとの検証表、dev と本番の URL が出て、Deployments に `dev` と `production` の記録が同じ SHA で残る。
+5. わざと満たさない PR を指定すると `production` が skipped になる。
 
 ## 失敗したとき
 
 | 表示 | 対処 |
 |---|---|
-| `NOT behind Cloudflare Access` | サイトが公開されている。Access のアプリケーションの対象ホスト2つを直す。配備ごとの URL で出た場合は、その配備を Pages の画面から削除する |
-| `could not confirm Cloudflare Access` | `DEMO_URL` か `CF_ACCESS_TEAM_DOMAIN` の誤り、または Access が未設定 |
-| `required check ... did not run` / `not success` | PR の head で `factory-ci` が success になっていない。job 名を変えた場合は `DEMO_REQUIRED_CHECK` を合わせる |
-| `is not the merge commit of a merged pull request` | `main` への直接 push。PR 経由でマージし直す |
-| `app is not deployable` | 列挙されたファイルを `app/` から除く |
-| wrangler の認証やプロジェクトの失敗 | トークンの権限、`CLOUDFLARE_ACCOUNT_ID`、`CF_PAGES_PROJECT` を確認 |
+| `app changes from pull requests that were not selected: #N` | その PR も `prs` に入れ、確認の宣言を用意する |
+| `no behaviour check is declared` | `deploy/release-checks/<PR番号>.json` を追加する設定 PR をマージしてから実行し直す |
+| `CI on ...` | 該当コミットの `factory-ci` が success になってから実行し直す |
+| `#N failed` / `expected text not found` | dev の表示が宣言と違う。直す PR を出してから実行し直す |
+| `dev changed during the verification` | 検証中に dev が別の版になった。実行し直す |
+| `NOT behind Cloudflare Access` | サイトが公開されている。Access の対象ホスト2つを直す。配備ごとの URL で出た場合は、その配備を Pages の画面から削除する |
+| `must be different` | dev と本番の variables が同じものを指している |
+| wrangler の失敗 | その Environment のトークン、`CLOUDFLARE_ACCOUNT_ID`、プロジェクト名を確認 |
 
-止めるときは `DEMO_DEPLOY_ENABLED` を消す（待機に戻る）。前の版へ戻すときは、Pages の画面でロールバックするか、PR を revert してマージする。
+本番を前の版へ戻すときは Pages の画面でロールバックする。
 
 ## ローカルでの確認
 
 ```sh
 python3 -m unittest discover -s deploy/tests -p 'test_*.py'
-python3 deploy/demo_deploy.py gate --app app          # 未設定なら waiting
-python3 deploy/demo_deploy.py stage --src app --dest /tmp/site --sha <40桁のSHA>
+python3 deploy/release.py plan --event push --app app      # 未設定なら waiting
 ```
 
-テストは架空の値だけを使い、Cloudflare にも GitHub にも接続しない。
+テストは架空の値と模擬の環境だけを使い、Cloudflare にも GitHub にも接続しない。
