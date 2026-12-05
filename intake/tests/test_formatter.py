@@ -34,7 +34,8 @@ class FakeRunner:
 
 
 VERIFY = ["みなと坂商店街 夏祭り", "出店は8店です"]  # 整形時に要求から決まる、画面に出る文言
-MODEL_OUTPUT = dict(SAMPLE_FORMATTED, verify=VERIFY)
+NO_AGENT_API = {"decision": "none", "procedures": []}  # ふつうの要求への判定（intake.routing）
+MODEL_OUTPUT = dict(SAMPLE_FORMATTED, verify=VERIFY, agent_api=NO_AGENT_API)
 
 
 def ok_output(structured=MODEL_OUTPUT, **extra):
