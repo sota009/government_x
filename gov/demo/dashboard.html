@@ -294,6 +294,9 @@ details.tech-details summary { cursor: pointer; color: var(--secondary); }
 .explain-drawer-wrap {
   position: fixed; inset: 0; z-index: 200; pointer-events: none;
 }
+/* Closed drawer is hidden by CSS alone (no JS frame, width, or motion needed). */
+.explain-drawer-wrap[aria-hidden="true"] { visibility: hidden; }
+.explain-drawer-wrap[aria-hidden="false"] { visibility: visible; }
 body.explain-open .explain-drawer-wrap { pointer-events: auto; }
 .explain-backdrop { position: absolute; inset: 0; background: rgba(0,0,0,.35); opacity: 0; }
 .explain-panel {
