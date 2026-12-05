@@ -1,8 +1,9 @@
 {
-  "app_name": "Move-in and Birth Registration",
+  "app_name": "ClearPath Ward Procedures",
   "programs": ["move-in", "childbirth"],
   "capabilities": [
     { "id": "identity-link" },
+    { "id": "resident-prefill" },
     { "id": "consent-ledger" },
     { "id": "citizen-agent-mcp" }
   ],
@@ -10,6 +11,10 @@
     "provider": "mock",
     "resident_token_field": "resident_id_token",
     "raw_id_forbidden_in_logs": true
+  },
+  "resident_prefill": {
+    "shared_profile_fields": ["legal_name", "date_of_birth", "registered_address"],
+    "profile_store": "mock_verified_resident_base"
   },
   "consent_ledger": {
     "ledger_sink": "consent.json",
@@ -56,10 +61,10 @@
       { "name": "revoke_consent", "writes": true, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": true, "delegation": "user-consented" },
       { "name": "get_reusable_fields", "writes": false, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": false, "delegation": "user-consented" },
       { "name": "prepare_submission", "writes": false, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": false, "delegation": "user-consented" },
-      { "name": "submit_application", "writes": true, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": true, "delegation": "user-consented" },
       { "name": "get_receipt", "writes": false, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": false, "delegation": "user-consented" },
       { "name": "list_receipts", "writes": false, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": false, "delegation": "user-consented" },
-      { "name": "reset_demo", "writes": true, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": true, "delegation": "user-consented" }
+      { "name": "reset_demo", "writes": true, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": true, "delegation": "user-consented" },
+      { "name": "submit_application", "writes": true, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": true, "delegation": "user-consented" }
     ]
   },
   "audit": {

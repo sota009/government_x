@@ -22,7 +22,7 @@ _TITLES = {"move-in": "転入の届出", "childbirth": "出生の届出と児童
 _SCOPES = ["identity", "address", "household", "contact"]
 _TOOLS = (("list_procedures", False), ("get_consent_status", False), ("grant_consent", True), ("revoke_consent", True),
           ("get_reusable_fields", False), ("prepare_submission", False), ("submit_application", True),
-          ("get_receipt", False), ("list_receipts", False))
+          ("get_receipt", False), ("list_receipts", False), ("reset_demo", True))
 
 
 def marker(ids) -> str:

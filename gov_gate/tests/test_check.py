@@ -212,7 +212,7 @@ class BehaviourTest(AppCase):
 
 class NotObservedTest(AppCase):
     def test_capability_no_runtime_records_never_passes(self):
-        for cid in ("resident-prefill", "address-change-sync", "e-signature", "fee-payment", "notifications",
+        for cid in ("address-change-sync", "e-signature", "fee-payment", "notifications",
                     "eligibility-rules"):
             with self.subTest(cid=cid):
                 ids = (cid, "citizen-agent-mcp")

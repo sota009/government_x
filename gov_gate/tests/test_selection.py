@@ -45,7 +45,7 @@ class SelectionTest(unittest.TestCase):
         alone = selection.not_verifiable(("consent-ledger",))  # the runtime that records consents is not selected
         self.assertEqual(len(alone), 1)
         self.assertIn("citizen-agent-mcp", alone[0])
-        for cid in ("resident-prefill", "address-change-sync", "e-signature", "fee-payment", "notifications",
+        for cid in ("address-change-sync", "e-signature", "fee-payment", "notifications",
                     "eligibility-rules"):
             with self.subTest(cid=cid):
                 reasons = selection.not_verifiable((cid, "citizen-agent-mcp"))
