@@ -61,6 +61,7 @@ class Config:
     assume_yes: bool = False
     require_label: str = ""
     extra_instructions: str = ""
+    lessons_file: str = ""  # validated learning of the incident agent (resilience/); "" = none
     keep_workdir: bool = False
     node: str = "auto"
 
@@ -75,6 +76,16 @@ class Config:
     @property
     def state_path(self):
         return os.path.join(self.repo_state_dir, f"issue-{self.issue_number}.json")
+
+
+def _lessons(cfg):
+    """Lessons learned from recurring incidents, or None. They can only add a
+    prevention rule to the prompt and a read-only check before the PR."""
+    if not cfg.lessons_file:
+        return None
+    from resilience.lessons import Lessons  # optional component; imported only when configured
+
+    return Lessons(cfg.lessons_file)
 
 
 def _stderr(message):
@@ -350,8 +361,11 @@ class Runner:
         root = git.workdir
         git.checkout(cfg.branch, self.state["claim_sha"])
         snapshot = read_app_snapshot(root)
+        lessons = _lessons(cfg)
+        learned = lessons.instructions(root) if lessons else ""
         system, user = build_prompts(
-            cfg.issue_number, issue["title"], spec, snapshot, cfg.extra_instructions
+            cfg.issue_number, issue["title"], spec, snapshot,
+            "\n".join(t.strip() for t in (cfg.extra_instructions, learned) if t.strip()),
         )
         self.log(f"生成中: {getattr(self.generator, 'name', 'generator')}")
         output = self.generator.generate(system, user)
@@ -362,10 +376,10 @@ class Runner:
         self.log(f"書き込み: {len(plan)} ファイル（app/ のみ）")
 
         findings, ran = run_fixed_checks(os.path.join(root, APP_DIR), node=cfg.node)
+        findings = [str(f) for f in findings] + (lessons.verify(root) if lessons else [])
         if findings:
             raise FactoryFailure(
-                "test", f"ローカル固定テストに {len(findings)} 件の指摘があります",
-                [str(f) for f in findings],
+                "test", f"ローカル固定テストに {len(findings)} 件の指摘があります", findings,
             )
         self.log(f"ローカル固定テスト: 合格（{len(ran)} 項目）")
 

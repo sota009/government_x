@@ -671,6 +671,82 @@ class IssueEvidenceTest(SimulationCase):
                          [("/", 200, ["受付時間は9時から17時です。"]), ("/", 200, ["お問い合わせは窓口まで"])])
 
 
+class RepairLinkTest(unittest.TestCase):
+    """A repair restores what other pull requests must show; it has no text of its own."""
+
+    MARKER = "<!-- factory-incident v=1 key=0123456789ab class=app workflow=release run=7 sha=" + "a" * 40 + " -->"
+
+    class Issues(rl.Repo):
+        def __init__(self, issues):
+            self.issues = issues
+
+        def api(self, path):
+            number = int(path.split("/")[1])
+            if number not in self.issues:
+                raise rl.GuardError("404")
+            return self.issues[number]
+
+    def issue(self, body=None, **changes):
+        body = f"{self.MARKER}\n<!-- factory-repairs prs=15 -->\n## 完了条件\n" if body is None else body
+        return dict({"body": body, "author_association": "COLLABORATOR", "created_at": "2027-01-15T08:00:00Z"}, **changes)
+
+    def targets(self, issue, body="Closes #100\n"):
+        pull = {"title": "", "body": body, "created_at": "2027-01-15T09:00:00Z"}
+        return rl.repair_targets(self.Issues({100: issue, 101: self.issue()}), pull)
+
+    @staticmethod
+    def check(*texts):
+        return [{"name": "x", "path": "/", "status": 200, "contains": list(texts)}]
+
+    def test_incident_issue_names_the_pull_requests_it_restores(self):
+        self.assertEqual(self.targets(self.issue()), [15])
+        body = f"{self.MARKER}\r\n<!-- factory-repairs prs=16,15,16 -->\r\n"
+        self.assertEqual(self.targets(self.issue(body)), [15, 16])
+
+    def test_anything_else_is_not_a_repair(self):
+        line = "<!-- factory-repairs prs=15 -->"
+        for issue in (
+            self.issue(f"{line}\n"),  # no incident marker
+            self.issue(f"{self.MARKER}\n\n{line}\n"),  # not line 2
+            self.issue(f"> {self.MARKER}\n{line}\n"),
+            self.issue(f"{self.MARKER}\n<!-- factory-repairs prs=15 --> x\n"),
+            self.issue(f"{self.MARKER}\n<!-- factory-repairs prs= -->\n"),
+            self.issue(f"{self.MARKER}\n<!-- factory-repairs prs=15,x -->\n"),
+            self.issue(author_association="NONE"),
+            self.issue(author_association="CONTRIBUTOR"),
+            self.issue(created_at="2027-01-15T09:00:00Z"),  # not before the pull request
+            self.issue(created_at=""),
+            self.issue(pull_request={}),
+        ):
+            self.assertEqual(self.targets(issue), [], issue)
+        self.assertEqual(self.targets(self.issue(), "Closes #100, closes #101\n"), [])
+        self.assertEqual(self.targets(self.issue(), "Closes #999\n"), [])
+        self.assertEqual(self.targets(self.issue(), "see #100\n"), [])
+
+    def test_repair_may_share_every_check_with_the_pull_requests_it_names(self):
+        declared = {15: self.check("A"), 200: self.check("A")}
+        with self.assertRaisesRegex(rl.GuardError, "#15 has no check of its own"):
+            rl.check_own_checks(declared)
+        rl.check_own_checks(declared, {200: [15]})
+        rl.check_own_checks({**declared, 201: self.check("A")}, {200: [15], 201: [15]})
+
+    def test_the_link_does_not_reach_further_than_it_says(self):
+        a, b = self.check("A"), self.check("B")
+        for declared, repairs in (
+            ({15: a, 200: a}, {200: [16]}),  # names a pull request outside the release
+            ({15: a, 200: a}, {200: [15, 16]}),
+            ({15: a, 200: a}, {15: [200]}),  # only a later pull request can repair an earlier one
+            ({15: a, 16: b, 200: a + b}, {200: [15]}),  # checked for more than #15 is
+            ({15: a, 16: a, 200: a}, {200: [15]}),  # the two ordinary ones still share everything
+            ({15: a, 200: a}, {}),
+            ({15: a, 200: a}, {200: []}),
+        ):
+            with self.assertRaisesRegex(rl.GuardError, "has no check of its own"):
+                rl.check_own_checks(declared, repairs)
+        rl.check_own_checks({15: a, 16: b, 200: a + b}, {200: [15, 16]})
+        rl.check_own_checks({15: a, 200: b}, {200: [16]})  # a repair with a check of its own needs no link
+
+
 class PlanTest(TempDirTest):
     def test_automatic_runs_wait_quietly_until_both_environments_are_configured(self):
         for event in rl.AUTOMATIC_EVENTS:
