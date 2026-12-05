@@ -12,7 +12,6 @@ import json
 import os
 import re
 import sys
-import shutil
 import tempfile
 import unittest
 import urllib.error
@@ -1240,8 +1239,8 @@ class WorkflowTest(unittest.TestCase):
     def test_one_deploy_workflow_only(self):
         self.assertFalse((self.workflows / "deploy-demo.yml").exists())
         deploying = sorted(p.name for p in self.workflows.glob("*.y*ml") if "CLOUDFLARE_API_TOKEN" in p.read_text())
-        # factory-portal.yml: built portal; release-factory.yml: gov/demo dashboard kit.
-        self.assertEqual(deploying, ["factory-portal.yml", "release-factory.yml", "release.yml"])
+        # factory-portal.yml: the built portal, on its own Environments and Pages projects.
+        self.assertEqual(deploying, ["factory-portal.yml", "release.yml"])
         self.assertIn("group: release\n  cancel-in-progress: false", self.head)
 
     def test_triggers_are_main_ci_schedule_and_an_input_free_manual_run(self):
@@ -1361,62 +1360,6 @@ class WorkflowTest(unittest.TestCase):
             if path.is_file() and path.suffix in (".md", ".py", ".json") and "tests" not in path.parts:
                 self.assertNotIn("_dev_" + "share", path.read_text(encoding="utf-8"), path)
         self.assertNotIn("_dev_" + "share", self.text)
-
-
-class FactoryStageTest(unittest.TestCase):
-    def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp())
-        self.demo = self.tmp / "gov" / "demo"
-        self.demo.mkdir(parents=True)
-        (self.demo / "index.html").write_text("<!DOCTYPE html><title>x</title>")
-        (self.demo / "dashboard.html").write_text("<!DOCTYPE html><title>d</title>")
-        (self.demo / "dashboard-app.js").write_text("const x=1;")
-        (self.demo / "tool.py").write_text("print('dev only')")
-        (self.demo / "runs").mkdir()
-        (self.demo / "runs" / "live.jsonl").write_text("{}\n")
-
-    def tearDown(self):
-        shutil.rmtree(self.tmp, ignore_errors=True)
-
-    def test_stage_factory_skips_dev_scripts_and_ships_jsonl(self):
-        dest = self.tmp / "site"
-        digest = rl.stage_factory(self.demo, dest, M12)
-        self.assertTrue(digest)
-        rel = sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file())
-        self.assertIn("runs/live.jsonl", rel)
-        self.assertNotIn("tool.py", rel)
-        self.assertIn("demo-version.json", rel)
-
-
-class FactoryPublicDeployTest(unittest.TestCase):
-    def test_factory_defaults_when_vars_omitted(self):
-        env = {**CONFIG, "CLOUDFLARE_ACCOUNT_ID": CONFIG["CLOUDFLARE_ACCOUNT_ID"]}
-        target = rl.load_factory_target(env)
-        self.assertEqual(target.project, rl.DEFAULT_FACTORY_PROJECT)
-        self.assertEqual(target.url, rl.DEFAULT_FACTORY_URL)
-
-    def test_probe_public_http_requires_200(self):
-        def ok(_url):
-            return 200, "", b"ok"
-
-        rl.probe_public_http(CONFIG["DEV_URL"], "/", fetch=ok)
-        with self.assertRaises(rl.GuardError):
-            rl.probe_public_http(CONFIG["DEV_URL"], "/", fetch=lambda _u: (302, f"https://{CONFIG['CF_ACCESS_TEAM_DOMAIN']}/", b""),
-                                 team_domain=CONFIG["CF_ACCESS_TEAM_DOMAIN"])
-
-    def test_repo_demo_tree_excludes_dev_notes_paths_and_python(self):
-        demo = ROOT / "gov" / "demo"
-        if not (demo / "dashboard.html").is_file():
-            self.skipTest("gov/demo not in this checkout")
-        dest = Path(tempfile.mkdtemp())
-        try:
-            rl.stage_factory(demo, dest, M12)
-            rels = [p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()]
-            self.assertTrue(any(r.endswith(".jsonl") for r in rels))
-            self.assertFalse(any(r.endswith(".py") for r in rels))
-            self.assertFalse(any(rl._DEV_SHARE_SEGMENT in r.split("/") for r in rels))
-        finally:
-            shutil.rmtree(dest, ignore_errors=True)
 
 
 if __name__ == "__main__":

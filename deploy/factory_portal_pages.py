@@ -2,20 +2,27 @@
 """Guards for the factory portal's own Cloudflare Pages deployment (dev -> production).
 
 Standard library only. Called from .github/workflows/factory-portal.yml and
-runnable locally. The portal (form at /, monitoring at /dashboard/) is built by
+runnable locally. The portal (form at /, the factory monitor with the data of
+real requests at /dashboard/, recorded demo at /demo/) is built by
 `python3 -m factory_portal build --out DIR`. It is not the generated
 application: it has its own workflow, its own two GitHub Environments and its
 own two Pages projects, and it never reads or writes anything of the
 application release (deploy/release.py), whose helpers it only imports.
 
+factory-dev is behind Cloudflare Access. factory-production is the public site
+https://clearpath-factory.pages.dev, and this module is its only writer.
+
 Subcommands
   plan       decide the mode: waiting / skipped / deploy
   settings   check one Environment: waiting / ready (and what it serves now)
-  build      build the portal once, check that it is the form and the
-             monitoring page with every file they load, add the version file
-  deploy     upload the built site to one Environment (unless it already
-             serves exactly this build) and compare every file it serves
-             with the built bytes; production needs the verdict of dev
+  build      build the portal once, check that it is the form, the factory
+             monitor wired to real data and the recorded demo with every
+             file they load, add the version file; waiting while /dashboard/
+             is not that monitor yet
+  deploy     read the real data the monitor shows, upload the built site to
+             one Environment (unless it already serves exactly this build)
+             and compare every file and shared address it serves with the
+             built bytes; production needs the verdict of dev
 """
 from __future__ import annotations
 
@@ -23,6 +30,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -30,7 +38,7 @@ import urllib.error
 import urllib.parse
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, TypeAlias
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -40,10 +48,16 @@ from release import GuardError  # noqa: E402
 DEV, PRODUCTION = "factory-dev", "factory-production"
 # The only Pages project each Environment may name. Another name (above all a
 # project of the application) is refused; changing one is a reviewed code change.
-EXPECTED_PROJECT = {DEV: "government-x-factory-dev", PRODUCTION: "government-x-factory-prod"}
+EXPECTED_PROJECT = {DEV: "government-x-factory-dev", PRODUCTION: "clearpath-factory"}
+# Environments anyone can open. They are read the way a visitor reads them: no
+# credential is sent, and a login page or another host is a failure. Every
+# other Environment must be behind Cloudflare Access and is read with its
+# service token.
+PUBLIC = frozenset({PRODUCTION})
 PROJECT_VAR, URL_VAR = "FACTORY_PAGES_PROJECT", "FACTORY_PAGES_URL"
 SHARED_VARS = release.SHARED_VARS
-SECRETS = ("CLOUDFLARE_API_TOKEN", "CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET")
+DEPLOY_SECRET = "CLOUDFLARE_API_TOKEN"
+ACCESS_SECRETS = ("CF_ACCESS_CLIENT_ID", "CF_ACCESS_CLIENT_SECRET")
 # Settings of the application release. Read only to refuse a collision.
 APP_PROJECT_VARS = ("DEV_PAGES_PROJECT", "PROD_PAGES_PROJECT")
 APP_URL_VARS = ("DEV_URL", "PROD_URL")
@@ -54,8 +68,37 @@ BUILDER = "factory_portal"
 ISSUE_FORM = ".github/ISSUE_TEMPLATE/app-request.yml"
 BUILD_TIMEOUT = 300
 VERSION_FILE = "factory-portal-version.json"
-# The two pages the portal exists for: site path -> built file.
-PAGES = {"/": "index.html", "/dashboard/": "dashboard/index.html"}
+# The pages the portal exists for: site path -> built file.
+LIVE_PAGE, DEMO_PAGE = "/dashboard/", "/demo/"
+PAGES = {"/": "index.html", LIVE_PAGE: "dashboard/index.html", DEMO_PAGE: "demo/index.html"}
+# What makes /dashboard/ the factory monitor with the data of real requests,
+# read from its elements and never from its wording:
+#   - the parts of the monitor people already use: the sidebar, the stages,
+#     the inspection panel and the list a Run is selected from (SHELL_IDS);
+#   - <meta name="factory-dashboard-source" content="live">, which no page
+#     under /demo/ may carry;
+#   - the script that reads the real data (LIVE_SCRIPT);
+#   - it is not one of the recorded pages kept under /demo/.
+SHELL_IDS = ("appRail", "factoryStages", "gateList", "runList")
+SOURCE_META, LIVE = "factory-dashboard-source", "live"
+LIVE_SCRIPT = "static/dashboard.js"
+LIVE_SOURCE = "factory_portal/static/dashboard.js"
+# Where the monitor reads the real data from: the public snapshots named in
+# the built static/config.js (factory_portal/README.md). Only this host, only
+# the repository's own path, never with a credential.
+CONFIG_FILE, CONFIG_PREFIX = "static/config.js", "window.FACTORY_PORTAL_CONFIG = "
+DATA_HOST = "raw.githubusercontent.com"
+DATA_PATH = re.compile(r"^/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/$")
+DATA_INDEX = "index.json"
+# The addresses people already open and share: (path, query). Each must end on
+# the site's own host at the built /dashboard/ page with the query unchanged.
+# The site is static, so the issue number is only an example of one.
+ROUTES = (("/dashboard", ""), ("/dashboard", "issue=68"), (LIVE_PAGE, "issue=68"))
+QUERY = re.compile(r"^(?:[a-z]{1,20}=[0-9]{1,9})?$")
+REDIRECTS = (301, 302, 303, 307, 308)
+# Never published, whatever the build copied: credentials and their names.
+EXPOSED = re.compile(rb"BEGIN [A-Z ]{0,20}PRIVATE KEY|CLOUDFLARE_API_TOKEN|CF_ACCESS_CLIENT_SECRET"
+                     rb"|gh[opusr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{20}")
 NOT_FOUND_PAGE = "404.html"
 FORBIDDEN_NAMES = release.FORBIDDEN_NAMES | {VERSION_FILE, "functions"}
 MAX_FILES = 500
@@ -85,6 +128,18 @@ def missing_settings(env: Mapping[str, str]) -> list[str]:
     return [var for var in (PROJECT_VAR, URL_VAR) if not env.get(var, "").strip()]
 
 
+def secrets_of(name: str) -> tuple[str, ...]:
+    """A public Environment has no Access service token: nothing is sent to it but the upload."""
+    return (DEPLOY_SECRET,) if name in PUBLIC else (DEPLOY_SECRET, *ACCESS_SECRETS)
+
+
+def needed_settings(name: str) -> str:
+    """What the administrator has to enter for one Environment, in words a run can show."""
+    project = EXPECTED_PROJECT[name]
+    return (f"{PROJECT_VAR}={project}, {URL_VAR}=https://{project}.pages.dev "
+            f"and the secrets {', '.join(secrets_of(name))}")
+
+
 def load_target(env: Mapping[str, str], name: str, peer_url: str = "") -> release.Target:
     """The Pages project and URL of one Environment, or GuardError.
 
@@ -92,8 +147,8 @@ def load_target(env: Mapping[str, str], name: str, peer_url: str = "") -> releas
     reserved for this Environment and the URL must be that project's own
     https://<project>.pages.dev. Custom hosts are not supported. Neither may
     belong to the application release or to the other portal Environment.
-    Every request that carries a service token is built from this Target, so
-    no token is ever sent to a host that failed these checks.
+    Every request and every upload is built from this Target, so no token is
+    ever sent to a host that failed these checks.
     """
     if name not in EXPECTED_PROJECT:
         raise GuardError(f"unknown environment: {name}")
@@ -123,10 +178,13 @@ def load_target(env: Mapping[str, str], name: str, peer_url: str = "") -> releas
     return release.Target(name, project, url)
 
 
-def access_token(env: Mapping[str, str], name: str) -> release.AccessToken:
-    missing = [secret for secret in SECRETS if not env.get(secret)]
+def access_token(env: Mapping[str, str], name: str) -> release.AccessToken | None:
+    """The service token the Environment is read with: None for a public one, whatever is set."""
+    missing = [secret for secret in secrets_of(name) if not env.get(secret)]
     if missing:
         raise GuardError(f"secrets not set on the {name} environment: " + ", ".join(missing))
+    if name in PUBLIC:
+        return None
     token = release.AccessToken.from_env(env)
     if token is None:  # unreachable after the check above; narrows the type
         raise GuardError(f"the Access service token of {name} is required")
@@ -158,6 +216,9 @@ def plan(env: Mapping[str, str], event: str, root: Path, repo: Any) -> tuple[str
         reasons.append(f"{BUILDER}/ (python3 -m {BUILDER} build) does not exist on main yet")
     if not (root / ISSUE_FORM).is_file():
         reasons.append(f"{ISSUE_FORM} (the issue form the portal sends to) does not exist on main yet")
+    if not (root / LIVE_SOURCE).is_file():
+        reasons.append(f"{LIVE_SOURCE} (it reads the real data for {LIVE_PAGE}) does not exist on main yet; "
+                       "the recorded demo is not deployed in its place")
     missing = [var for var in SHARED_VARS if not env.get(var, "").strip()]
     if missing:
         reasons.append("repository variables not set: " + ", ".join(missing))
@@ -186,7 +247,8 @@ def settings(env: Mapping[str, str], name: str, event: str, fetch: release.Fetch
         raise GuardError(f"unknown environment: {name}")
     missing = missing_settings(env)
     if missing:
-        state, reasons = idle(event, [f"variables not set on the {name} environment: " + ", ".join(missing)])
+        state, reasons = idle(event, [f"variables not set on the {name} environment: " + ", ".join(missing)
+                                      + f" (it needs {needed_settings(name)})"])
         return {"state": state, "reasons": reasons, "url": "", "sha": "", "build": ""}
     target = load_target(env, name)
     token = access_token(env, name)
@@ -251,14 +313,85 @@ def build_digest(site: Path, files: list[str]) -> str:
     return digest.hexdigest()
 
 
-class _Assets(HTMLParser):
+ORIGIN = "https://portal.invalid"  # stands for the site's own origin while addresses are resolved
+
+
+class _Based(HTMLParser):
+    """Follows <base href> the way a browser does: the first one counts, for what comes after it."""
+
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.found: list[str] = []
+        self.base: str | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        wanted = ASSET_ATTRIBUTES.get(tag)
-        self.found += [value for key, value in attrs if key == wanted and value]
+        given = dict(attrs)
+        if tag == "base" and self.base is None and "href" in given:
+            self.base = given["href"] or ""
+        else:
+            self.element(tag, given)
+
+    def element(self, tag: str, given: dict[str, str | None]) -> None:
+        raise NotImplementedError
+
+
+def base_address(rel: str, base: str | None) -> str:
+    """The address the references of the built page rel are resolved against, or GuardError.
+
+    Without <base> that is the page's own address. A <base> must stay on the
+    site itself: one that points to another origin (or is no https address at
+    all) would make the page load everything from somewhere that was never
+    compared with the build, so it is refused instead of ignored.
+    """
+    page = ORIGIN + page_path(rel)
+    if base is None:
+        return page
+    try:
+        address = urllib.parse.urljoin(page, base.strip())
+        link = urllib.parse.urlsplit(address)
+        own = (link.scheme, link.netloc) == tuple(urllib.parse.urlsplit(ORIGIN)[:2])
+    except ValueError:
+        own = False
+    if not own or "\\" in base or any(ord(char) < 32 for char in base):
+        raise GuardError(f"{rel}: <base href> must stay on the site itself, not {base[:120]!r}")
+    return address
+
+
+def own_path(rel: str, base: str | None, reference: str) -> str | None:
+    """The path on this site a reference of the built page rel leads to; None for another origin or data:."""
+    try:
+        link = urllib.parse.urlsplit(urllib.parse.urljoin(base_address(rel, base), reference))
+    except ValueError:
+        return None
+    if (link.scheme, link.netloc) != tuple(urllib.parse.urlsplit(ORIGIN)[:2]):
+        return None
+    return urllib.parse.unquote(link.path)
+
+
+class _Assets(_Based):
+    def __init__(self) -> None:
+        super().__init__()
+        self.found: list[tuple[str, str | None]] = []  # (reference, the <base href> in force)
+
+    def element(self, tag: str, given: dict[str, str | None]) -> None:
+        reference = given.get(ASSET_ATTRIBUTES.get(tag, ""))
+        if reference:
+            self.found.append((reference, self.base))
+
+
+def own_assets(site: Path, rel: str) -> list[tuple[str, str]]:
+    """(reference as written, path on this site) of what the built page rel loads from its own site.
+
+    GuardError if the page has a <base href> that leaves the site.
+    """
+    parser = _Assets()
+    parser.feed((site / rel).read_text(encoding="utf-8", errors="replace"))
+    base_address(rel, parser.base)
+    found = []
+    for reference, base in parser.found:
+        path = own_path(rel, base, reference)
+        if path is not None:
+            found.append((reference, path.lstrip("/")))
+    return found
 
 
 def missing_assets(site: Path, files: list[str]) -> list[str]:
@@ -267,28 +400,151 @@ def missing_assets(site: Path, files: list[str]) -> list[str]:
     for rel in files:
         if not rel.endswith(".html"):
             continue
-        parser = _Assets()
-        parser.feed((site / rel).read_text(encoding="utf-8", errors="replace"))
-        for reference in parser.found:
-            link = urllib.parse.urlsplit(urllib.parse.urljoin("https://portal.invalid" + page_path(rel), reference))
-            if link.scheme != "https" or link.hostname != "portal.invalid":
-                continue  # another origin or data:, never requested by the verification
-            path = urllib.parse.unquote(link.path).lstrip("/")
+        try:
+            loaded = own_assets(site, rel)
+        except GuardError as error:
+            problems.append(str(error))
+            continue
+        for reference, path in loaded:
             wanted = [path + "index.html"] if path == "" or path.endswith("/") else [path, path + ".html"]
             if not known.intersection(wanted):
                 problems.append(f"{rel}: loads {reference[:120]}, which is not in the build")
     return problems
 
 
-class _Form(HTMLParser):
-    """What makes / the request form, read from its elements (never from its wording)."""
+class NotReady(GuardError):
+    """The build is sound but /dashboard/ is not the monitor with real data yet: wait, deploy nothing."""
 
+
+class _Shell(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.found: set[str] = set()
+        self.ids: set[str] = set()
+        self.source = ""
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         given = dict(attrs)
+        if given.get("id"):
+            self.ids.add(given["id"] or "")
+        if tag == "meta" and given.get("name") == SOURCE_META:
+            self.source = (given.get("content") or "").strip()
+
+
+def shell_of(site: Path, rel: str) -> _Shell:
+    parser = _Shell()
+    parser.feed((site / rel).read_text(encoding="utf-8", errors="replace"))
+    return parser
+
+
+def not_live(site: Path, files: list[str]) -> list[str]:
+    """Why the built /dashboard/ is not the factory monitor with real data ([] if it is).
+
+    The recorded demo stays reachable under /demo/. It never stands in for
+    /dashboard/, and neither does a page without the monitor's own parts: a
+    build like that is not deployed anywhere.
+    """
+    page, recorded = PAGES[LIVE_PAGE], DEMO_PAGE.lstrip("/")
+    shell, problems = shell_of(site, page), []
+    missing = [f"#{name}" for name in SHELL_IDS if name not in shell.ids]
+    if missing:
+        problems.append(f"{page}: is not the factory monitor (sidebar, stages, inspection panel, Run list): "
+                        f"no element {', '.join(missing)}")
+    if shell.source != LIVE:
+        problems.append(f'{page}: does not declare <meta name="{SOURCE_META}" content="{LIVE}">')
+    if LIVE_SCRIPT not in [path for _, path in own_assets(site, page)]:
+        problems.append(f"{page}: does not load /{LIVE_SCRIPT}, which reads the real data")
+    body = (site / page).read_bytes()
+    for rel in files:
+        if not (rel.startswith(recorded) and rel.endswith(".html")):
+            continue
+        if (site / rel).read_bytes() == body:
+            problems.append(f"{page}: is a recorded page of {DEMO_PAGE}, which must not stand in for {LIVE_PAGE}")
+        if shell_of(site, rel).source == LIVE:
+            problems.append(f"{rel}: a recorded page must not declare {SOURCE_META}={LIVE}")
+    return problems
+
+
+def data_source(site: Path) -> tuple[str, str]:
+    """(repository, address of its public snapshots) the built monitor reads, or GuardError."""
+    try:
+        text = (site / CONFIG_FILE).read_text(encoding="utf-8").strip()
+        config = json.loads(text.removeprefix(CONFIG_PREFIX).removesuffix(";")) if text.startswith(CONFIG_PREFIX) else None
+    except (OSError, ValueError):
+        config = None
+    repo, urls = (config.get("repo"), config.get("dataUrls")) if isinstance(config, dict) else (None, None)
+    if not isinstance(repo, str) or not isinstance(urls, list):
+        raise GuardError(f"{CONFIG_FILE}: does not name the repository (repo) and the snapshots (dataUrls) of the monitor")
+    found = []
+    for url in urls:
+        link = urllib.parse.urlsplit(url) if isinstance(url, str) else None
+        if link is None or not link.netloc:
+            continue  # the same site: a local preview
+        if (link.scheme, link.netloc, link.query, link.fragment) != ("https", DATA_HOST, "", "") \
+                or not DATA_PATH.match(link.path) or not link.path.startswith(f"/{repo}/") or ".." in link.path:
+            raise GuardError(f"{CONFIG_FILE}: the monitor may read snapshots only from https://{DATA_HOST}/{repo}/<branch>/")
+        found.append(url)
+    if len(found) != 1:
+        raise GuardError(f"{CONFIG_FILE}: must name exactly one snapshot address on https://{DATA_HOST}/{repo}/")
+    return repo, found[0]
+
+
+def check_data(site: Path, repo: str, fetch: release.Fetch = release.http_get, sleep: release.Sleep = time.sleep,
+               attempts: int = 3, delay: float = 5.0) -> dict:
+    """Read what the built monitor reads: the list of real requests and one of them. GuardError if it cannot be.
+
+    A monitor that has no Run to select, or whose selected Run cannot be
+    loaded, is not deployed. No credential is sent.
+    """
+    named, source = data_source(site)
+    if not repo or named != repo:
+        raise GuardError(f"{CONFIG_FILE}: the monitor is built for another repository than this one (REPO)")
+
+    def read(name: str) -> dict:
+        try:
+            status, _, body = fetch(source + name)
+            document = json.loads(body.decode("utf-8")) if status == 200 else None
+        except (urllib.error.URLError, OSError) as error:
+            raise GuardError(f"request failed: {type(error).__name__}") from None
+        except ValueError:
+            raise GuardError(f"{name} is not JSON") from None
+        if status != 200:
+            raise GuardError(f"{name}: HTTP {status}")
+        if not isinstance(document, dict) or document.get("repo") != repo:
+            raise GuardError(f"{name} is not a snapshot of {repo}")
+        return document
+
+    detail = "no attempt made"
+    for attempt in range(attempts):
+        if attempt:
+            sleep(delay)
+        try:
+            listed = read(DATA_INDEX).get("requests")
+            numbers = [item.get("number") for item in listed if isinstance(item, dict)] if isinstance(listed, list) else []
+            if not numbers or not all(isinstance(n, int) and not isinstance(n, bool) and 0 < n < 10**7 for n in numbers):
+                raise GuardError(f"{DATA_INDEX} lists no real request to select")
+            selected = read(f"issue-{numbers[0]}.json")
+            if selected.get("issue") != numbers[0] or not isinstance(selected.get("known"), dict):
+                raise GuardError(f"issue-{numbers[0]}.json is not the snapshot of that request")
+            return {"source": source, "requests": len(numbers), "issue": numbers[0]}
+        except GuardError as error:
+            detail = str(error)
+    raise GuardError(f"the real data of the monitor cannot be read from {source} ({detail}); nothing is deployed")
+
+
+def exposed(site: Path, files: list[str]) -> list[str]:
+    """Files that would publish a credential or the name of one."""
+    return [f"{rel}: contains a credential or the name of one" for rel in files
+            if EXPOSED.search((site / rel).read_bytes())]
+
+
+class _Form(_Based):
+    """What makes / the request form, read from its elements (never from its wording)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.found: set[str] = set()
+
+    def element(self, tag: str, given: dict[str, str | None]) -> None:
         kind = (given.get("type") or "").lower()
         if tag == "form":
             self.found.add("form")
@@ -298,8 +554,11 @@ class _Form(HTMLParser):
                                           or (tag == "input" and kind == "submit")):
             self.found.add("submit")
         elif tag == "a" and given.get("href"):
-            link = urllib.parse.urlsplit(urllib.parse.urljoin("https://portal.invalid/", given["href"] or ""))
-            if link.hostname == "portal.invalid" and link.path in ("/dashboard/", "/dashboard/index.html"):
+            try:
+                path = own_path(PAGES["/"], self.base, given["href"] or "")
+            except GuardError:
+                path = None  # reported by missing_assets
+            if path in (LIVE_PAGE, LIVE_PAGE + "index.html"):
                 self.found.add("dashboard")
 
 
@@ -342,9 +601,14 @@ def build_site(root: Path, dest: Path, sha: str, builder: Any = run_builder) -> 
     dest.mkdir(parents=True, exist_ok=True)
     builder(root, dest)
     files = check_tree(dest)
-    problems = missing_assets(dest, files) + missing_form_parts(dest)
+    problems = missing_assets(dest, files) + missing_form_parts(dest) + exposed(dest, files)
     if problems:
         raise GuardError("the built portal is not deployable:\n  " + "\n  ".join(problems))
+    problems = not_live(dest, files)
+    if problems:
+        raise NotReady(f"{LIVE_PAGE} is not the factory monitor with the data of real requests yet:\n  "
+                       + "\n  ".join(problems))
+    data_source(dest)
     build = build_digest(dest, files)
     (dest / VERSION_FILE).write_text(json.dumps({"sha": sha, "build": build}) + "\n", encoding="utf-8")
     return {"sha": sha, "build": build, "digest": release.tree_digest(dest), "files": len(files)}
@@ -369,15 +633,48 @@ def read_site(site: Path, sha: str, digest: str) -> tuple[str, list[str]]:
 # ------------------------------------------------------------------ probing
 
 
-def served_version(target: release.Target, token: release.AccessToken,
+Token: TypeAlias = release.AccessToken | None  # None: a public Environment, read without any credential
+
+
+def site_get(target: release.Target, path: str, token: Token, fetch: release.Fetch = release.http_get,
+             query: str = "") -> tuple[int, str, bytes]:
+    """The only request made to a site: https://<the target's own host><path>[?<query>].
+
+    A service token is sent to its own Environment's host and nowhere else; a
+    public Environment gets no header at all. Redirects are not followed here.
+    """
+    if not release.CHECK_PATH.match(path) or "//" in path or ".." in path or not QUERY.match(query):
+        raise GuardError(f"refusing to request {(path + '?' + query)[:120]!r}")
+    url = f"https://{target.host}{path}" + (f"?{query}" if query else "")
+    if token is None:
+        return fetch(url)
+    return fetch(url, {"CF-Access-Client-Id": token.client_id, "CF-Access-Client-Secret": token.client_secret})
+
+
+def elsewhere(location: str, host: str, team: str = "") -> str:
+    """'' if a redirect stays on host, else where it leads (never the address itself)."""
+    link = urllib.parse.urlsplit(location)
+    try:
+        port = link.port
+    except ValueError:
+        return "another host"
+    if not link.netloc:
+        return ""
+    if team and (link.hostname or "").lower() == team.lower():
+        return "the login of Cloudflare Access"
+    return "" if link.scheme == "https" and link.hostname == host and not port else "another host"
+
+
+def served_version(target: release.Target, token: Token,
                    fetch: release.Fetch = release.http_get) -> tuple[dict | None, str]:
     """({'sha', 'build'} the site serves, detail)."""
     try:
-        status, _, body = release.site_get(target, "/" + VERSION_FILE, token, fetch)
+        status, _, body = site_get(target, "/" + VERSION_FILE, token, fetch)
     except (urllib.error.URLError, OSError) as error:
         return None, f"request failed: {type(error).__name__}"
     if status != 200:
-        return None, f"HTTP {status} (no portal deployed yet, or the service token is not allowed by Access)"
+        return None, f"HTTP {status} (no portal deployed yet" + (
+            ")" if token is None else ", or the service token is not allowed by Access)")
     try:
         stamp = json.loads(body.decode("utf-8"))
         version = {"sha": stamp["sha"], "build": stamp["build"]}
@@ -388,7 +685,7 @@ def served_version(target: release.Target, token: release.AccessToken,
     return version, f"serves {version['sha'][:12]} build {version['build'][:12]}"
 
 
-def wait_for_version(target: release.Target, version: Mapping[str, str], token: release.AccessToken,
+def wait_for_version(target: release.Target, version: Mapping[str, str], token: Token,
                      fetch: release.Fetch, sleep: release.Sleep, attempts: int = 6, delay: float = 10.0) -> None:
     detail = "no attempt made"
     for attempt in range(attempts):
@@ -400,63 +697,80 @@ def wait_for_version(target: release.Target, version: Mapping[str, str], token: 
     raise GuardError(f"{target.name} does not serve {version['sha'][:12]} build {version['build'][:12]}: {detail}")
 
 
-def get_file(target: release.Target, path: str, token: release.AccessToken, fetch: release.Fetch,
-             redirects: int = MAX_REDIRECTS) -> tuple[int, bytes, str]:
+def get_file(target: release.Target, path: str, token: Token, fetch: release.Fetch,
+             redirects: int = MAX_REDIRECTS, query: str = "") -> tuple[int, bytes, str]:
     """(status, body, final path). Follows only redirects that stay on the target's own host.
 
-    Pages answers /a/index.html and /a.html with a redirect to /a/ and /a. The
-    service token is sent by release.site_get alone, which builds every URL
-    from the target's host; a redirect to any other host ends the request.
+    Pages answers /a/index.html, /a.html and /a (of a/index.html) with a
+    redirect to /a/, /a and /a/. Every request is built by site_get from the
+    target's host and the query asked for, so a redirect to another host (a
+    login page included) or to another query ends the request as a failure.
     """
     for _ in range(redirects + 1):
-        status, location, body = release.site_get(target, path, token, fetch)
-        if status not in (301, 302, 303, 307, 308):
+        status, location, body = site_get(target, path, token, fetch, query)
+        if status not in REDIRECTS:
             return status, body, path
+        if away := elsewhere(location, target.host):
+            return status, b"", f"{path} -> {away}"
         link = urllib.parse.urlsplit(location)
-        if link.netloc and (link.scheme != "https" or link.hostname != target.host or link.port):
-            return status, b"", f"{path} -> another host"
-        if link.query or not link.path.startswith("/"):
-            return status, b"", f"{path} -> {location[:80]}"
+        if link.query != query or not link.path.startswith("/"):
+            return status, b"", f"{path} -> another address on the site ({(link.path or '?')[:80]})"
         path = link.path
     return status, b"", f"{path} (too many redirects)"
 
 
-def check_file(target: release.Target, site: Path, rel: str, path: str, token: release.AccessToken,
-               fetch: release.Fetch, direct: bool = False) -> str:
-    """'' if the site serves exactly the built bytes of rel at path, else why not."""
+def check_file(target: release.Target, site: Path, rel: str, path: str, token: Token, fetch: release.Fetch,
+               direct: bool = False, query: str = "", final: str = "") -> str:
+    """'' if the site serves exactly the built bytes of rel at path, else why not.
+
+    final: the path the answer must come from after the redirects, if that matters.
+    """
     allowed = (200, 404) if rel == NOT_FOUND_PAGE else (200,)
     try:
-        status, body, final = get_file(target, path, token, fetch, redirects=0 if direct else MAX_REDIRECTS)
+        status, body, reached = get_file(target, path, token, fetch, 0 if direct else MAX_REDIRECTS, query)
     except (urllib.error.URLError, OSError) as error:
         return f"request failed: {type(error).__name__}"
     if status not in allowed:
-        return f"HTTP {status} at {final}"
+        return f"HTTP {status} at {reached}"
+    if final and reached != final:
+        return f"answered at {reached}, not at {final}"
     if hashlib.sha256(body).digest() != hashlib.sha256((site / rel).read_bytes()).digest():
-        return f"content at {final} differs from the built file"
+        return f"content at {reached} differs from the built file"
     return ""
 
 
+def route_names() -> list[str]:
+    return [path + (f"?{query}" if query else "") for path, query in ROUTES]
+
+
 def verify_served(target: release.Target, site: Path, files: list[str], version: Mapping[str, str],
-                  token: release.AccessToken, fetch: release.Fetch = release.http_get,
+                  token: Token, fetch: release.Fetch = release.http_get,
                   sleep: release.Sleep = time.sleep, attempts: int = 3, delay: float = 5.0) -> list[dict]:
-    """Failures ([] if none): the two pages and every built file, byte for byte.
+    """Failures ([] if none): the pages, every built file and the shared addresses, byte for byte.
 
     The served version must be this build before and after the comparison, so
-    the result cannot describe a mixture of two deployments.
+    the result cannot describe a mixture of two deployments. The shared
+    addresses (ROUTES) must give the built /dashboard/ page itself: a 404
+    page, the recorded demo, a login page or another host all fail.
     """
     wait_for_version(target, version, token, fetch, sleep)
-    wanted = [(path, rel, True) for path, rel in PAGES.items()] + [("/" + rel, rel, False) for rel in files]
+    live = PAGES[LIVE_PAGE]
+    # (name in the report, built file, path, how it is requested)
+    wanted: list[tuple[str, str, str, dict]] = [(path, rel, path, {"direct": True}) for path, rel in PAGES.items()]
+    wanted += [("/" + rel, rel, "/" + rel, {}) for rel in files]
+    wanted += [(name, live, path, {"query": query, "final": LIVE_PAGE})
+               for name, (path, query) in zip(route_names(), ROUTES)]
     failures = []
-    for path, rel, direct in wanted:
+    for name, rel, path, options in wanted:
         detail = "no attempt made"
         for attempt in range(attempts):
             if attempt:
                 sleep(delay)
-            detail = check_file(target, site, rel, path, token, fetch, direct)
+            detail = check_file(target, site, rel, path, token, fetch, **options)
             if not detail:
                 break
         if detail:
-            failures.append({"path": path, "file": rel, "detail": detail})
+            failures.append({"path": name, "file": rel, "detail": detail})
     served, detail = served_version(target, token, fetch)
     if served != version:
         failures.append({"path": "/" + VERSION_FILE, "file": VERSION_FILE,
@@ -467,16 +781,51 @@ def verify_served(target: release.Target, site: Path, files: list[str], version:
 # ---------------------------------------------------------------- deploying
 
 
-def authorize_production(verdict: Any, sha: str, digest: str, build: str, files: int, dev_url: str) -> None:
-    """Production is only reachable with dev's verdict for exactly these bytes."""
+def probe_public(url: str, team: str, attempts: int = 1, delay: float = 5.0,
+                 fetch: release.Fetch = release.http_get, sleep: release.Sleep = time.sleep) -> None:
+    """A public Environment answers a visitor itself: no login and no other host. Sends no credential."""
+    host = release.site_host(url)
+    detail = "no attempt made"
+    for attempt in range(attempts):
+        if attempt:
+            sleep(delay)
+        try:
+            status, location, _ = fetch(f"https://{host}/")
+        except (urllib.error.URLError, OSError) as error:
+            detail = f"request failed: {type(error).__name__}"
+            continue
+        if status in REDIRECTS:
+            away = elsewhere(location, host, team) or "another address"
+            raise GuardError(f"{url} sends visitors to {away}. The public portal must open without login "
+                             "on its own host; nothing is deployed until it does.")
+        if status < 500:
+            return
+        detail = f"HTTP {status}"
+    raise GuardError(f"could not reach {url}: {detail}")
+
+
+def probe_exposure(name: str, url: str, team: str, **how: Any) -> None:
+    """Before and after an upload: a public Environment is public, every other one is behind Access."""
+    if name in PUBLIC:
+        probe_public(url, team, **how)
+    else:
+        release.probe_protected(url, team, **how)
+
+
+def authorize_production(verdict: Any, sha: str, digest: str, build: str, files: int, dev_url: str,
+                         source: str) -> None:
+    """Production is only reachable with dev's verdict for exactly these bytes and their real data."""
     if not isinstance(verdict, Mapping) or verdict.get("version") != 1 or verdict.get("environment") != DEV:
         raise GuardError(f"production needs the verdict of the {DEV} verification")
     if verdict.get("verified") is not True or verdict.get("failures") != []:
         raise GuardError(f"the {DEV} verification did not succeed")
     if (verdict.get("sha"), verdict.get("digest"), verdict.get("build")) != (sha, digest, build):
         raise GuardError("the verdict is for a different commit or artifact")
-    if verdict.get("files") != files or verdict.get("pages") != sorted(PAGES):
-        raise GuardError("the verdict does not cover every page and file of the artifact")
+    if (verdict.get("files"), verdict.get("pages"), verdict.get("routes")) != (files, sorted(PAGES), route_names()):
+        raise GuardError("the verdict does not cover every page, file and shared address of the artifact")
+    data = verdict.get("data")
+    if not isinstance(data, Mapping) or data.get("source") != source or not data.get("requests"):
+        raise GuardError(f"the verdict does not show that the real data of the monitor was read on {DEV}")
     if not dev_url or verdict.get("url") != dev_url:
         raise GuardError(f"the verdict was not produced on the {DEV} environment")
 
@@ -500,22 +849,25 @@ def deploy(env: Mapping[str, str], name: str, site: Path, sha: str, digest: str,
     target = load_target(env, name, peer_url)
     token = access_token(env, name)
     build, files = read_site(site, sha, digest)
+    if not_live(site, files):
+        raise GuardError(f"{LIVE_PAGE} of the artifact is not the factory monitor with real data")
     if name == PRODUCTION:
-        authorize_production(verdict, sha, digest, build, len(files), peer_url)
+        authorize_production(verdict, sha, digest, build, len(files), peer_url, data_source(site)[1])
+    data = check_data(site, env.get("REPO", ""), fetch, sleep)
     team = env["CF_ACCESS_TEAM_DOMAIN"]
     version = {"sha": sha, "build": build}
-    release.probe_protected(target.url, team, attempts=3, fetch=fetch, sleep=sleep)
+    probe_exposure(name, target.url, team, attempts=3, fetch=fetch, sleep=sleep)
 
     result: dict[str, Any] = {"version": 1, "environment": name, "project": target.project, "url": target.url,
-                              "sha": sha, "digest": digest, "build": build, "files": len(files),
-                              "pages": sorted(PAGES), "uploaded": False, "deployment_url": "",
-                              "verified": False, "failures": []}
+                              "public": name in PUBLIC, "sha": sha, "digest": digest, "build": build,
+                              "files": len(files), "pages": sorted(PAGES), "routes": route_names(), "data": data,
+                              "uploaded": False, "deployment_url": "", "verified": False, "failures": []}
     served, _ = served_version(target, token, fetch)
     if served != version:
         log = wrangler(target, site, sha, env)
         result.update(uploaded=True, deployment_url=release.deployment_url(log, target.url))
-        release.probe_protected(target.url, team, attempts=6, delay=10, fetch=fetch, sleep=sleep)
-        release.probe_protected(result["deployment_url"], team, attempts=6, delay=10, fetch=fetch, sleep=sleep)
+        for url in (target.url, result["deployment_url"]):
+            probe_exposure(name, url, team, attempts=6, delay=10, fetch=fetch, sleep=sleep)
     try:
         result["failures"] = verify_served(target, site, files, version, token, fetch, sleep)
     except GuardError as error:
@@ -549,9 +901,17 @@ def cmd_settings(args: argparse.Namespace) -> None:
 
 
 def cmd_build(args: argparse.Namespace) -> None:
-    info = build_site(Path.cwd(), Path(args.out), args.sha)
+    try:
+        info = build_site(Path.cwd(), Path(args.out), args.sha)
+    except NotReady as error:
+        # No `current` output: every later job is skipped and nothing reaches Cloudflare.
+        mode, reasons = idle(args.event, [str(error)])
+        release.emit_output(state=mode)
+        report_idle("build", mode, reasons)
+        return
     current = (args.production_sha, args.production_build) == (info["sha"], info["build"])
-    release.emit_output(digest=info["digest"], build=info["build"], current="true" if current else "false")
+    release.emit_output(state="built", digest=info["digest"], build=info["build"],
+                        current="true" if current else "false")
     release.summarize(
         f"### Factory portal built from `{args.sha}`\n\n{info['files']} files, build `{info['build']}`, "
         f"artifact `{info['digest']}`."
@@ -576,10 +936,14 @@ def cmd_deploy(args: argparse.Namespace) -> None:
         f"| Commit | `{result['sha']}` |\n"
         f"| Build / artifact | `{result['build']}` / `{result['digest']}` |\n"
         f"| Pages project | `{result['project']}` |\n"
-        f"| Form (team login required) | {result['url']}/ |\n"
-        f"| Monitoring | {result['url']}/dashboard/ |\n"
+        f"| Form ({'public' if result['public'] else 'team login required'}) | {result['url']}/ |\n"
+        f"| Factory monitor with real data | {result['url']}{LIVE_PAGE} |\n"
+        f"| Real data read before the upload | {result['data']['requests']} requests listed, "
+        f"#{result['data']['issue']} loaded from {result['data']['source']} |\n"
+        f"| Recorded demo | {result['url']}{DEMO_PAGE} |\n"
         f"| Upload | {result['deployment_url'] or 'not needed: this build was already served'} |\n"
-        f"| Compared with the built bytes | {len(PAGES)} pages, {result['files']} files |"
+        f"| Compared with the built bytes | {len(PAGES)} pages, {result['files']} files, "
+        f"{len(ROUTES)} shared addresses ({', '.join(result['routes'])}) |"
         + (f"\n\n| Path | Problem |\n|---|---|\n{rows}" if rows else ""))
     if not result["verified"]:
         raise GuardError(f"{args.env} does not serve the built portal: "
@@ -606,6 +970,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", required=True)
     p.add_argument("--production-sha", default="")
     p.add_argument("--production-build", default="")
+    p.add_argument("--event", default="workflow_dispatch", help="automatic events wait instead of failing")
     p.set_defaults(func=cmd_build)
 
     p = sub.add_parser("deploy")
