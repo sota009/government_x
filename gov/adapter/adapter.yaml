@@ -1,0 +1,40 @@
+# Default mapping: today's generated-app layout (gov-manifest at root, logs/*.jsonl).
+# Override per core pipeline; see README.md.
+
+manifest:
+  # Direct file at app root
+  path: gov-manifest.json
+  # Alternatively, load from a wrapper file:
+  # path: artifacts/build.json
+  # json_pointer: deployment.gov_manifest
+
+logs:
+  dir: logs
+  sources:
+    - glob: "logs/*.jsonl"
+      format: jsonl
+  # Map foreign event field names to canonical gate event fields (dotted paths supported).
+  field_map: {}
+  value_aliases: {}
+
+accountability:
+  dir: accountability
+
+pii_scan:
+  # Extra dirs/globs merged into G1 scan (in addition to normalized target root).
+  extra_globs: []
+
+preserve_globs:
+  - "determine.py"
+  - "consent.json"
+  - "requested_fields.json"
+  - "fetch_request.json"
+  - "actions.jsonl"
+  - "ops.jsonl"
+  - "*.jsonl"
+  - "*.log"
+  - "gov/**"
+  - "accountability/**"
+
+profile:
+  path: gov/profile/gov_baseline.yaml

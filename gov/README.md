@@ -26,18 +26,32 @@ See **`FACTORY_VS_APP.md`** for a responsibility matrix (data store, provenance,
 | `rules/`, `programs/` | Domain rule YAML + program fixtures |
 | `fixtures/` | Shared SNAP-style dev/hidden fixtures |
 | `gates/` | `python3 -m gate <G*> --target <dir>` and `run_all.py` runner |
+| `adapter/` | Core-agnostic `inject` / `check` / `normalize` CLI + `adapter.yaml` mapping |
 | `tasks/` | Seeded failure briefs (F1–F5) for demo |
 | `demo/` | Pitch assets, sample gate JSONL, dashboard |
 
-## How the factory core plugs in
+## Connecting to a core (any pipeline)
+
+Three stable integration points live in `gov/adapter/` — no dependency on how the factory core lays out logs or manifests:
+
+| Point | Command / module | Role |
+| --- | --- | --- |
+| **inject** | `python3 -m gov.adapter inject --stage plan\|build\|review\|repair` | Prepend gov instructions + profile `factory_instruction` lines for that stage. |
+| **check** | `python3 -m gov.adapter check --target <dir> [--config adapter.yaml]` | Map core artifacts → canonical view, run gates, emit JSONL / SARIF / markdown (for repair loops). Exit `0` / `1` / `2`. |
+| **events** | `gov/adapter/events.py` | Emit canonical `gate_result` (and accountability) JSONL to stdout, file, or webhook for dashboards. |
+
+See `gov/adapter/README.md` and `gov/adapter/examples/core_hook.py`. Mapping defaults match today’s layout; override `adapter.yaml` for foreign shapes (see `gov/adapter/testdata/`).
+
+## How the factory core plugs in (classic layout)
 
 1. **Detect gov request** — path under `gov/requests/` or tag `kind: gov`.
-2. **Inject instructions** — append `gov/factory/instructions.md` and each `factory_instruction` from `gov/profile/gov_baseline.yaml` (filter by `gate` when running a single gate).
-3. **Require manifest** — generated repo root must contain `gov-manifest.json` conforming to `gov/contracts/gov-manifest.schema.json`.
+2. **Inject instructions** — `python3 -m gov.adapter inject --stage <stage>` or append `gov/factory/instructions.md` and profile lines manually.
+3. **Require manifest** — valid gov manifest (default path `gov-manifest.json`; configurable via adapter).
 4. **Verify** — from repo root:
 
    ```bash
-   python3 gov/gates/run_all.py --profile gov/profile/gov_baseline.yaml --target <generated_app_dir>
+   python3 -m gov.adapter check --target <generated_app_dir> --format jsonl
+   # or: python3 gov/gates/run_all.py --profile gov/profile/gov_baseline.yaml --target <dir>
    ```
 
    JSONL events: `{ "ts", "type": "gate_result", "gate", "status", "findings" }`  

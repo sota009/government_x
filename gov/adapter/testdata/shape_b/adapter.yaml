@@ -1,0 +1,12 @@
+manifest:
+  path: artifacts/build.json
+  json_pointer: deployment.gov_manifest
+logs:
+  sources:
+    - glob: "output/run/*.json"
+      format: json_array
+  field_map:
+    msgType: event
+    caseId: case_id
+    at: ts
+    outcome: detail

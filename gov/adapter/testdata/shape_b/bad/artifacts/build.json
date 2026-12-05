@@ -1,0 +1,15 @@
+{
+  "buildId": "core-run-002",
+  "deployment": {
+    "gov_manifest": {
+      "app_name": "shape-b-bad",
+      "programs": ["demo"],
+      "data_fields": [],
+      "consents": [],
+      "audit": {"events": [], "sink": "logs/", "excludes_pii": true},
+      "agent_interface": {"protocol": "mcp", "tools": []},
+      "accessibility": {"wcag": "2.1-AA"},
+      "notices": {"plain_language": true, "appeal_info": false}
+    }
+  }
+}
