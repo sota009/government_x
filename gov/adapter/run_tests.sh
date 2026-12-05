@@ -61,12 +61,74 @@ if ref_bad != expected_bad:
 print("PASS  all shapes share identical verdict vectors for good and bad")
 PY
 
-if python3 -m gov.adapter inject --stage build --format text | grep -q "gov-manifest.json"; then
-  echo "PASS  inject build mentions manifest"
+if python3 -m gov.adapter inject --stage spec --format text | grep -q "data_fields"; then
+  echo "PASS  inject spec requires manifest fields"
 else
-  echo "FAIL  inject build"
+  echo "FAIL  inject spec"
   failures=$((failures + 1))
 fi
+
+if python3 -m gov.adapter inject --stage build --format text | grep -q "DEVELOP"; then
+  echo "PASS  inject build alias → develop"
+else
+  echo "FAIL  inject build alias"
+  failures=$((failures + 1))
+fi
+
+python3 <<'PYURL' || failures=1
+import json, subprocess, sys, time
+from pathlib import Path
+
+sys.path.insert(0, str(Path("gov").resolve()))
+from adapter.check import check
+from adapter.promote import promote_check
+
+TD = Path("gov/adapter/testdata")
+PROFILE = TD / "profile_all_gates.yaml"
+
+srv = subprocess.Popen(
+    [sys.executable, str(TD / "fake_dev_server.py"), "--port", "0"],
+    stdout=subprocess.PIPE,
+    text=True,
+)
+line = srv.stdout.readline()
+info = json.loads(line)
+base = info["base_url"]
+
+def url_cfg(name: str):
+    return TD / name
+
+try:
+    for label, cfg_name, want in (
+        ("url good-a", "remote_good_a.yaml", 0),
+        ("url bad-a", "remote_bad_a.yaml", 1),
+        ("url good-b", "remote_good_b.yaml", 0),
+        ("url bad-b", "remote_bad_b.yaml", 1),
+    ):
+        out = check(url=base, config_path=url_cfg(cfg_name), profile_path=PROFILE, output_format="json")
+        code = out.get("exit_code", 2)
+        if code != want:
+            print(f"FAIL  check --url {label} exit={code} want {want}")
+            raise SystemExit(1)
+        print(f"PASS  check --url {label} (exit={code})")
+
+    for label, cfg_name, want in (
+        ("promote good-a", "remote_good_a.yaml", 0),
+        ("promote bad-a", "remote_bad_a.yaml", 1),
+    ):
+        out = promote_check(url=base, app_id="demo", version="sha-test", config_path=url_cfg(cfg_name), profile_path=PROFILE, sink=None)
+        code = out.get("exit_code", 2)
+        dec = out.get("decision", {}).get("decision")
+        if code != want or (want == 0 and dec != "promote") or (want == 1 and dec != "block"):
+            print(f"FAIL  promote-check {label} exit={code} decision={dec}")
+            raise SystemExit(1)
+        print(f"PASS  promote-check {label} (decision={dec})")
+finally:
+    srv.terminate()
+    srv.wait(timeout=5)
+
+print("PASS  fake dev server url + promote-check")
+PYURL
 
 echo
 if [[ $failures == 0 ]]; then

@@ -38,3 +38,19 @@ preserve_globs:
 
 profile:
   path: gov/profile/gov_baseline.yaml
+
+remote:
+  # Dev deployment fetch (--url); auth from env only, never hard-code secrets.
+  auth_header_env: GOV_DEV_AUTH
+  manifest_path: /.well-known/gov-manifest.json
+  manifest_json_pointer: null
+  logs_url: /api/audit/events.jsonl
+  telemetry_url: null
+  accountability_index_url: null
+  local_export_dir: null
+  require_fetch_ok: true
+  pii_sample_paths:
+    - /api/status
+  agent_tools_url: /.well-known/agent-tools.json
+  agent_submit_probe_url: /api/agent/submit
+  static_files: {}

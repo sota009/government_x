@@ -1,0 +1,19 @@
+remote:
+  base_path: dev/bad-b
+  manifest_path: /api/build.json
+  manifest_json_pointer: deployment.gov_manifest
+  logs_url: null
+  telemetry_url: /api/telemetry.json
+  local_export_dir: gov/adapter/testdata/shape_b/bad
+  require_fetch_ok: true
+  pii_sample_paths:
+    - /api/status
+  agent_tools_url: /.well-known/agent-tools.json
+  agent_submit_probe_url: /api/agent/submit
+logs:
+  field_map:
+    msgType: event
+    caseId: case_id
+    at: ts
+    consentRef: consent_id
+    invocationId: call_id

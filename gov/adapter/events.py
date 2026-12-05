@@ -13,6 +13,7 @@ EventType = Literal[
     "incident_opened",
     "incident_status",
     "report_published",
+    "promotion_decision",
 ]
 
 

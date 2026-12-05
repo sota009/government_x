@@ -2,5 +2,6 @@
 
 from .check import check
 from .inject import inject
+from .promote import promote_check
 
-__all__ = ["inject", "check"]
+__all__ = ["inject", "check", "promote_check"]

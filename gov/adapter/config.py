@@ -36,6 +36,13 @@ def load_config(path: Path | None) -> dict[str, Any]:
     return _deep_merge(defaults, user)
 
 
+_LOCAL_IDENTITY_KEYS = ("manifest", "logs", "accountability", "pii_scan", "preserve_globs")
+
+
 def config_is_identity(cfg: dict[str, Any]) -> bool:
-    """True when config matches bundled defaults (no remapping)."""
-    return cfg == load_defaults()
+    """True when local disk mapping matches bundled defaults (remote section ignored)."""
+    defaults = load_defaults()
+    for key in _LOCAL_IDENTITY_KEYS:
+        if cfg.get(key) != defaults.get(key):
+            return False
+    return True

@@ -1,25 +1,30 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
 from .check import check
 from .inject import inject
-from .normalize import build_view, materialize
+from .normalize import materialize
+from .promote import promote_check
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="gov.adapter", description="Gov pack adapter CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
+    stage_choices = ["spec", "develop", "review", "plan", "build", "repair"]
     pin = sub.add_parser("inject", help="Instructions/contracts for a pipeline stage")
-    pin.add_argument("--stage", required=True, choices=["plan", "build", "review", "repair"])
+    pin.add_argument("--stage", required=True, choices=stage_choices)
     pin.add_argument("--format", choices=["text", "json"], default="text")
     pin.add_argument("--profile", type=Path, help="gov profile YAML")
 
-    pch = sub.add_parser("check", help="Normalize target and run gates")
-    pch.add_argument("--target", required=True, type=Path)
+    pch = sub.add_parser("check", help="Normalize target or dev URL and run gates")
+    tgt = pch.add_mutually_exclusive_group(required=True)
+    tgt.add_argument("--target", type=Path, help="local app directory")
+    tgt.add_argument("--url", help="deployed dev environment base URL")
     pch.add_argument("--config", type=Path, help="adapter.yaml mapping")
     pch.add_argument("--profile", type=Path, help="gov profile YAML")
     pch.add_argument("--format", choices=["json", "jsonl", "junit", "sarif", "markdown"], default="jsonl")
@@ -31,6 +36,16 @@ def main(argv=None) -> int:
     pnorm.add_argument("--config", type=Path)
     pnorm.add_argument("--out", type=Path, required=True, help="output directory")
 
+    ppro = sub.add_parser("promote-check", help="Dev promotion gate (check + promote|block decision)")
+    ppro.add_argument("--url", required=True, help="deployed dev environment base URL")
+    ppro.add_argument("--app", required=True, help="application id")
+    ppro.add_argument("--version", required=True, help="build version / git sha")
+    ppro.add_argument("--config", type=Path, help="adapter.yaml with remote section")
+    ppro.add_argument("--profile", type=Path, help="gov profile YAML")
+    ppro.add_argument("--draft-out", type=Path, help="accountability draft path on block")
+    ppro.add_argument("--events-jsonl", type=Path)
+    ppro.add_argument("--webhook")
+
     args = parser.parse_args(argv)
 
     if args.cmd == "inject":
@@ -40,8 +55,6 @@ def main(argv=None) -> int:
             print(str(e), file=sys.stderr)
             return 2
         if args.format == "json":
-            import json
-
             print(json.dumps(payload, indent=2))
         else:
             print(payload.get("output") or payload.get("text", ""))
@@ -56,8 +69,6 @@ def main(argv=None) -> int:
         if view.errors:
             print("; ".join(view.errors), file=sys.stderr)
             return 2
-        import json
-
         meta = args.out / "canonical-view.json"
         meta.write_text(json.dumps(view.to_dict(), indent=2) + "\n", encoding="utf-8")
         print(f"canonical root: {dest}")
@@ -75,7 +86,8 @@ def main(argv=None) -> int:
                 webhook_url=args.webhook,
             )
         out = check(
-            args.target,
+            target=str(args.target) if args.target else None,
+            url=args.url,
             config_path=args.config,
             profile_path=args.profile,
             output_format=args.format,
@@ -86,6 +98,26 @@ def main(argv=None) -> int:
         formatted = out.get("formatted", "")
         if formatted:
             print(formatted, end="" if formatted.endswith("\n") else "\n")
+        return int(out.get("exit_code", 1))
+
+    if args.cmd == "promote-check":
+        from .events import EventSink
+
+        sink = EventSink(
+            stream=sys.stdout,
+            jsonl_path=args.events_jsonl,
+            webhook_url=args.webhook,
+        )
+        out = promote_check(
+            args.url,
+            args.app,
+            args.version,
+            config_path=args.config,
+            profile_path=args.profile,
+            draft_path=args.draft_out,
+            sink=sink,
+        )
+        print(json.dumps(out["decision"], indent=2))
         return int(out.get("exit_code", 1))
 
     return 2
