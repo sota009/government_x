@@ -47,7 +47,7 @@ DEVELOP_BLOCK = """
 - Never log PII or raw income (G1). Structured audit for fetch/determination/agent calls (G4).
 - MCP write tools require human confirmation in code and in logs (G8).
 - On policy/gate incidents, write **accountability/** records per contract schema.
-- Before promotion to production, the dev environment MUST pass `python3 -m gov.adapter promote-check --url <dev>`.
+- Commit to the **dev git branch**; before merging to production, CI MUST pass `python3 -m gov.adapter promote-check --repo <path> --ref <dev-branch> --base <prod-branch>`.
 """.strip()
 
 REVIEW_CHECKLIST = """

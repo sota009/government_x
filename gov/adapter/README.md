@@ -2,65 +2,56 @@
 
 Stable glue between **any** factory core pipeline and the gov pack (instructions, contracts, gates). Stdlib + PyYAML only.
 
-Aligns with a **SPEC → DEVELOP → REVIEW** core and **dev → production** promotion.
+Aligns with a **SPEC → DEVELOP → REVIEW** core. Generated apps land on a **dev git branch**; what passes app-level gates may be **promoted (merged)** into the production branch.
 
 ## CLI
 
 From repository root:
 
 ```bash
-# Pipeline prompts (aliases: plan→spec, build→develop, repair→develop+repair framing)
+# Pipeline prompts (aliases: plan→spec, build/repair→develop)
 python3 -m gov.adapter inject --stage spec|develop|review [--format text|json]
 
 # Local checkout
-python3 -m gov.adapter check --target <app_dir> [--config adapter.yaml] [--format json|jsonl|junit|sarif|markdown]
+python3 -m gov.adapter check --target <app_dir> [--config adapter.yaml]
 
-# Deployed dev environment (fetches manifest/logs per adapter.yaml remote section)
-export GOV_DEV_AUTH="Bearer …"   # optional; name configured by auth_header_env
-python3 -m gov.adapter check --url <dev-base-url> [--config adapter.yaml]
+# Optional deployed URL (secondary)
+python3 -m gov.adapter check --url <base-url> [--config adapter.yaml]
 
-# Promotion gate before production
-python3 -m gov.adapter promote-check --url <dev> --app <id> --version <sha> [--config adapter.yaml]
+# Promotion gate — primary: git dev ref before merge to prod
+python3 -m gov.adapter promote-check \
+  --repo <path> --ref <dev-branch-or-sha> \
+  [--base <prod-branch>] [--app-dir <subdir>] \
+  [--config adapter.yaml] [--sarif-out gate.sarif]
+
+# Secondary: --target or --url instead of --repo+--ref
 ```
 
 Exit codes: `check` / `promote-check` use `0` pass/promote, `1` fail/block, `2` config error.
 
-`promote-check` prints decision JSON: `{decision, failed_gates, findings, evidence_links, …}`. On **block**, writes an accountability draft (`status: detected`, `trigger.source: gate_failure`) and emits `promotion_decision` + `incident_opened` events.
+`promote-check` prints decision JSON: `{decision, failed_gates, findings, evidence: {commit_sha, paths, diff_files, …}}`. Uses **`git archive`** into a temp dir (caller working tree untouched). On **block**, writes an accountability draft (`status: detected`, `trigger.source: gate_failure`).
+
+Auth for optional `--url` checks: set env var named in `adapter.yaml` → `remote.auth_header_env` (never secrets in YAML).
 
 ## Python API
 
 ```python
-from gov.adapter import inject, check, promote_check
+from gov.adapter import inject, promote_check
 
 spec = inject("spec")["text"]
-report = check(url="https://dev.example.gov/myapp/", config_path=Path("adapter.yaml"))
-decision = promote_check(url="https://dev…", app_id="benefits", version=sha)
+out = promote_check(repo=".", ref="dev", base="main", app_dir="apps/generated")
 ```
+
+## CI
+
+Reusable workflow: `gov/adapter/ci/github-actions/gov-promotion-gate.yml`  
+Caller example: `gov/adapter/ci/github-actions/caller-example.yml`
+
+Runs `promote-check` on PRs into production and pushes to the dev branch; fails the job on block; uploads decision JSON, accountability draft, and optional SARIF; writes markdown findings to the job summary.
 
 ## Mapping (`adapter.yaml`)
 
-- **Disk defaults:** `gov-manifest.json`, `logs/*.jsonl`, `accountability/`.
-- **Remote:** `remote.manifest_path` (default `/.well-known/gov-manifest.json`), `logs_url`, `telemetry_url`, `local_export_dir` (merge static gate inputs), `auth_header_env` (env var name only — never secrets in YAML).
-- **Live probes:** `pii_sample_paths` (G1), `agent_tools_url` + `agent_submit_probe_url` (G8).
-
-## Canonical events (`events.py`)
-
-| `type` | Purpose |
-| --- | --- |
-| `gate_result` | Per-gate pass/fail + findings |
-| `promotion_decision` | `promote` or `block` for an app version |
-| `incident_opened` | Accountability draft created on block |
-| `incident_status` / `report_published` | Lifecycle hooks for dashboards |
-
-Every event includes `ts` (RFC3339 UTC) and `type`.
-
-## Integration points
-
-1. **inject** — SPEC / DEVELOP / REVIEW prompts (manifest spec content, implementation rules, G1–G9 review checklist).
-2. **check** — local `--target` or remote `--url` → canonical view → gates G1–G9.
-3. **events** — JSONL to stdout / file / webhook for the factory dashboard.
-
-See `examples/core_hook.py`.
+Disk defaults plus optional `remote:` for `--url` checks. See `testdata/` for layout examples.
 
 ## Tests
 
@@ -68,4 +59,6 @@ See `examples/core_hook.py`.
 bash gov/adapter/run_tests.sh
 ```
 
-Includes a local fake dev HTTP server (`testdata/fake_dev_server.py`) for `--url` and `promote-check`.
+Includes shape parity, optional fake HTTP server, **temp git repo** promote/block, and workflow YAML validation.
+
+See `examples/core_hook.py`.

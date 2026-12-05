@@ -1,0 +1,117 @@
+# Reusable gov promotion gate — run promote-check on a git dev ref before merging to production.
+name: Gov promotion gate
+
+on:
+  workflow_call:
+    inputs:
+      dev_branch:
+        description: Development branch containing generated apps
+        type: string
+        default: dev
+      production_branch:
+        description: Production branch (merge target)
+        type: string
+        default: main
+      app_dir:
+        description: Subdirectory within the repo that holds the generated app
+        type: string
+        default: ""
+      gov_profile:
+        description: Path to gov profile YAML
+        type: string
+        default: gov/profile/gov_baseline.yaml
+      adapter_config:
+        description: Path to adapter.yaml (optional)
+        type: string
+        default: ""
+      app_id:
+        description: Application id for decision JSON
+        type: string
+        default: generated-app
+      upload_sarif:
+        description: Upload SARIF to GitHub code scanning
+        type: boolean
+        default: false
+
+jobs:
+  gov-gate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML
+        run: pip install pyyaml
+
+      - name: Resolve refs
+        id: refs
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "ref=${{ github.event.pull_request.head.sha }}" >> "$GITHUB_OUTPUT"
+            echo "base=${{ github.event.pull_request.base.ref }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=${{ github.sha }}" >> "$GITHUB_OUTPUT"
+            echo "base=${{ inputs.production_branch }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Gov promote-check
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARGS=(
+            python3 -m gov.adapter promote-check
+            --repo "${{ github.workspace }}"
+            --ref "${{ steps.refs.outputs.ref }}"
+            --base "${{ steps.refs.outputs.base }}"
+            --app "${{ inputs.app_id }}"
+            --profile "${{ inputs.gov_profile }}"
+            --draft-out promotion-block-draft.json
+            --sarif-out gov-gate.sarif
+          )
+          if [ -n "${{ inputs.app_dir }}" ]; then
+            ARGS+=(--app-dir "${{ inputs.app_dir }}")
+          fi
+          if [ -n "${{ inputs.adapter_config }}" ]; then
+            ARGS+=(--config "${{ inputs.adapter_config }}")
+          fi
+          set +e
+          "${ARGS[@]}" | tee promotion-decision.json
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          exit "$code"
+
+      - name: Job summary (markdown findings)
+        if: always()
+        run: |
+          if [ -f promotion-decision.json ]; then
+            python3 gov/adapter/ci/write_step_summary.py promotion-decision.json
+          fi
+
+      - name: Upload decision artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gov-promotion-gate
+          path: |
+            promotion-decision.json
+            promotion-block-draft.json
+            gov-gate.sarif
+
+      - name: Upload SARIF
+        if: inputs.upload_sarif && always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: gov-gate.sarif
+          category: gov-pack

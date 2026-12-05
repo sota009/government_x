@@ -116,7 +116,17 @@ try:
         ("promote good-a", "remote_good_a.yaml", 0),
         ("promote bad-a", "remote_bad_a.yaml", 1),
     ):
-        out = promote_check(url=base, app_id="demo", version="sha-test", config_path=url_cfg(cfg_name), profile_path=PROFILE, sink=None)
+        import tempfile
+        draft = Path(tempfile.mkdtemp()) / "draft.json"
+        out = promote_check(
+            url=base,
+            app_id="demo",
+            version="sha-test",
+            config_path=url_cfg(cfg_name),
+            profile_path=PROFILE,
+            sink=None,
+            draft_path=draft,
+        )
         code = out.get("exit_code", 2)
         dec = out.get("decision", {}).get("decision")
         if code != want or (want == 0 and dec != "promote") or (want == 1 and dec != "block"):
@@ -129,6 +139,107 @@ finally:
 
 print("PASS  fake dev server url + promote-check")
 PYURL
+
+python3 <<'PYGIT' || failures=1
+import shutil, subprocess, sys, tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path("gov").resolve()))
+from adapter.promote import promote_check
+
+ROOT = Path.cwd()
+TD = Path("gov/adapter/testdata")
+PROFILE = TD / "profile_all_gates.yaml"
+CFG = TD / "shape_a" / "adapter.yaml"
+
+head_before = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True)
+sentinel = ROOT / ".gov_adapter_wt_sentinel"
+sentinel.write_text("untouched\n")
+
+tmpdir = tempfile.mkdtemp(prefix="gov-git-promote-")
+repo = Path(tmpdir)
+
+
+def git(*args):
+    subprocess.check_call(["git", "-C", str(repo), *args], stdout=subprocess.DEVNULL)
+
+
+def branch_with(variant: str, name: str):
+    git("checkout", "main")
+    git("checkout", "-b", name)
+    dest = repo / "apps" / "demo"
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(TD / "shape_a" / variant, dest)
+    git("add", ".")
+    git("commit", "-m", f"add {variant} app")
+
+
+git("init")
+git("config", "user.email", "gov@test.local")
+git("config", "user.name", "Gov Test")
+(repo / "README.md").write_text("production placeholder\n")
+git("add", "README.md")
+git("commit", "-m", "main")
+git("branch", "-M", "main")
+branch_with("good", "dev-good")
+branch_with("bad", "dev-bad")
+
+ok = promote_check(
+    repo=repo,
+    ref="dev-good",
+    base="main",
+    app_dir="apps/demo",
+    app_id="demo",
+    config_path=CFG,
+    profile_path=PROFILE,
+    sink=None,
+)
+if ok.get("exit_code") != 0 or ok["decision"].get("decision") != "promote":
+    print("FAIL  git promote dev-good", ok)
+    raise SystemExit(1)
+print("PASS  git promote-check dev-good → promote")
+
+import tempfile as _tf
+
+draft_dir = Path(_tf.mkdtemp())
+bad = promote_check(
+    repo=repo,
+    ref="dev-bad",
+    base="main",
+    app_dir="apps/demo",
+    app_id="demo",
+    config_path=CFG,
+    profile_path=PROFILE,
+    sink=None,
+    draft_path=draft_dir / "draft.json",
+)
+if bad.get("exit_code") != 1 or bad["decision"].get("decision") != "block":
+    print("FAIL  git promote dev-bad", bad)
+    raise SystemExit(1)
+sha = bad["decision"].get("evidence", {}).get("commit_sha")
+if not sha:
+    print("FAIL  missing commit_sha evidence")
+    raise SystemExit(1)
+print(f"PASS  git promote-check dev-bad → block (sha={sha[:8]})")
+
+head_after = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True)
+if head_after != head_before:
+    print("FAIL  caller HEAD changed")
+    raise SystemExit(1)
+if sentinel.read_text() != "untouched\n":
+    print("FAIL  caller working tree sentinel mutated")
+    raise SystemExit(1)
+sentinel.unlink(missing_ok=True)
+print("PASS  caller git working tree untouched")
+
+shutil.rmtree(tmpdir, ignore_errors=True)
+PYGIT
+
+python3 -c "import yaml; yaml.safe_load(open('gov/adapter/ci/github-actions/gov-promotion-gate.yml')); yaml.safe_load(open('gov/adapter/ci/github-actions/caller-example.yml')); print('PASS  workflow YAML parses')" || failures=1
+if command -v actionlint >/dev/null 2>&1; then
+  actionlint gov/adapter/ci/github-actions/gov-promotion-gate.yml gov/adapter/ci/github-actions/caller-example.yml && echo "PASS  actionlint" || failures=1
+fi
 
 echo
 if [[ $failures == 0 ]]; then

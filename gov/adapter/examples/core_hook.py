@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Core pipeline: SPEC → DEVELOP → REVIEW on dev, then promote-check before production."""
+"""SPEC → DEVELOP → REVIEW on the dev branch, then promote-check before merge to prod."""
 from __future__ import annotations
 
 import json
@@ -7,9 +7,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-DEV_URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8765"
-APP_ID = "once-only-demo"
-VERSION = "deadbeef"
+REPO = Path(sys.argv[1]) if len(sys.argv) > 1 else Path.cwd()
+DEV_REF = sys.argv[2] if len(sys.argv) > 2 else "dev"
+PROD_BASE = sys.argv[3] if len(sys.argv) > 3 else "main"
+APP_DIR = "apps/generated"
 
 
 def inject(stage: str) -> str:
@@ -19,24 +20,6 @@ def inject(stage: str) -> str:
     )
 
 
-def check_dev() -> tuple[int, str]:
-    p = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "gov.adapter",
-            "check",
-            "--url",
-            DEV_URL,
-            "--format",
-            "markdown",
-        ],
-        capture_output=True,
-        text=True,
-    )
-    return p.returncode, p.stdout + p.stderr
-
-
 def promote() -> tuple[int, dict]:
     p = subprocess.run(
         [
@@ -44,18 +27,22 @@ def promote() -> tuple[int, dict]:
             "-m",
             "gov.adapter",
             "promote-check",
-            "--url",
-            DEV_URL,
+            "--repo",
+            str(REPO),
+            "--ref",
+            DEV_REF,
+            "--base",
+            PROD_BASE,
+            "--app-dir",
+            APP_DIR,
             "--app",
-            APP_ID,
-            "--version",
-            VERSION,
+            "generated-app",
         ],
         capture_output=True,
         text=True,
     )
     decision = {}
-    for line in p.stdout.splitlines():
+    for line in reversed(p.stdout.splitlines()):
         if line.strip().startswith("{"):
             decision = json.loads(line)
             break
@@ -64,12 +51,8 @@ def promote() -> tuple[int, dict]:
 
 for stage in ("spec", "develop", "review"):
     sys.stdout.write(inject(stage)[:240] + "…\n")
+    # Core commits factory output to DEV_REF after develop/review …
 
-code, _ = check_dev()
-if code != 0:
-    sys.stderr.write(inject("repair")[:240] + "…\n")
-    sys.exit(code)
-
-promo_code, decision = promote()
-print(json.dumps({"promote_exit": promo_code, "decision": decision.get("decision")}))
-sys.exit(promo_code)
+code, decision = promote()
+print(json.dumps({"promote_exit": code, "decision": decision.get("decision")}))
+sys.exit(code)

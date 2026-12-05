@@ -38,7 +38,7 @@ Three stable integration points live in `gov/adapter/` — no dependency on how 
 | --- | --- | --- |
 | **inject** | `python3 -m gov.adapter inject --stage spec\|develop\|review` (aliases: plan/build/repair) | SPEC manifest requirements, DEVELOP rules, REVIEW G1–G9 checklist. |
 | **check** | `python3 -m gov.adapter check --target <dir>` or `check --url <dev>` | Dev deployment or disk tree → gates. Markdown for repair loops. |
-| **promote-check** | `python3 -m gov.adapter promote-check --url <dev> --app <id> --version <sha>` | Promotion gate before production; accountability draft on block. |
+| **promote-check** | `python3 -m gov.adapter promote-check --repo <path> --ref <dev-branch> [--base main]` | Git dev branch → prod merge gate; optional `--url` / `--target`. |
 | **events** | `gov/adapter/events.py` | Emit canonical `gate_result` (and accountability) JSONL to stdout, file, or webhook for dashboards. |
 
 See `gov/adapter/README.md` and `gov/adapter/examples/core_hook.py`. Mapping defaults match today’s layout; override `adapter.yaml` for foreign shapes (see `gov/adapter/testdata/`).
