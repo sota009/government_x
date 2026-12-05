@@ -68,11 +68,20 @@ def form_request(issue, requesters):
     return form_candidate(issue, requesters) and is_form_body(issue.get("body"))
 
 
+def spec_digest(body):
+    """Fingerprint of a spec as the operator wrote it. Line endings, trailing blanks and ticked
+    completion boxes do not change it; any other edit does."""
+    lines = [re.sub(r"^(\s*[-*+] )\[[xX]\] ", r"\1[ ] ", line.rstrip()) for line in
+             (body or "").replace("\r\n", "\n").replace("\r", "\n").strip().split("\n")]
+    return digest("\n".join(lines))
+
+
 def accepted_request_id(issue, requesters):
     """The request id in the body of a form issue that now has the spec's shape, else None.
 
     The id is only a claim: a marker in the body is text anybody allowed to edit the issue can write.
-    The caller accepts it when the operator account recorded that same id on this issue (`accept_marker`)."""
+    The caller accepts it when the operator account recorded that same id together with the fingerprint
+    of this exact body (`accept_marker`), so a spec edited after it was accepted is not implemented."""
     body = issue.get("body") or ""
     if not form_candidate(issue, requesters) or is_form_body(body) or parse_fix_marker(body):
         return None
@@ -125,8 +134,9 @@ def park_comment(issue_number, body_digest, attempts):
     )
 
 
-def accept_marker(issue_number, request_id):
-    return f"<!-- factory-form-accepted issue={int(issue_number)} request={request_id} -->"
+def accept_marker(issue_number, request_id, spec):
+    """`spec` is `spec_digest` of the body the operator wrote for this request."""
+    return f"<!-- factory-form-accepted issue={int(issue_number)} request={request_id} spec={spec} -->"
 
 
 def has_marker(comments, login, marker):
@@ -134,14 +144,14 @@ def has_marker(comments, login, marker):
     return any(c.get("user") == login and (c.get("body") or "").split("\n", 1)[0].strip() == marker for c in comments)
 
 
-def accept_comment(issue_number, request_id, original):
+def accept_comment(issue_number, request_id, spec, original):
     """The record that the operator turned this form request into a spec, with the request as it was submitted.
 
     The request is quoted line by line with mentions and comment delimiters defused; it is shown, never read back."""
     quoted = "\n".join("> " + line.replace("@", "@\u200b").replace("<!--", "<\u200b!--").replace("-->", "--\u200b>")
                        for line in original.split("\n"))
     return (
-        f"{accept_marker(issue_number, request_id)}\n"
+        f"{accept_marker(issue_number, request_id, spec)}\n"
         "🤖 factory: この開発要求を受け付け、Issue の本文を「達成したいこと」「仕様・制約」「完了条件」に仕様化しました。"
         "このあと実装の PR をこの Issue に対して自動で作ります。承認や再入力は要りません。\n\n"
         "送信された要求（原文）:\n\n" + quoted + "\n"
