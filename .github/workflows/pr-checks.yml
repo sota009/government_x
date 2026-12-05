@@ -71,11 +71,28 @@ jobs:
           python-version: "3.x"
       - run: python3 -m ci.checks site
 
+  # When app/gov-manifest.json lists a government capability, the screen of exactly this commit is opened in the
+  # runner image's Chrome and operated once (runner/gov_output_ui.py). An app that lists none has nothing to
+  # operate and passes; a browser that is missing or cannot start fails the job. Generated JavaScript runs here:
+  # the job has no secret, no token in its environment and read-only permission.
+  ci-gov-ui:
+    name: ci-gov-ui
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+      - run: python3 -m runner.gov_output_ui --app app --required
+
   # The one check to look at: green only if every check above succeeded.
   factory-ci:
     name: factory-ci
     if: always()
-    needs: [ci-static, ci-unit, ci-e2e, ci-site]
+    needs: [ci-static, ci-unit, ci-e2e, ci-site, ci-gov-ui]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -89,7 +106,7 @@ jobs:
           bad = {name: job["result"] for name, job in needs.items() if job["result"] != "success"}
           for name, job in sorted(needs.items()):
               print(f"{name}: {job['result']}")
-          if bad or len(needs) != 4:
+          if bad or len(needs) != 5:
               print("::error::not all checks succeeded: " + json.dumps(bad, sort_keys=True))
               sys.exit(1)
           PY
