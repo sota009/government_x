@@ -202,7 +202,7 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
       <p class="meter-total"><span id="meterPct">0</span><span class="meter-unit">% passed</span></p>
       <div class="meter-bar" id="meterBar" aria-hidden="true"></div>
       <div class="meter-legend" id="meterLegend"></div>`;
-    const gates = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8"];
+    const gates = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"];
     const segEls = gates.map((g) => {
       const el = document.createElement("i");
       el.className = "meter-seg";
@@ -363,7 +363,7 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
         </button>
         <div class="cp-pal-box" id="cpPalBox">
           <label class="cp-pal-q"><span class="sr-only">Command</span>
-            <input id="cpPalInput" placeholder="Task, gate, or view" autocomplete="off" spellcheck="false">
+            <input id="cpPalInput" placeholder="Runs, gates, incidents…" autocomplete="off" spellcheck="false">
           </label>
           <ul class="cp-pal-res" id="cpPalRes"><span class="cp-pal-hl" id="cpPalHl"></span></ul>
         </div>
@@ -371,14 +371,13 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
     const CMDS = [
       ["Run: once-only benefits", "run-once-only", "1"],
       ["Run: certificate request", "run-certificate", "2"],
-      ["Run: accountability F6/F7", "run-accountability", "3"],
+      ["Run: FY2027 policy incident", "run-accountability", "3"],
       ["View: factory overview", "view-overview", "O"],
       ["View: compliance matrix", "view-compliance", "C"],
       ["View: citizen journey map", "view-journey", "J"],
       ["View: consent + MCP tools", "view-agent", "M"],
       ["View: gov-manifest.json", "view-manifest", "V"],
       ["View: audit evidence pack", "view-evidence", "E"],
-      ["View: accountability incidents", "view-accountability", "A"],
       ["View: task board", "view-tasks", "T"],
       ["View: agent logs", "view-logs", "L"],
       ["F1 seeded fail (G1)", "seed-f1_pii", "F1"],
@@ -388,8 +387,12 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
       ["F5 seeded fail (G8)", "seed-f5_agent", "F5"],
       ["Highlight G1 fail", "gate-G1", "P"],
       ["Highlight G8 MCP fail", "gate-G8", "M"],
+      ["Explain: FY2027 SNAP limits (F6)", "explain-f6", "6"],
+      ["Explain: leaky public export (F7)", "explain-f7", "7"],
     ];
-    const rows = CMDS.map(([name, id, key]) => {
+    const baseCmds = CMDS;
+    let extraCmds = [];
+    const rows = baseCmds.map(([name, id, key]) => {
       const li = document.createElement("li");
       li.dataset.cmd = id;
       li.innerHTML = `<span>${name}</span><kbd>${key}</kbd>`;
@@ -397,6 +400,17 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
     });
     const res = document.getElementById("cpPalRes");
     rows.forEach((r) => res.appendChild(r.li));
+
+    function mergeExtras() {
+      extraCmds.forEach(([name, id, key]) => {
+        if (rows.some((r) => r.id === id)) return;
+        const li = document.createElement("li");
+        li.dataset.cmd = id;
+        li.innerHTML = `<span>${name}</span>${key ? `<kbd>${key}</kbd>` : ""}`;
+        res.appendChild(li);
+        rows.push({ li, name, id, y: api.S(0, 300, 26), o: api.S(1, 300, 28), shown: true });
+      });
+    }
     const W = api.S(120, 300, 26),
       H = api.S(36, 280, 24),
       O = api.S(0, 300, 28),
@@ -498,6 +512,54 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
         document.getElementById("cpPalHl").style.transform = `translateY(${HY.x.toFixed(1)}px)`;
       },
     });
+    widgets._palette = {
+      open: () => setOpen(true),
+      close: () => setOpen(false),
+      setExtras(list) {
+        extraCmds = list || [];
+        mergeExtras();
+        layout();
+      },
+    };
+  };
+
+  widgets.initExplainDrawer = (root, hooks) => {
+    if (!root) return;
+    const slide = api.S(420, 380, 26);
+    const shade = api.S(0, 300, 28);
+    let open = false;
+    const setOpen = (on) => {
+      open = on;
+      slide.t = on ? 0 : 420;
+      shade.t = on ? 1 : 0;
+      root.setAttribute("aria-hidden", on ? "false" : "true");
+      document.body.classList.toggle("explain-open", on);
+      if (on && hooks?.onOpen) hooks.onOpen();
+      if (!on && hooks?.onClose) hooks.onClose();
+    };
+    root.querySelector(".explain-backdrop")?.addEventListener("click", () => setOpen(false));
+    root.querySelector("#explainClose")?.addEventListener("click", () => setOpen(false));
+    widgets._explain = {
+      open: () => {
+        setOpen(true);
+        if (widgets._island) widgets._island.set("run", "Explain panel open", "Reviewing what went wrong");
+      },
+      close: () => setOpen(false),
+      isOpen: () => open,
+    };
+    api.register({
+      frame(dt) {
+        step(slide, dt);
+        step(shade, dt);
+      },
+      render() {
+        root.style.transform = `translateX(${slide.x.toFixed(1)}px)`;
+        const bd = root.querySelector(".explain-backdrop");
+        if (bd) bd.style.opacity = shade.x.toFixed(2);
+      },
+    });
+    slide.x = slide.t = 420;
+    shade.x = shade.t = 0;
   };
 
   widgets.updateFromLog = (events, hooks) => {
@@ -512,7 +574,7 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
     const gateResults = events.filter((e) => e.event === "gate_result");
     const passes = gateResults.filter((e) => e.status === "pass").length;
     const pct = gateResults.length ? Math.round((passes / gateResults.length) * 100) : 0;
-    const sizes = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8"].map((g) => {
+    const sizes = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"].map((g) => {
       const latest = [...gateResults].reverse().find((e) => e.gate === g);
       if (!latest) return 0.15;
       return latest.status === "pass" ? 1 : latest.status === "fail" ? 0.45 : 0.2;
@@ -520,13 +582,13 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
     if (widgets._meter) widgets._meter.update(sizes, pct);
 
     let anyFail = false;
-    for (const g of ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8"]) {
+    for (const g of ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"]) {
       const byTask = new Map();
       gateResults.filter((e) => e.gate === g).forEach((e) => byTask.set(e.task_id, e));
       for (const e of byTask.values()) if (e.status === "fail") anyFail = true;
     }
     const allPass =
-      ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8"].every((g) => {
+      ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"].every((g) => {
         const rs = gateResults.filter((e) => e.gate === g);
         return rs.length && rs[rs.length - 1].status === "pass";
       }) && gateResults.length > 0;
@@ -548,6 +610,7 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
     widgets.initCommandPalette(document.getElementById(opts.commandPaletteId), {
       onCommand: opts.onCommand,
     });
+    widgets.initExplainDrawer(document.getElementById(opts.explainDrawerId), opts.explainHooks || {});
   };
 
   window.MotionDashboard = widgets;

@@ -189,27 +189,38 @@ button { font: inherit; cursor: pointer; color: inherit; }
 .cp-drop-zone { width: 100%; margin-top: 12px; padding: 12px; border: 1px dashed var(--hairline); border-radius: 8px; background: var(--raised); text-align: center; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
 
-.acc-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 16px; }
-@media (max-width: 900px) { .acc-layout { grid-template-columns: 1fr; } }
-.acc-list { list-style: none; margin: 0; padding: 0; }
-.acc-list li button {
-  width: 100%; text-align: left; padding: 10px; margin-bottom: 6px; border-radius: 8px;
-  border: 1px solid var(--hairline); background: var(--raised);
+.btn-explain {
+  margin-left: 6px; padding: 2px 8px; font-size: 11px; border-radius: 6px;
+  border: 1px solid var(--hairline); background: var(--card); color: var(--accent);
 }
-.acc-list li button.on { border-color: var(--accent); background: #dbeafe; }
-.acc-audience { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-.acc-audience button { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--hairline); background: var(--card); }
-.acc-audience button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
-.acc-stepper { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; }
-.acc-step { font-size: 11px; font-family: var(--mono); padding: 4px 8px; border-radius: 6px; background: var(--raised); color: var(--muted); }
-.acc-step.on { background: #dbeafe; color: var(--accent); }
-.acc-step.done { background: #dcfce7; color: var(--pass); }
-.acc-timeline { margin: 0; padding-left: 16px; font-size: 12px; }
-.acc-timeline li { margin-bottom: 8px; }
-.acc-blocked { padding: 12px; border-radius: 8px; background: #fee2e2; color: var(--fail); font-size: 13px; margin-bottom: 12px; }
-.acc-export button { margin-right: 8px; margin-bottom: 8px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--hairline); background: var(--card); }
-.acc-dl { display: grid; grid-template-columns: 140px 1fr; gap: 4px 12px; font-size: 12px; margin: 8px 0; }
-.acc-dl dt { color: var(--muted); }
+.btn-explain:hover { background: #dbeafe; }
+.gate-row { grid-template-columns: 28px 40px 1fr auto auto; }
+.explain-drawer-wrap {
+  position: fixed; inset: 0; z-index: 200; pointer-events: none;
+}
+body.explain-open .explain-drawer-wrap { pointer-events: auto; }
+.explain-backdrop { position: absolute; inset: 0; background: rgba(0,0,0,.35); opacity: 0; }
+.explain-panel {
+  position: absolute; right: 0; top: 0; bottom: 0; width: min(440px, 100vw);
+  background: var(--card); border-left: 1px solid var(--hairline); padding: 16px 18px 24px;
+  overflow: auto; box-shadow: -8px 0 24px rgba(0,0,0,.08);
+}
+.explain-panel header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 12px; }
+.explain-panel h3 { margin: 0; font-size: 16px; font-weight: 600; }
+.explain-audience { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.explain-audience button { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--hairline); background: var(--raised); font-size: 12px; }
+.explain-audience button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.explain-stepper { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+.explain-step { font-size: 11px; font-family: var(--mono); padding: 4px 8px; border-radius: 6px; background: var(--raised); color: var(--muted); }
+.explain-step.on { background: #dbeafe; color: var(--accent); }
+.explain-step.done { background: #dcfce7; color: var(--pass); }
+.explain-timeline { margin: 0; padding-left: 16px; font-size: 12px; }
+.explain-timeline li { margin-bottom: 8px; }
+.explain-blocked { padding: 12px; border-radius: 8px; background: #fee2e2; color: var(--fail); font-size: 13px; margin-bottom: 12px; }
+.explain-export button { margin: 0 8px 8px 0; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--hairline); background: var(--card); }
+.explain-dl { display: grid; grid-template-columns: 120px 1fr; gap: 4px 10px; font-size: 12px; margin: 8px 0; }
+.explain-dl dt { color: var(--muted); }
+.explain-evidence { font-size: 11px; font-family: var(--mono); background: var(--raised); padding: 8px; border-radius: 8px; max-height: 160px; overflow: auto; }
 </style>
 </head>
 <body>
@@ -227,7 +238,6 @@ button { font: inherit; cursor: pointer; color: inherit; }
       <button type="button" data-view="agent">Consent ledger &amp; MCP</button>
       <button type="button" data-view="manifest">gov-manifest.json</button>
       <button type="button" data-view="evidence">Audit evidence pack</button>
-      <button type="button" data-view="accountability">Accountability</button>
       <button type="button" data-view="tasks">Task board</button>
       <button type="button" data-view="logs">Agent logs</button>
     </nav>
@@ -260,16 +270,13 @@ button { font: inherit; cursor: pointer; color: inherit; }
         <div id="activityFeed"></div>
         <div class="grid-2" style="margin-top:16px">
           <div>
-            <h3>Gov gates (G1–G8)</h3>
+            <h3>Gov gates (G1–G9)</h3>
             <div id="gateList"></div>
             <div id="fileDrop" data-motion-component="file-drop"></div>
           </div>
           <div>
             <h3>Seeded failure repairs (F1–F5)</h3>
-            <p class="hint">F1 G1 · F2 G2 · F3 G6 · F4 G7 · F5 G8</p>
-            <div class="panel" style="background:var(--raised);margin:0">
-              <p style="margin:0;font-size:13px">Use <strong>Compliance matrix</strong> for legal citations; <strong>Citizen journey</strong> for F3/F4 reuse breaks; <strong>MCP panel</strong> for F5.</p>
-            </div>
+            <p class="hint">F1–F5 repair in the main run. F6–F7 policy and disclosure checks are in the FY2027 incident run. Click Explain on any failed gate.</p>
           </div>
         </div>
       </section>
@@ -278,7 +285,7 @@ button { font: inherit; cursor: pointer; color: inherit; }
         <h3>Compliance matrix · gov_baseline.yaml</h3>
         <p class="hint">Rows = GOV requirements; evidence links open regulations (synthetic demo).</p>
         <table class="matrix-table">
-          <thead><tr><th>ID</th><th>Requirement</th><th>Legal ref</th><th>Gate</th><th>Status</th><th>Evidence</th></tr></thead>
+          <thead><tr><th>ID</th><th>Requirement</th><th>Legal ref</th><th>Gate</th><th>Status</th><th>Evidence / Explain</th></tr></thead>
           <tbody id="matrixBody"></tbody>
         </table>
       </section>
@@ -308,23 +315,6 @@ button { font: inherit; cursor: pointer; color: inherit; }
         <pre id="evidencePreview"></pre>
       </section>
 
-      <section class="panel" data-view-panel="accountability" hidden id="view-accountability">
-        <h3>Vendor accountability incidents</h3>
-        <p class="hint">SYNTHETIC F6 FY2027 policy change (resolved) and F7 leaky public export (G9 blocked). Switch audience to see masking.</p>
-        <div class="acc-audience" id="accAudience" role="tablist" aria-label="Report audience">
-          <button type="button" data-audience="vendor_internal" class="on">Vendor internal</button>
-          <button type="button" data-audience="agency">Agency</button>
-          <button type="button" data-audience="public">Public</button>
-        </div>
-        <div class="acc-layout">
-          <div>
-            <h4 style="margin:0 0 8px;font-size:12px;color:var(--muted)">Incidents</h4>
-            <ul class="acc-list" id="accIncidentList"></ul>
-          </div>
-          <div id="accDetail"></div>
-        </div>
-      </section>
-
       <section class="panel" data-view-panel="tasks" hidden>
         <h3>Task board</h3>
         <div class="task-board">
@@ -348,6 +338,22 @@ button { font: inherit; cursor: pointer; color: inherit; }
       </section>
     </div>
   </main>
+</div>
+
+<div id="explainDrawer" class="explain-drawer-wrap" aria-hidden="true">
+  <div class="explain-backdrop" aria-hidden="true"></div>
+  <div class="explain-panel" role="dialog" aria-labelledby="explainTitle">
+    <header>
+      <h3 id="explainTitle">What happened</h3>
+      <button type="button" class="btn-explain" id="explainClose" style="margin:0">Close</button>
+    </header>
+    <div class="explain-audience" id="explainAudience" role="tablist" aria-label="Disclosure audience">
+      <button type="button" data-audience="vendor_internal" class="on">Vendor internal</button>
+      <button type="button" data-audience="agency">Agency</button>
+      <button type="button" data-audience="public">Public</button>
+    </div>
+    <div id="explainBody"></div>
+  </div>
 </div>
 
 <script src="./motion-widgets.js"></script>

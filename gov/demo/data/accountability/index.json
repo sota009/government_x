@@ -5,6 +5,8 @@
       "file": "inc_f6_resolved.json",
       "seed": "F6",
       "g9_public_ok": true,
+      "palette_label": "Explain FY2027 SNAP limits failure",
+      "keywords": ["FY2027", "limits", "SNAP", "policy", "G2", "why did run fail"],
       "published": {
         "public": "published/public_inc_f6_resolved.json",
         "agency": "published/agency_inc_f6_resolved.json"
@@ -15,7 +17,9 @@
       "file": "inc_f7_leaky.json",
       "seed": "F7",
       "g9_public_ok": false,
-      "public_blocked": true
+      "public_blocked": true,
+      "palette_label": "Explain leaky public export",
+      "keywords": ["leak", "G9", "public", "disclosure", "F7"]
     }
   ]
 }

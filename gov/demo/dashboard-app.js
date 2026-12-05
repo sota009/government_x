@@ -24,10 +24,21 @@ const RUNS = {
     blurb: "Swapped request · same gov pack",
   },
   run_accountability_incidents: {
-    label: "Accountability (F6/F7)",
+    label: "FY2027 policy incident",
     request: "gov/contracts/accountability-record.schema.json",
-    blurb: "SYNTHETIC vendor incident records · G9 disclosure",
+    blurb: "Synthetic F6 policy change and F7 disclosure check",
   },
+};
+const INCIDENT_BY_TASK = {
+  task_f6_policy: "inc_f6_resolved",
+  task_f7_leak: "inc_f7_leaky",
+};
+const SEED_EXPLAIN = {
+  task_f1_pii: { seed: "F1", gate: "G1", title: "PII surfaced in debug logs" },
+  task_f2_oracle: { seed: "F2", gate: "G2", title: "Eligibility oracle ignored household size" },
+  task_f3_reuse: { seed: "F3", gate: "G6", title: "Address reused without provenance" },
+  task_f4_purpose: { seed: "F4", gate: "G7", title: "SNAP fields crossed procedure consent" },
+  task_f5_agent: { seed: "F5", gate: "G8", title: "MCP submit tool skipped human confirmation" },
 };
 const FIELDS = ["ts", "run_id", "task_id", "event", "actor", "status", "detail", "attempt", "gate"];
 
@@ -42,8 +53,8 @@ let f5Violation = false;
 let accountabilityIndex = null;
 let accountabilityRecords = {};
 let accountabilityPublished = {};
-let activeIncidentId = null;
-let accountabilityAudience = "vendor_internal";
+let explainAudience = "vendor_internal";
+let explainCtx = null;
 const ACC_STATUS_ORDER = [
   "detected",
   "investigating",
@@ -165,6 +176,235 @@ function complianceStatus(events, gate) {
   return "pending";
 }
 
+function explainButton(ctx) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "btn-explain";
+  b.textContent = "Explain";
+  b.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    openExplain(ctx);
+  });
+  return b;
+}
+
+function incidentMeta(id) {
+  return accountabilityIndex?.incidents?.find((m) => m.id === id) || null;
+}
+
+function resolveIncidentId(ctx) {
+  if (ctx.incidentId) return ctx.incidentId;
+  if (ctx.taskId && INCIDENT_BY_TASK[ctx.taskId]) return INCIDENT_BY_TASK[ctx.taskId];
+  if (ctx.gate === "G2" && ctx.runId === "run_accountability_incidents") return "inc_f6_resolved";
+  if (ctx.gate === "G9") return "inc_f7_leaky";
+  for (const [task, inc] of Object.entries(INCIDENT_BY_TASK)) {
+    if (ctx.gate && allEvents.some((e) => e.task_id === task && e.gate === ctx.gate)) return inc;
+  }
+  return null;
+}
+
+function eventsForContext(ctx) {
+  const run = ctx.runId || activeRunId;
+  let evs = allEvents.filter((e) => e.run_id === run);
+  if (ctx.taskId) evs = evs.filter((e) => e.task_id === ctx.taskId);
+  else if (ctx.gate) evs = evs.filter((e) => e.gate === ctx.gate || (e.event === "gate_result" && e.gate === ctx.gate));
+  if (ctx.eventTs) {
+    const t = Date.parse(ctx.eventTs);
+    evs = evs.filter((e) => Math.abs(Date.parse(e.ts) - t) < 60000);
+  }
+  return evs.sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
+}
+
+function buildLogNarrative(ctx) {
+  const taskId = ctx.taskId || Object.keys(SEED_EXPLAIN).find((t) => {
+    const seed = SEED_EXPLAIN[t];
+    return ctx.gate && seed.gate === ctx.gate;
+  });
+  const seed = taskId ? SEED_EXPLAIN[taskId] : null;
+  const evs = taskId ? allEvents.filter((e) => e.task_id === taskId) : eventsForContext(ctx);
+  const fail = [...evs].reverse().find((e) => e.event === "gate_result" && e.status === "fail");
+  const pass = fail
+    ? evs.find((e) => e.event === "gate_result" && e.gate === fail.gate && e.status === "pass" && Date.parse(e.ts) > Date.parse(fail.ts))
+    : null;
+  const repairs = evs.filter((e) => String(e.actor).startsWith("repair:"));
+  const status = pass ? "resolved" : fail ? "fixing" : "monitoring";
+  const title = seed?.title || ctx.label || (fail ? `${fail.gate} gate failure` : "Factory run note");
+  const timeline = evs
+    .filter((e) => ["gate_result", "attempt_started", "attempt_finished", "incident_status"].includes(e.event))
+  .map((e) => ({
+      at: e.ts,
+      actor: { type: String(e.actor).startsWith("repair:") ? "agent" : e.actor.startsWith("vendor:") ? "vendor_staff" : "agent", id: e.actor },
+      action: e.detail,
+      evidence_ref: e.gate ? `log:gate:${e.gate}` : "log:event",
+    }));
+  return {
+    id: `log_${taskId || ctx.gate || "ctx"}`,
+    title,
+    status,
+    trigger: { type: seed ? "bug" : "policy_change", source: "factory monitor", effective_date: (fail || evs[0])?.ts?.slice(0, 10) || "", legal_ref: ctx.requirementId || "" },
+    impact: { programs: ["synthetic"], citizen_harm: fail ? "wrong_decision" : "none", affected_cases_count: 0 },
+    timeline: timeline.length ? timeline : [{ at: evs[0]?.ts || new Date().toISOString(), actor: { type: "agent", id: "factory" }, action: "No structured incident record for this slice.", evidence_ref: "log" }],
+    root_cause: fail?.detail || "See linked log lines.",
+    fix: { commit: repairs.length ? `repair_${taskId || "run"}` : "n/a", rules_changed: [], tests_added: [] },
+    verification: {
+      gates: fail ? [{ gate: fail.gate, status: pass ? "pass" : "fail" }] : [],
+      regression_cases_rerun: pass ? 1 : 0,
+      rerun_mismatches: 0,
+    },
+    remediation: { cases_to_reprocess: 0, notices_required: false, appeal_rights_notice: false },
+    improvement: pass ? `Gate ${fail?.gate} failed once, then passed after repair.` : "Open in Agent logs for raw events.",
+    classification: "vendor_internal",
+  };
+}
+
+function publicBlocked(record) {
+  if (explainAudience !== "public") return false;
+  const meta = incidentMeta(record?.id);
+  if (meta?.public_blocked || meta?.g9_public_ok === false) return true;
+  return record.g9_public_publish_blocked === true;
+}
+
+function formatLegalRef(ref) {
+  if (!ref) return "—";
+  if (typeof ref === "string") return ref;
+  if (typeof ref === "object") return ref.name || ref.url || "";
+  return String(ref);
+}
+
+async function maskedRecord(record) {
+  if (explainAudience === "vendor_internal") return record;
+  const key = `${record.id}:${explainAudience}`;
+  if (accountabilityPublished[key]) return accountabilityPublished[key];
+  if (window.AccountabilityRedact?.redactRecord) {
+    return window.AccountabilityRedact.redactRecord(record, explainAudience);
+  }
+  return record;
+}
+
+function exportExplain(kind, view) {
+  const base = `${view.id}_${explainAudience}`;
+  if (kind === "json") {
+    const blob = new Blob([JSON.stringify(view, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${base}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    return;
+  }
+  const html = `<!doctype html><html lang="en"><head><meta charset=utf-8><title>${view.title}</title>
+<style>body{font-family:system-ui,sans-serif;max-width:720px;margin:2rem auto;line-height:1.5}
+h1{font-size:1.25rem}.meta{color:#666;font-size:.85rem}pre{background:#f4f4f5;padding:12px;font-size:11px}</style></head><body>
+<h1>${view.title}</h1>
+<p class="meta">${view.id} · audience ${explainAudience} · synthetic demo data</p>
+<p><strong>Status:</strong> ${view.status}</p>
+<p><strong>Trigger:</strong> ${view.trigger?.type} · ${formatLegalRef(view.trigger?.legal_ref)}</p>
+<p><strong>Improvement:</strong> ${view.improvement || ""}</p>
+<pre>${JSON.stringify(view, null, 2)}</pre>
+</body></html>`;
+  const blob = new Blob([html], { type: "text/html" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${base}.html`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function actorLabel(actor) {
+  const t = actor?.type || "agent";
+  const labels = { agent: "Agent", vendor_staff: "Vendor", agency_staff: "Agency" };
+  return `${labels[t] || t} · ${actor?.id || ""}`;
+}
+
+async function renderExplainPanel() {
+  const body = document.getElementById("explainBody");
+  const titleEl = document.getElementById("explainTitle");
+  if (!body || !explainCtx) return;
+
+  const incId = resolveIncidentId(explainCtx);
+  let record = incId ? accountabilityRecords[incId] : null;
+  if (!record) record = buildLogNarrative(explainCtx);
+  titleEl.textContent = record.title || "What happened";
+
+  if (publicBlocked(record)) {
+    body.innerHTML = `<div class="explain-blocked" id="explainPublicBlocked">
+      <strong>Public export blocked.</strong> G9 has not cleared this incident. Use Vendor internal or Agency view, or fix the published draft.
+    </div>`;
+    return;
+  }
+
+  const view = await maskedRecord(record);
+  const stIdx = ACC_STATUS_ORDER.indexOf(record.status);
+  const stepper = ACC_STATUS_ORDER.map((s, i) => {
+    const cls = s === record.status ? "on" : i < stIdx ? "done" : "";
+    return `<span class="explain-step ${cls}">${s}</span>`;
+  }).join("");
+  const timeline = (view.timeline || [])
+    .map((t) => `<li><time class="mono">${t.at}</time> ${actorLabel(t.actor)}: ${t.action}</li>`)
+    .join("");
+  const gates = (view.verification?.gates || [])
+    .map((g) => `<span class="pill ${g.status === "pass" ? "pass" : "fail"}">${g.gate} ${g.status}</span>`)
+    .join(" ");
+  const logLines = eventsForContext(explainCtx).slice(-8).map((e) => `${e.ts} ${e.event} ${e.detail}`).join("\n");
+
+  body.innerHTML = `
+    <p class="mono hint">${view.id} · ${explainAudience.replace("_", " ")}</p>
+    <div class="explain-stepper">${stepper}</div>
+    <dl class="explain-dl">
+      <dt>What happened</dt><dd>${view.root_cause || record.detected?.signal || "—"}</dd>
+      <dt>Trigger</dt><dd>${view.trigger?.type || "—"} · ${formatLegalRef(view.trigger?.legal_ref)}</dd>
+      <dt>Impact</dt><dd>harm ${view.impact?.citizen_harm || "none"} · cases ${view.impact?.affected_cases_count ?? "—"}</dd>
+      <dt>Fix</dt><dd class="mono">${view.fix?.commit || "—"}</dd>
+    </dl>
+    <h4 style="font-size:12px;margin:14px 0 6px">Actions taken</h4>
+    <ol class="explain-timeline">${timeline}</ol>
+    <h4 style="font-size:12px;margin:14px 0 6px">Verification</h4>
+    <p>${gates || "—"} · regression ${view.verification?.regression_cases_rerun ?? 0}</p>
+    <h4 style="font-size:12px;margin:14px 0 6px">Follow-up</h4>
+    <p>${view.improvement || "—"}</p>
+    <h4 style="font-size:12px;margin:14px 0 6px">Linked evidence</h4>
+    <pre class="explain-evidence">${logLines || "No log lines in this slice."}</pre>
+    <div class="explain-export">
+      <button type="button" id="explainExportJson">Export JSON</button>
+      <button type="button" id="explainExportHtml">Printable HTML</button>
+      <button type="button" id="explainJumpLogs">Open in logs</button>
+    </div>`;
+
+  document.getElementById("explainExportJson")?.addEventListener("click", () => exportExplain("json", view));
+  document.getElementById("explainExportHtml")?.addEventListener("click", () => exportExplain("html", view));
+  document.getElementById("explainJumpLogs")?.addEventListener("click", () => {
+    setView("logs");
+    if (explainCtx.gate) setLogFilter("gates");
+    highlightLog({ taskId: explainCtx.taskId, gate: explainCtx.gate });
+    window.MotionDashboard?._explain?.close();
+  });
+}
+
+function openExplain(ctx) {
+  explainCtx = { ...ctx };
+  if (ctx.runId) setActiveRun(ctx.runId);
+  renderExplainPanel();
+  window.MotionDashboard?._explain?.open();
+}
+
+function buildPaletteExtras() {
+  if (!accountabilityIndex) return [];
+  const out = [];
+  accountabilityIndex.incidents.forEach((m) => {
+    const rec = accountabilityRecords[m.id];
+    const label = m.palette_label || `Explain: ${rec?.title?.slice(0, 42) || m.seed}`;
+    out.push([label, `explain-inc-${m.id}`, ""]);
+    (m.keywords || []).forEach((kw) => {
+      out.push([`Search: ${kw}`, `explain-inc-${m.id}`, ""]);
+    });
+  });
+  Object.values(RUNS).forEach((r) => {
+    out.push([`Explain run: ${r.label}`, `explain-run-${r.label}`, ""]);
+  });
+  return out;
+}
+
 function renderCompliance(events) {
   if (!baseline) return;
   const tbody = document.getElementById("matrixBody");
@@ -182,8 +422,12 @@ function renderCompliance(events) {
     }</td>
       <td class="mono">${gate}</td>
       <td><span class="pill ${st}">${st}</span></td>
-      <td class="mono"><a href="#view-logs" data-goto-logs="${gate}">gate log</a></td>`;
+      <td class="mono ev-cell"><a href="#view-logs" data-goto-logs="${gate}">gate log</a></td>`;
     tbody.appendChild(tr);
+    const evCell = tr.querySelector(".ev-cell");
+    if (req.gate) {
+      evCell.appendChild(explainButton({ gate: req.gate, requirementId: req.id, runId: activeRunId }));
+    }
   });
   tbody.querySelectorAll("[data-goto-logs]").forEach((a) => {
     a.addEventListener("click", (ev) => {
@@ -231,6 +475,8 @@ function renderJourney() {
     const el = document.createElement("p");
     el.className = "j-break";
     el.innerHTML = `<strong>${seed}</strong> (${b.gate}) · ${b.note}`;
+    const taskBySeed = { F1: "task_f1_pii", F2: "task_f2_oracle", F3: "task_f3_reuse", F4: "task_f4_purpose", F5: "task_f5_agent" };
+    el.appendChild(explainButton({ gate: b.gate, taskId: taskBySeed[seed], runId: activeRunId }));
     breaks.appendChild(el);
   });
   if (!Object.keys(j.seed_breaks || {}).length) {
@@ -276,6 +522,7 @@ function renderConsentMcp(events) {
         <dt>requires_human_confirmation</dt><dd class="${confirm ? "ok" : "bad"}">${confirm}</dd>
         <dt>delegation</dt><dd class="mono">${t.delegation}</dd>
       </dl>`;
+    if (violation) card.querySelector("header")?.appendChild(explainButton({ taskId: "task_f5_agent", gate: "G8", runId: activeRunId }));
     tools.appendChild(card);
   });
 }
@@ -359,6 +606,9 @@ function renderTaskBoard(events) {
     const card = document.createElement("article");
     card.className = "task-card";
     card.innerHTML = `<code>${t}</code><span class="pill ${st}">${st}</span>`;
+    if (st === "blocked" || st === "repair" || st === "done") {
+      card.appendChild(explainButton({ taskId: t, runId: activeRunId }));
+    }
     const colKey = cols[st] ? st : "queued";
     cols[colKey].push(card);
   });
@@ -384,6 +634,9 @@ function renderPipelineActivity(events) {
       .forEach((e) => {
         const li = document.createElement("li");
         li.innerHTML = `<time class="mono">${e.ts.slice(11, 19)}</time> <span>${e.task_id}</span> <em>${e.detail.slice(0, 48)}…</em>`;
+        if (e.event === "gate_result" && e.status === "fail") {
+          li.appendChild(explainButton({ taskId: e.task_id, gate: e.gate, runId: activeRunId, eventTs: e.ts }));
+        }
         ul.appendChild(li);
       });
     root.appendChild(col);
@@ -406,6 +659,9 @@ function renderLogStream() {
       line.dataset.task = e.task_id;
       line.dataset.gate = e.gate || "";
       line.textContent = `${e.ts}  ${e.event.padEnd(16)}  ${(e.gate || "—").padEnd(3)}  ${e.actor.padEnd(18)}  ${e.detail}`;
+      if (e.status === "fail" || e.event === "incident_opened" || e.event === "incident_status") {
+        line.appendChild(explainButton({ taskId: e.task_id, gate: e.gate || undefined, runId: e.run_id, eventTs: e.ts }));
+      }
       stream.appendChild(line);
     });
 }
@@ -428,7 +684,6 @@ function handlePaletteCommand(cmd) {
   else if (cmd === "view-agent") setView("agent");
   else if (cmd === "view-manifest") setView("manifest");
   else if (cmd === "view-evidence") setView("evidence");
-  else if (cmd === "view-accountability") setView("accountability");
   else if (cmd === "view-tasks") setView("tasks");
   else if (cmd === "view-logs") setView("logs");
   else if (cmd === "run-once-only") setActiveRun("run_once_only_benefits");
@@ -437,157 +692,29 @@ function handlePaletteCommand(cmd) {
   else if (cmd.startsWith("seed-")) {
     setView("logs");
     highlightLog({ taskId: cmd.replace("seed-", "task_") });
-  } else if (cmd.startsWith("gate-")) {
+  }   else if (cmd.startsWith("gate-")) {
     setView("logs");
     setLogFilter("gates");
     highlightLog({ gate: cmd.replace("gate-", "") });
+  } else if (cmd === "explain-f6") {
+    setActiveRun("run_accountability_incidents");
+    openExplain({ incidentId: "inc_f6_resolved", taskId: "task_f6_policy", gate: "G2", runId: "run_accountability_incidents" });
+  } else if (cmd === "explain-f7") {
+    setActiveRun("run_accountability_incidents");
+    openExplain({ incidentId: "inc_f7_leaky", taskId: "task_f7_leak", gate: "G9", runId: "run_accountability_incidents" });
+  } else if (cmd.startsWith("explain-inc-")) {
+    const id = cmd.replace("explain-inc-", "");
+    const meta = accountabilityIndex?.incidents?.find((m) => m.id === id);
+    if (meta?.seed === "F6") setActiveRun("run_accountability_incidents");
+    openExplain({ incidentId: id, taskId: meta?.seed === "F6" ? "task_f6_policy" : "task_f7_leak", runId: "run_accountability_incidents" });
+  } else if (cmd.startsWith("explain-run-")) {
+    const label = cmd.replace("explain-run-", "");
+    const runId = Object.entries(RUNS).find(([, v]) => v.label === label)?.[0];
+    if (runId) {
+      setActiveRun(runId);
+      openExplain({ runId, label });
+    }
   }
-}
-
-function actorLabel(actor) {
-  const t = actor?.type || "agent";
-  const labels = { agent: "Agent", vendor_staff: "Vendor", agency_staff: "Agency" };
-  return `${labels[t] || t} · ${actor?.id || ""}`;
-}
-
-function incidentMeta(id) {
-  return accountabilityIndex?.incidents?.find((m) => m.id === id) || null;
-}
-
-function publicBlocked(record) {
-  if (accountabilityAudience !== "public") return false;
-  const meta = incidentMeta(record?.id);
-  if (meta?.public_blocked || meta?.g9_public_ok === false) return true;
-  return record.g9_public_publish_blocked === true;
-}
-
-function formatLegalRef(ref) {
-  if (!ref) return "—";
-  if (typeof ref === "string") return ref;
-  if (typeof ref === "object") return ref.name || ref.url || JSON.stringify(ref);
-  return String(ref);
-}
-
-async function accountabilityView(record, audience) {
-  if (audience === "vendor_internal") return record;
-  const key = `${record.id}:${audience}`;
-  if (accountabilityPublished[key]) return accountabilityPublished[key];
-  if (window.AccountabilityRedact?.redactRecord) {
-    return window.AccountabilityRedact.redactRecord(record, audience);
-  }
-  return record;
-}
-
-async function renderAccountability() {
-  const listEl = document.getElementById("accIncidentList");
-  const detailEl = document.getElementById("accDetail");
-  if (!listEl || !detailEl || !accountabilityIndex) return;
-
-  listEl.innerHTML = "";
-  for (const meta of accountabilityIndex.incidents) {
-    const rec = accountabilityRecords[meta.id];
-    const li = document.createElement("li");
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = meta.id === activeIncidentId ? "on" : "";
-    btn.innerHTML = `<strong>${meta.seed}</strong><br><span class="mono">${rec?.title?.slice(0, 48) || meta.id}…</span>`;
-    btn.addEventListener("click", () => {
-      activeIncidentId = meta.id;
-      renderAccountability();
-    });
-    li.appendChild(btn);
-    listEl.appendChild(li);
-  }
-
-  const record = accountabilityRecords[activeIncidentId];
-  if (!record) {
-    detailEl.innerHTML = "<p class='hint'>Select an incident.</p>";
-    return;
-  }
-
-  if (publicBlocked(record)) {
-    detailEl.innerHTML = `<div class="acc-blocked" id="accPublicBlocked">
-      <strong>Public view blocked</strong> — G9 has not passed for this incident (F7 leaky export).
-      Switch to Vendor internal or Agency, or resolve disclosure failures first.
-    </div>`;
-    return;
-  }
-
-  const view = await accountabilityView(record, accountabilityAudience);
-  const stIdx = ACC_STATUS_ORDER.indexOf(record.status);
-  const stepper = ACC_STATUS_ORDER.map((s, i) => {
-    const cls = s === record.status ? "on" : i < stIdx ? "done" : "";
-    return `<span class="acc-step ${cls}">${s}</span>`;
-  }).join("");
-
-  const timeline = (view.timeline || [])
-    .map(
-      (t) =>
-        `<li><time class="mono">${t.at}</time> — ${actorLabel(t.actor)}: ${t.action}</li>`
-    )
-    .join("");
-
-  const gates = (view.verification?.gates || [])
-    .map((g) => `<span class="pill ${g.status === "pass" ? "pass" : g.status === "fail" ? "fail" : "pending"}">${g.gate} ${g.status}</span>`)
-    .join(" ");
-
-  detailEl.innerHTML = `
-    <h4 style="margin:0 0 4px">${view.title}</h4>
-    <p class="mono hint">${view.id} · audience=${accountabilityAudience}</p>
-    <div class="acc-stepper">${stepper}</div>
-    <dl class="acc-dl">
-      <dt>Trigger</dt><dd>${view.trigger?.type} · ${formatLegalRef(view.trigger?.legal_ref)}</dd>
-      <dt>Effective</dt><dd>${view.trigger?.effective_date}</dd>
-      <dt>Impact</dt><dd>${(view.impact?.programs || []).join(", ")} · harm=${view.impact?.citizen_harm} · cases=${view.impact?.affected_cases_count}</dd>
-      <dt>Root cause</dt><dd>${view.root_cause || "—"}</dd>
-    </dl>
-    <h5 style="margin:16px 0 6px;font-size:12px">Timeline</h5>
-    <ol class="acc-timeline">${timeline}</ol>
-    <h5 style="margin:16px 0 6px;font-size:12px">Verification</h5>
-    <p>${gates} · regression ${view.verification?.regression_cases_rerun ?? 0} · mismatches ${view.verification?.rerun_mismatches ?? 0}</p>
-    <h5 style="margin:16px 0 6px;font-size:12px">Remediation</h5>
-    <p class="hint">Reprocess ${view.remediation?.cases_to_reprocess ?? 0} · notices=${view.remediation?.notices_required} · appeal=${view.remediation?.appeal_rights_notice}</p>
-    <h5 style="margin:16px 0 6px;font-size:12px">Improvement</h5>
-    <p>${view.improvement || "—"}</p>
-    <div class="acc-export">
-      <button type="button" id="accExportJson">Export JSON (${accountabilityAudience})</button>
-      <button type="button" id="accExportHtml">Export printable HTML</button>
-    </div>
-    <pre class="mono" style="max-height:200px;overflow:auto;background:var(--raised);padding:10px;border-radius:8px;font-size:10px">${JSON.stringify(view, null, 2)}</pre>
-  `;
-
-  document.getElementById("accExportJson")?.addEventListener("click", () => exportAccountability("json", view));
-  document.getElementById("accExportHtml")?.addEventListener("click", () => exportAccountability("html", view, record));
-}
-
-function exportAccountability(kind, view, fullRecord) {
-  const base = `${view.id}_${accountabilityAudience}`;
-  if (kind === "json") {
-    const blob = new Blob([JSON.stringify(view, null, 2)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `${base}.json`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-    return;
-  }
-  const html = `<!doctype html><html><head><meta charset=utf-8><title>${view.title}</title>
-<style>body{font-family:system-ui,sans-serif;max-width:720px;margin:2rem auto;line-height:1.5}
-h1{font-size:1.25rem} .meta{color:#666;font-size:0.85rem} pre{background:#f4f4f5;padding:12px;font-size:11px}</style></head><body>
-<h1>${view.title}</h1>
-<p class="meta">${view.id} · audience ${accountabilityAudience} · SYNTHETIC demo</p>
-<p><strong>Status:</strong> ${view.status}</p>
-<p><strong>Trigger:</strong> ${view.trigger?.type} — ${view.trigger?.legal_ref}</p>
-<p><strong>Impact:</strong> citizen harm ${view.impact?.citizen_harm}; affected cases ${view.impact?.affected_cases_count}</p>
-<p><strong>Improvement:</strong> ${view.improvement || ""}</p>
-<pre>${JSON.stringify(view, null, 2)}</pre>
-</body></html>`;
-  const blob = new Blob([html], { type: "text/html" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `${base}.html`;
-  a.click();
-  URL.revokeObjectURL(a.href);
 }
 
 function renderGates(events) {
@@ -596,6 +723,7 @@ function renderGates(events) {
   root.innerHTML = "";
   Object.entries(GATE_META).forEach(([id, lab]) => {
     const { overall, sawFail } = latestGateStatus(events, id);
+    const hadFail = events.some((e) => e.event === "gate_result" && e.gate === id && e.status === "fail");
     const mark = overall === "fail" ? "fail" : overall === "pass" ? "pass" : "";
     const statusText =
       overall === "pass" && sawFail ? "fail → pass" : overall === "pass" ? "pass" : overall === "fail" ? "fail" : "pending";
@@ -610,6 +738,9 @@ function renderGates(events) {
       <span class="gate-id">${id}</span>
       <span class="gate-lab">${lab}</span>
       <span class="gate-status ${mark}">${statusText}</span>`;
+  if (hadFail || sawFail || overall === "fail") {
+      row.appendChild(explainButton({ gate: id, runId: activeRunId }));
+    }
     root.appendChild(row);
   });
 }
@@ -639,8 +770,8 @@ function render(events) {
   renderManifest();
   renderEvidence(slice);
   renderLogStream();
-  renderAccountability();
   if (window.MotionDashboard) MotionDashboard.updateFromLog(slice, {});
+  if (explainCtx && window.MotionDashboard?._explain?.isOpen?.()) renderExplainPanel();
 }
 
 function showError(err, usedFallback) {
@@ -658,11 +789,11 @@ async function boot() {
     b.addEventListener("click", () => setLogFilter(b.dataset.logFilter));
   });
   document.getElementById("exportEvidence")?.addEventListener("click", downloadEvidence);
-  document.querySelectorAll("#accAudience button").forEach((b) => {
+  document.querySelectorAll("#explainAudience button").forEach((b) => {
     b.addEventListener("click", () => {
-      accountabilityAudience = b.dataset.audience;
-      document.querySelectorAll("#accAudience button").forEach((x) => x.classList.toggle("on", x === b));
-      renderAccountability();
+      explainAudience = b.dataset.audience;
+      document.querySelectorAll("#explainAudience button").forEach((x) => x.classList.toggle("on", x === b));
+      renderExplainPanel();
     });
   });
 
@@ -673,6 +804,7 @@ async function boot() {
       storageMeterId: "storageMeter",
       fileDropId: "fileDrop",
       commandPaletteId: "commandPalette",
+      explainDrawerId: "explainDrawer",
       onCommand: handlePaletteCommand,
     });
   }
@@ -701,7 +833,7 @@ async function boot() {
       }
     })
   );
-  activeIncidentId = accountabilityIndex.incidents[0]?.id || null;
+  window.MotionDashboard?._palette?.setExtras(buildPaletteExtras());
 
   try {
     const res = await fetch(LOG_URL, { cache: "no-store" });
