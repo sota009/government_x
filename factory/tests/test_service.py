@@ -219,7 +219,13 @@ class ServiceTest(TempDirMixin, unittest.TestCase):
                                                      "--base", "main", "--codex-bin", "codex"])
         self.assertEqual(cars["intake"].env["INTAKE_GITHUB_REPO"], REPO)
         self.assertNotIn("INTAKE_DRY_RUN", cars["intake"].env)
-        self.assertEqual(cars["resilience"].available(), False)  # resilience/ is not in this tree yet
+        # resilience/ is started only while the package is in this checkout, whichever way that is right now
+        with mock.patch.object(service.importlib.util, "find_spec", return_value=None) as find:
+            self.assertFalse(cars["resilience"].available())
+            find.assert_called_with("resilience")
+        with mock.patch.object(service.importlib.util, "find_spec", return_value=object()):
+            self.assertTrue(cars["resilience"].available())
+        self.assertTrue(cars["reviewer"].available() and cars["intake"].available())
         custom = cli.build_parser().parse_args(["watch", "--repo", REPO, "--codex-bin", "/opt/codex"])
         reviewer = service.sidecars(custom, "/repo", print)[0].argv
         self.assertEqual(reviewer[reviewer.index("--codex-bin") + 1], "/opt/codex")
