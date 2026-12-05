@@ -9,7 +9,8 @@
 // Without a valid declaration, release SHA, tokens and migrated database nothing is served.
 //
 // Bindings: DB (D1), SERVICE_CONFIG, RELEASE_SHA, GOV_DEMO_AGENT_TOKEN_A, GOV_DEMO_AGENT_TOKEN_B.
-// Routes:   GET /health (no credentials), POST /mcp (MCP Streamable HTTP, stateless, JSON replies).
+// Routes:   GET /health (no credentials), GET /resident/status (bearer, read-only dashboard),
+//           POST /mcp (MCP Streamable HTTP, stateless, JSON replies).
 // Contract and client examples: gov_api/README.md.
 
 const SERVER_NAME = "government-x-gov-api";
@@ -83,6 +84,14 @@ const PROCEDURES = {
 };
 
 // One fixed synthetic resident per token slot. These are the only "people" in the system.
+// English labels for the resident portal only (MCP and storage keep synthetic Japanese records).
+const RESIDENT_PORTAL = {
+  a: { full_name: "Sample Ichiro (fictional)", sign_in: "My Number (mock sign-in)" },
+  b: { full_name: "Trial Futaba (fictional)", sign_in: "My Number (mock sign-in)" },
+  "smoke-a": { full_name: "Smoke Test One (fictional)", sign_in: "My Number (mock sign-in)" },
+  "smoke-b": { full_name: "Smoke Test Two (fictional)", sign_in: "My Number (mock sign-in)" },
+};
+
 const RESIDENTS = {
   a: {
     full_name: "見本 一郎（架空）",
@@ -915,6 +924,116 @@ async function handleMcp(request, env) {
   return handleRpc(message, { db: env.DB, config, sha, slot, persona: await personaId(slot) });
 }
 
+async function latestConsentRows(db, persona) {
+  const rows = await db
+    .prepare("SELECT * FROM consents WHERE persona_id = ? ORDER BY granted_at DESC, consent_id")
+    .bind(persona)
+    .all();
+  const latest = new Map();
+  for (const row of rows.results) {
+    if (!latest.has(row.procedure_id)) latest.set(row.procedure_id, row);
+  }
+  return latest;
+}
+
+async function latestSubmissionRows(db, persona) {
+  const rows = await db
+    .prepare(
+      "SELECT * FROM submissions WHERE persona_id = ? ORDER BY COALESCE(submitted_at, prepared_at) DESC, idempotency_key",
+    )
+    .bind(persona)
+    .all();
+  const latest = new Map();
+  for (const row of rows.results) {
+    if (!latest.has(row.procedure_id)) latest.set(row.procedure_id, row);
+  }
+  return latest;
+}
+
+function procedurePhase(consentRow, submissionRow) {
+  if (submissionRow?.status === "submitted") {
+    return { phase: "submitted", receipt_number: submissionRow.receipt_number, label: "Submitted" };
+  }
+  if (submissionRow?.status === "prepared") {
+    return { phase: "in_progress", receipt_number: null, label: "Procedure started — in progress" };
+  }
+  if (consentRow && !consentRow.revoked_at) {
+    return { phase: "consent_only", receipt_number: null, label: "Consent granted — ready to file" };
+  }
+  return { phase: "available", receipt_number: null, label: "Available" };
+}
+
+async function buildResidentStatus(ctx) {
+  const portal = RESIDENT_PORTAL[ctx.slot];
+  const consents = await latestConsentRows(ctx.db, ctx.persona);
+  const submissions = await latestSubmissionRows(ctx.db, ctx.persona);
+  const procedures = ctx.config.procedures.map((id) => {
+    const consentRow = consents.get(id) || null;
+    const submissionRow = submissions.get(id) || null;
+    const phase = procedurePhase(consentRow, submissionRow);
+    const consent_status =
+      consentRow === null ? "none" : consentRow.revoked_at ? "revoked" : "active";
+    return {
+      procedure_id: id,
+      title: titleOf(ctx.config, id),
+      description: PROCEDURES[id].description,
+      consent_status,
+      submission_status: submissionRow ? submissionRow.status : "none",
+      receipt_number: phase.receipt_number,
+      status_label: phase.label,
+      phase: phase.phase,
+    };
+  });
+  return {
+    synthetic_only: true,
+    notice: NOTICE,
+    resident: {
+      signed_in: true,
+      display_name: portal.full_name,
+      sign_in_method: portal.sign_in,
+    },
+    procedures,
+    mcp: { path: "/mcp", transport: "streamable-http", auth: "Bearer <your resident token>" },
+    polled_at: new Date().toISOString(),
+  };
+}
+
+async function handleResidentStatus(request, env, config, sha) {
+  if (request.method === "OPTIONS") {
+    return json(204, null, {
+      allow: "GET, OPTIONS",
+      "access-control-allow-methods": "GET, OPTIONS",
+      "access-control-allow-headers": "authorization, content-type",
+      "access-control-max-age": "86400",
+    });
+  }
+  if (request.method !== "GET") return json(405, { error: "method_not_allowed" }, { allow: "GET" });
+  const slot = await authenticate(request, env);
+  if (!slot) return json(401, { error: "unauthorized" }, { "www-authenticate": 'Bearer realm="gov-demo"' });
+  const persona = await personaId(slot);
+  const payload = await buildResidentStatus({ db: env.DB, config, sha, slot, persona });
+  const origin = request.headers.get("origin");
+  const cors = origin ? { "access-control-allow-origin": origin, vary: "Origin" } : {};
+  const url = new URL(request.url);
+  if (url.pathname === "/resident/status.js") {
+    const cb = url.searchParams.get("callback");
+    if (typeof cb !== "string" || !/^[$A-Z_][0-9A-Z_$]*$/i.test(cb) || cb.length > 64) {
+      return json(400, { error: "invalid_callback" });
+    }
+    const body = `${cb}(${JSON.stringify(payload)});`;
+    return new Response(body, {
+      status: 200,
+      headers: {
+        "content-type": "application/javascript; charset=utf-8",
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+        ...cors,
+      },
+    });
+  }
+  return json(200, payload, cors);
+}
+
 async function handleHealth(env) {
   const config = parseServiceConfig(env.SERVICE_CONFIG);
   const sha = releaseSha(env);
@@ -947,6 +1066,16 @@ export default {
       if (pathname === "/health") {
         if (request.method !== "GET") return json(405, { error: "method_not_allowed" }, { allow: "GET" });
         return await handleHealth(env);
+      }
+      if (pathname === "/resident/status" || pathname === "/resident/status.js") {
+        const config = parseServiceConfig(env.SERVICE_CONFIG);
+        const sha = releaseSha(env);
+        if (!config || !sha || !tokensConfigured(env)) {
+          return json(503, { error: "service_not_configured", detail: "see GET /health" });
+        }
+        const schema = await schemaVersion(env);
+        if (schema !== SCHEMA_VERSION) return json(503, { error: "service_not_configured", detail: "database not migrated" });
+        return await handleResidentStatus(request, env, config, sha);
       }
       if (pathname === "/mcp") return await handleMcp(request, env);
       return json(404, { error: "not_found" });

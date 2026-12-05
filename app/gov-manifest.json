@@ -1,0 +1,73 @@
+{
+  "app_name": "ClearPath Ward Procedures",
+  "programs": ["move-in", "childbirth"],
+  "capabilities": [
+    { "id": "identity-link" },
+    { "id": "resident-prefill" },
+    { "id": "consent-ledger" },
+    { "id": "citizen-agent-mcp" }
+  ],
+  "identity_link": {
+    "provider": "mock",
+    "resident_token_field": "resident_id_token",
+    "raw_id_forbidden_in_logs": true
+  },
+  "resident_prefill": {
+    "shared_profile_fields": ["legal_name", "date_of_birth", "registered_address"],
+    "profile_store": "mock_verified_resident_base"
+  },
+  "consent_ledger": {
+    "ledger_sink": "consent.json",
+    "require_purpose_on_use": true
+  },
+  "citizen_agent_mcp": {
+    "endpoint": "/mcp",
+    "require_confirmation_on_writes": true
+  },
+  "data_fields": [
+    {
+      "name": "resident_id_token",
+      "pii_class": "pii",
+      "source": "citizen_entry_verified",
+      "provenance_required": true,
+      "retention_days": 365,
+      "reuse_allowed_for": ["move-in-registration", "childbirth-registration"]
+    }
+  ],
+  "consents": [
+    {
+      "id": "consent-move-in",
+      "purpose": "move-in-registration",
+      "fields": ["identity", "address", "contact"],
+      "scope": "this-procedure",
+      "expires_days": 365,
+      "revocable": true
+    },
+    {
+      "id": "consent-childbirth",
+      "purpose": "childbirth-registration",
+      "fields": ["identity", "address", "household", "contact"],
+      "scope": "this-procedure",
+      "expires_days": 365,
+      "revocable": true
+    }
+  ],
+  "agent_interface": {
+    "protocol": "mcp",
+    "tools": [
+      { "name": "list_procedures", "writes": false, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": false, "delegation": "user-consented" },
+      { "name": "get_consent_status", "writes": false, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": false, "delegation": "user-consented" },
+      { "name": "grant_consent", "writes": true, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": true, "delegation": "user-consented" },
+      { "name": "revoke_consent", "writes": true, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": true, "delegation": "user-consented" },
+      { "name": "prepare_submission", "writes": false, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": false, "delegation": "user-consented" },
+      { "name": "submit_application", "writes": true, "scopes": ["identity", "address", "household", "contact"], "requires_human_confirmation": true, "delegation": "user-consented" }
+    ]
+  },
+  "audit": {
+    "events": ["screen_used", "consent_granted", "application_submitted"],
+    "sink": "gov_api",
+    "excludes_pii": true
+  },
+  "accessibility": { "wcag": "2.1-AA" },
+  "notices": { "plain_language": true, "appeal_info": false }
+}

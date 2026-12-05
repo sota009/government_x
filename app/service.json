@@ -1,0 +1,16 @@
+{
+  "version": 2,
+  "procedures": ["move-in", "childbirth"],
+  "workflows": {
+    "move-in": {
+      "title": "Move-in notification",
+      "reuse": ["identity", "address", "contact"],
+      "persist": ["current_address", "address_since"]
+    },
+    "childbirth": {
+      "title": "Birth registration",
+      "reuse": ["identity", "address", "household", "contact"],
+      "persist": ["household_members"]
+    }
+  }
+}
