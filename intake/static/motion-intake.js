@@ -342,6 +342,9 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
       (hooks && hooks.commands) ||
       [
         ["サンプルを入れる", "tpl-sample", "S"],
+        ["入力例: 案内ページ", "tpl-static", "1"],
+        ["入力例: 申請フォーム", "tpl-form", "2"],
+        ["入力例: 状況の一覧", "tpl-dashboard", "3"],
         ["要求の入力へ移動", "jump-request", "R"],
         ["先に下書きを確かめる", "action-draft", "D"],
         ["下書きへ移動", "jump-preview", "P"],

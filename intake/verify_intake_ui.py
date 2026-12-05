@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Playwright checks and screenshots for intake UI."""
+"""Playwright checks and screenshots for intake UI.
+
+Nothing here reaches GitHub: the form talks to a local server whose issue client is the tests' stand-in."""
 from __future__ import annotations
 
 import argparse
@@ -9,6 +11,7 @@ import sys
 import tempfile
 import threading
 from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,14 +26,15 @@ from intake.tests.helpers import FakeFormatter, FakeIssueClient, SAMPLE_REQUEST
 ARTIFACTS = Path("/opt/cursor/artifacts")
 
 
-def start_server() -> tuple[object, int]:
-    tmp = tempfile.mkdtemp()
-    svc = IntakeService(FakeFormatter(), FakeIssueClient(), Store(tmp), "github:example-org/example-repo")
+def start_server() -> tuple[ThreadingHTTPServer, int, FakeIssueClient]:
+    tmp = Path(tempfile.mkdtemp())
+    client = FakeIssueClient()  # records what would be created; no network, no credentials
+    svc = IntakeService(FakeFormatter(), client, Store(tmp), "github:example-org/example-repo")
     server = make_server(svc, 0, dry_run=True)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    return server, port
+    return server, port, client
 
 
 def api_submit(port: int) -> dict:
@@ -59,7 +63,7 @@ def main() -> int:
 
     from playwright.sync_api import sync_playwright
 
-    server, port = start_server()
+    server, port, client = start_server()
     base = f"http://127.0.0.1:{port}/"
     errors: list[str] = []
 
@@ -94,13 +98,24 @@ def main() -> int:
         page.locator("#sample").click()
         page.locator("#submit").click()
         page.wait_for_selector("#result:not([hidden])", timeout=8000)
-        # After a submission only the state and the link slot remain; the draft is not shown.
-        if page.locator("#result_text").inner_text().strip() != "ドライラン完了・GitHubには未送信":
-            errors.append("result text is not the dry-run state")
+        # After a submission only the state and the issue link remain; the draft is not shown.
+        want = client.issues[0] if len(client.issues) == 1 else {"number": 0, "url": ""}
+        link = page.locator("#result_link")
+        shown = (page.locator("#result_text").inner_text().strip(), link.inner_text().strip(), link.get_attribute("href"))
+        if shown != ("作成しました", f"Issue #{want['number']}", want["url"]):
+            errors.append(f"result does not match the stand-in client's issue: {shown}")
         if page.locator("#preview").is_visible():
             errors.append("draft is still shown after the issue was created")
         if page.locator("h1").inner_text().strip() != "アプリへの要求":
             errors.append("heading is not アプリへの要求")
+        page.locator("#submit").click()  # the same request again: no second issue, and it says so
+        page.wait_for_function("document.getElementById('result_text').textContent === '作成済み'", timeout=8000)
+        if len(client.issues) != 1:
+            errors.append(f"expected exactly one created issue, got {len(client.issues)}")
+        page.keyboard.press("Control+k")
+        page.locator("#cpPalRes li[data-cmd='tpl-form']").click()
+        if page.locator("#text").input_value() != "粗大ごみの収集を申し込めるフォームがほしい":
+            errors.append("command palette template did not fill the request")
         browser.close()
 
     server.shutdown()
@@ -109,7 +124,7 @@ def main() -> int:
     baseline_path = ARTIFACTS / "intake_baseline.json"
     if baseline_path.exists():
         baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
-        server2, port2 = start_server()
+        server2, port2, _ = start_server()
         fresh = api_submit(port2)
         server2.shutdown()
         server2.server_close()
@@ -128,7 +143,6 @@ def main() -> int:
             ensure_ascii=False,
             indent=2,
         )
-        proc = subprocess.run(["diff", "-u"], input=old_cmp, capture_output=True, text=True)
         # diff -u needs two files; write both and diff
         old_f = args.screenshot_dir / "submission-baseline.json"
         new_f = args.screenshot_dir / "submission-new.json"

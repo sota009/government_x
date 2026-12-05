@@ -2,6 +2,12 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const SAMPLE = "住民票の交付申請に必要な持ち物を一覧で見たい";
+  const TEMPLATES = {
+    "tpl-static": "引っ越しの手続きに必要な書類と窓口を案内するページがほしい",
+    "tpl-form": "粗大ごみの収集を申し込めるフォームがほしい",
+    "tpl-dashboard": "申請の処理状況を一覧で確認したい",
+    "tpl-sample": SAMPLE,
+  };
 
   let requestId = null;
   let created = false;
@@ -60,12 +66,13 @@
     const link = $("result_link");
     const ok = !issue.dry_run && /^https:\/\/github\.com\/[^\s/]+\/[^\s/]+\/issues\/\d+$/.test(issue.url || "");
     // 作成後に出すのは状態と Issue へのリンクだけ。
-    $("result_text").textContent = issue.dry_run ? "ドライラン完了・GitHubには未送信" : "作成しました";
+    if (issue.dry_run) $("result_text").textContent = "ドライラン完了・GitHubには未送信";
+    else $("result_text").textContent = data.duplicate ? "作成済み" : "作成しました";
     if (ok) { link.href = issue.url; link.textContent = "Issue #" + issue.number; }
     show(link, ok);
     created = true;
     if (motion && motion._island) {
-      motion._island.set("pass", issue.dry_run ? "ドライラン完了" : "作成しました");
+      motion._island.set("pass", issue.dry_run ? "ドライラン完了" : data.duplicate ? "作成済み" : "作成しました");
     }
     sync();
     $("result").focus();
@@ -106,7 +113,7 @@
   }
 
   function onCommand(cmd) {
-    if (cmd === "tpl-sample") return applyTemplate(SAMPLE);
+    if (TEMPLATES[cmd]) return applyTemplate(TEMPLATES[cmd]);
     if (cmd === "jump-request") return $("text").focus();
     if (cmd === "jump-preview" && requestId) return $("preview").scrollIntoView({ behavior: "smooth", block: "start" });
     if (cmd === "action-draft" && !$("format").disabled) return $("format").click();
