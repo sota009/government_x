@@ -21,6 +21,13 @@ Two kinds:
                            release derived them from the issue the PR closes,
                            the acceptance texts stored with the lesson
                            (see acceptance.py for what may be stored).
+
+Two sources, read together:
+
+  lessons.json             this machine's observations. Active at `threshold`.
+  resilience/shared-lessons/   lessons promoted into the repository (shared.py).
+                           Always active, on every checkout, whatever the
+                           local file or threshold says.
 """
 from __future__ import annotations
 
@@ -31,6 +38,7 @@ import re
 import sys
 from pathlib import Path
 
+from . import shared as shared_lessons
 from .acceptance import clean_checks
 
 VERSION = 1
@@ -102,13 +110,15 @@ def _valid(entry):
 
 
 class Lessons:
-    """The persisted set. `threshold` occurrences make a lesson active."""
+    """The persisted set. `threshold` occurrences make a lesson active.
+    `shared`: {id: entry} of the checkout's shared lessons; read from the tree when None."""
 
-    def __init__(self, path="", threshold=THRESHOLD):
+    def __init__(self, path="", threshold=THRESHOLD, shared=None):
         self.path = str(path or "")
         self.threshold = max(1, int(threshold))
         self.entries = {}
         self.changed = False
+        self.shared = dict(shared_lessons.load()[0] if shared is None else shared)
         if not self.path:
             return
         try:
@@ -146,11 +156,15 @@ class Lessons:
             return True
         return False
 
-    def is_active(self, lesson_id):
+    def is_local(self, lesson_id):
+        """This machine saw it `threshold` times."""
         return len(self.entries.get(lesson_id, {}).get("evidence", ())) >= self.threshold
 
+    def is_active(self, lesson_id):
+        return lesson_id in self.shared or self.is_local(lesson_id)
+
     def active(self):
-        return sorted(i for i in self.entries if self.is_active(i))
+        return sorted(i for i in {*self.entries, *self.shared} if self.is_active(i))
 
     def to_dict(self):
         return {"version": VERSION, "threshold": self.threshold,
@@ -180,7 +194,9 @@ class Lessons:
 
     def _checks(self, root, pr):
         """A declaration in the tree wins, as in the release; else what the lesson stored."""
-        return _release_checks(root, pr) or self.entries[f"release-check:{pr}"].get("checks", [])
+        lesson_id = f"release-check:{pr}"
+        return (_release_checks(root, pr) or self.entries.get(lesson_id, {}).get("checks")
+                or self.shared.get(lesson_id, {}).get("checks") or [])
 
     def instructions(self, root=None):
         """Trusted prevention rules for the generation prompt ('' when none)."""
