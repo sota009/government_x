@@ -71,6 +71,23 @@ jobs:
           python-version: "3.x"
       - run: python3 -m ci.checks site
 
+  # When app/gov-manifest.json lists a government capability, the screen of exactly this commit is opened in the
+  # runner image's Chrome and operated once (runner/gov_output_ui.py). An app that lists none has nothing to
+  # operate and passes; a browser that is missing or cannot start fails the job. Generated JavaScript runs here:
+  # the job has no secret, no token in its environment and read-only permission.
+  ci-gov-ui:
+    name: ci-gov-ui
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+      - run: python3 -m runner.gov_output_ui --app app --required
+
   # The government pack's gates on app/ of exactly the commit under review (gov_gate/check.py).
   # For a factory pull request (head factory/issue-N) the capabilities issue N selected must be declared
   # and pass; the issue is read with the job's read-only token and only its capability marker is used.
@@ -117,7 +134,7 @@ jobs:
   factory-ci:
     name: factory-ci
     if: always()
-    needs: [ci-static, ci-unit, ci-e2e, ci-site, ci-gov]
+    needs: [ci-static, ci-unit, ci-e2e, ci-site, ci-gov, ci-gov-ui]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -131,7 +148,7 @@ jobs:
           bad = {name: job["result"] for name, job in needs.items() if job["result"] != "success"}
           for name, job in sorted(needs.items()):
               print(f"{name}: {job['result']}")
-          if bad or len(needs) != 5:
+          if bad or len(needs) != 6:
               print("::error::not all checks succeeded: " + json.dumps(bad, sort_keys=True))
               sys.exit(1)
           PY

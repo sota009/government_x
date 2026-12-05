@@ -335,7 +335,9 @@ class PipelineRouteTest(TempDirMixin, unittest.TestCase):
         self.assertEqual((self.gh.prs, load_state(self.cfg)["phase"]), ({}, "released"))
         # nothing else is wrong; the shared pre-publish gate (ci/site_check.py) reports a malformed file as well,
         # and ci-gov says that the capabilities of the issue cannot be observed without a valid declaration
+        # (and its output rules that the screen and the manifest follow the same procedures)
         self.assertTrue(all("service-contract" in f or "ci-gov/not-observed" in f or "ci-gov/observation" in f
+                            or "ci-gov/output" in f
                             for f in ctx.exception.findings), ctx.exception.findings)
         return next(f for f in ctx.exception.findings if "[service-contract]" in f)
 
@@ -419,13 +421,15 @@ class PipelineRouteTest(TempDirMixin, unittest.TestCase):
             gh = offline(make_issue(number=number, body=body))
             return Runner(cfg, gh, StubGenerator(output), log=self.log.append).run, cfg
 
+        # the app now lists capabilities, so a later change of the page keeps their one screen (runner/gov_output.py)
+        screen = next(f["content"] for f in self.gen.output["files"] if f["path"] == "app/index.html")
         page = demo_output()
-        page["files"] = [dict(page["files"][0], content=page["files"][0]["content"].replace("</h1>", "（改）</h1>", 1))]
-        self.assertNotEqual(page["files"][0]["content"], demo_output()["files"][0]["content"])
+        page["files"] = [dict(page["files"][0], content=screen.replace("</h1>", "（改）</h1>", 1))]
+        self.assertNotEqual(page["files"][0]["content"], screen)
         run, cfg = next_issue(8, ISSUE_BODY, page)  # a later change of the page only, no API selected
         self.assertEqual(run()["status"], "pr_opened")
         self.assertIn(sc.SERVICE_PATH, remote_files(self.bare, "factory/issue-8"))
-        run, _ = next_issue(9, ISSUE_BODY, with_service(v2("move-in"), page))
+        run, _ = next_issue(9, ISSUE_BODY, with_service(v2("move-in"), {**page, "files": list(page["files"])}))
         with self.assertRaises(FactoryFailure):
             run()  # narrowing the API without selecting it
         run, _ = next_issue(10, self.API_BODY, page)  # selected again, declaration already there: nothing to add

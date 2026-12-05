@@ -94,11 +94,8 @@ class GovRepairFlowTest(RepairCase):
         self.gh.issues[12]["body"] += f"\n## Government capabilities\n\n{h.marker(IDS)}\n"
         docs = h.files(IDS)
         docs["gov-manifest.json"]["consents"][1]["fields"] = ["identity", "address", "contact"]
-        for name, doc in docs.items():
-            path = os.path.join(self.seed, "app", name)
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write(json.dumps(doc, ensure_ascii=False, indent=1) + "\n")
-        self.head = self.push_page(page())  # the page itself is fine
+        h.write_app(self.seed, {name: doc for name, doc in docs.items() if name != "index.html"})
+        self.head = self.push_page(docs["index.html"])  # the screen itself is fine
         self.gh.pr["files"] = ["app/index.html", MANIFEST, "app/service.json"]
         self.gh.ci = real_ci(self)
         self.gh.job_log = lambda job_id: self.logs_by_job.get(job_id, "")

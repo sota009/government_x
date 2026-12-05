@@ -39,12 +39,12 @@ def _runtime_lines(procedures: Any) -> list[str]:
         f"`{APP_DIR}/service.json` で起動し、ランタイム自身が書いた監査記録を行政パックのゲートに渡す。"
         "アプリは動作の記録（ログ、イベント一覧、同意や受付の結果）を証拠として出力しない。出力しても検査は読まない。",
         f"- `{APP_DIR}/{profile()['manifest']}` の宣言は、ランタイムの実際と一致させる。"
-        "\"consents\" は手続きごとに {\"id\", \"purpose\", \"fields\"} を 1 件ずつ。purpose は下の値。"
+        "\"consents\" は手続きごとに 1 件ずつ（設定ファイルのスキーマがあればその形で、\"id\"・\"purpose\"・\"fields\" は必ず書く）。purpose は下の値。"
         f"fields には、その手続きについて `{APP_DIR}/service.json` の \"reuse\" に書いた範囲をすべて含める"
         "（ランタイムは宣言された範囲を使う。下の fields は書ける範囲の全部）: "
         + json.dumps(consents, ensure_ascii=False),
-        "- \"agent_interface\" は {\"protocol\": \"mcp\", \"tools\": [...]}。tools は {\"name\", \"writes\", \"scopes\", "
-        "\"requires_human_confirmation\"}。住民本人の確認が必要なツール（writes と requires_human_confirmation を true、"
+        "- \"agent_interface\" は {\"protocol\": \"mcp\", \"tools\": [...]}。tools の各要素には \"name\"・\"writes\"・\"scopes\"・"
+        "\"requires_human_confirmation\" を必ず書く（スキーマがほかの項目も求めていれば、それも書く）。住民本人の確認が必要なツール（writes と requires_human_confirmation を true、"
         "scopes は扱う fields をすべて含む空でない配列）: " + "、".join(confirm)
         + "。それ以外（writes は false。扱う fields があれば scopes に含める）: " + "、".join(others) + "。この一覧にないツールは宣言しない。",
     ]

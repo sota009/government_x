@@ -174,6 +174,65 @@ python3 -m runner check --app app --json   # 機械が読む形（終了コー�
 - 生成アプリが出す宣言ファイル（マニフェストなど）は、`app/` の下の `.json` として出力できます。
 - 領域別のゲートは、PR 上の検査、または `--result-json` の結果を受け取る後段で実行する想定です。runner 自身は、リポジトリ内のほかのプログラムを実行しません。
 
+## 行政機能を選択した要求の出力（`gov_output.py`）
+
+行政機能（`gov/capabilities/catalog.json` の ID）を選択した要求に対して、生成物が持つものと、その検査を 1 つのモジュールに置いています。
+選択の読み取り（Issue の `<!-- intake-capabilities-v1:... -->`）と、生成・修復・PR 検査からの呼び出しは #64 の側にあり、このモジュールは ID を受け取るだけです。Issue の文章は読みません。
+
+| 関数 | 内容 |
+|---|---|
+| `rules(selected_ids, procedures=None)` | 生成・修復のモデルに渡す固定の規則。選択がなければ空文字列。Issue の文章は入らない（要求の名前は、これまでどおりデータ `issue.title` として渡る） |
+| `findings(app_dir, selected_ids, procedures=None, base_manifest=UNKNOWN)` | 1 つの変更の指摘。`[]` が合格 |
+| `tree_findings(app_dir)` | Issue なしで判定できる分。任意のコミットの `app/` に使える。`app/gov-manifest.json` がなければ `[]` |
+| `provenance(selected_ids, files)` | あるコミットの `app/` のファイル（バイト列）が示す値と、その出所。ダッシュボード用（#63） |
+
+生成物の契約（選択が 1 つ以上あるとき）:
+
+- **設定** `app/gov-manifest.json`: チェックイン済みの `gov/contracts/gov-manifest.schema.json` に合う JSON（入れ子も含め、スキーマにないキーは不可）。
+  `capabilities` に、選択された ID がすべて入っている。ID ごとに、カタログの `manifest_key` のブロックがある（形は `gov/capabilities/<ID>/manifest-contract.json`）。
+  `capabilities` にない機能のブロックは書けない。契約の `example_` で始まる仮の値は残せない。
+  選択されていない ID を足せるのは、変更の起点のコミットがすでにその ID を持っていたときだけ（生成済みのアプリの更新は続けられ、要求が選んでいない機能は有効にならない）。
+- **画面** `app/index.html`（1 画面。画面は増やさない）:
+  `capabilities` の ID ごとに `data-gov-capability="<ID>"` の要素、`programs` の値ごとに `data-gov-procedure="<値>"` の要素があり、設定にない値は付いていない。
+  `data-gov-action` を付けた無効化されていない `button` / `input` / `select` / `textarea` が 1 つ以上、
+  `data-gov-result` と `role="status"`（または `aria-live`）を付けた結果の要素が 1 つ以上あり、結果の要素は HTML の時点では空。スクリプトがあり、`app_name` が画面の文言にある。
+- **手続き** `app/service.json`（行政手続き API の宣言。形は `gov_api/contract.py` の 1 か所）があるとき: `programs` はその `procedures` と同じ ID・同じ順で、
+  `capabilities` に `citizen-agent-mcp` がある。版 2 の `workflows` の題名は画面に表示されている。宣言を必須にするかどうかは API の経路の規則（#52）で、ここでは求めない。
+- `gov/` にチェックイン済みの見本の丸写し（JSON として同じ設定、256 バイト以上で同じ内容のファイル）は指摘になります。名前や手続きが見本と同じであることは指摘になりません。
+- 選択がない要求には、規則も追加の画面もありません。
+
+`procedures`（Issue が求める API の手続き）を渡すと、`programs` がちょうどその ID であることも確かめます。
+
+これらはファイルを読むだけで、生成されたコードを実行しません。操作して結果が出ることは、ブラウザで確かめます。
+
+```bash
+python3 -m runner.gov_output_ui --app app              # 0: 合格（または行政機能の宣言なし） / 1: 不合格 / 2: 未実行（合格ではない）
+python3 -m runner.gov_output_ui --app app --required   # 検査の関門として使う形: 未実行も 1（失敗）
+python3 -m runner.gov_output_ui --doctor               # 見つかったブラウザと、それが起動するか
+```
+
+`app/gov-manifest.json` が機能を 1 つも挙げていない（またはファイルがない）`app/` には操作する画面がないので、何も実行せず 0 で終わります。
+挙げているときは、ローカル固定テストと上の静的な検査に合格した `app/` だけを、一時的な写しとしてヘッドレスの Chromium で開きます。
+`data-gov-action` の要素を 1 回ずつ操作し、空だった `data-gov-result` に文言が出て、スクリプトのエラーがないことを確かめます。
+
+生成された JavaScript を実行します。ブラウザ自身のサンドボックスは有効のまま（`--no-sandbox` は使いません）、名前解決を止め、
+すべての接続（ループバックを含む）を待ち受けのないプロキシへ向け、WebRTC の直接の通信を止めます。環境変数は `PATH` と一時的な `HOME` だけで、トークンは渡りません。
+これはブラウザの設定による防御で、OS のサンドボックスではありません。秘密を持たない CI のジョブで実行してください。
+
+ブラウザは Python の依存ではなく、実行する環境が用意します。自動ではダウンロードしません。
+
+| 環境 | 使うブラウザ |
+|---|---|
+| GitHub Actions（`ubuntu-24.04`） | イメージに入っている Google Chrome（`google-chrome`）。追加の手順は不要 |
+| 手元の macOS / Linux、常駐のファクトリー | `chrome-headless-shell`。画面のないセッション（launchd、SSH）でも動く。`npx --yes playwright@1.65.2 install chromium-headless-shell` で利用者のキャッシュに入り、自動で見つかる |
+
+- 探す順は、`--browser` か環境変数 `GOV_OUTPUT_UI_BROWSER`（指定があればそれだけを使い、ほかで代用しない）、`PATH` の `google-chrome-stable` / `google-chrome` / `chromium` / `chromium-browser` / `chrome-headless-shell`、Playwright のキャッシュ。
+  見つかったものを順に試し、起動できなかったブラウザは、そのブラウザ自身のエラー行を添えて報告します。
+- Ubuntu 23.10 以降では、AppArmor の設定がある場所に入った Chrome だけがサンドボックスを作れます。別の場所に展開した Chromium は `No usable sandbox!` で止まるので、パッケージ版を先に試します。
+- macOS のデスクトップ版 Chrome は、画面のないセッションでは起動に失敗します（`CVDisplayLink...`）。そこでは `chrome-headless-shell` を使います。
+- `ci.gate` が候補を検査する子プロセスと、`python3 -m factory install` で登録した常駐サービスは、`HOME` が空か別の場所になります。そこでは `GOV_OUTPUT_UI_BROWSER` に実行ファイルのパスを指定します（この変数だけは引き継がれます。トークンは引き継がれません）。
+- 単体テスト（`runner/tests/test_gov_output.py`）は、ブラウザが見つかれば 2 件の要求の画面を実際に操作します。見つかったのに起動できないときは失敗です。1 つも見つからない端末では skip になり、合格としては数えません。
+
 ## 実演（GitHub に接続しない）
 
 保存済みのモデル出力を使い、手元の複製に対して最後まで通します。GitHub にも claude にも接続しません。
@@ -219,6 +278,8 @@ python3 -m unittest discover -s runner/tests -p 'test_*.py'
 | `generator.py` | ツールなしの `claude -p` の起動と、出力の受け取り |
 | `safe_write.py` | 出力の検査と、安全な書き込み |
 | `checks.py` | ローカル固定テスト |
+| `gov_output.py` | 行政機能を選択した要求の出力の契約と検査 |
+| `gov_output_ui.py` | 生成された画面をブラウザで 1 回操作する確認 |
 | `gitops.py` | git（claim、commit、条件付き push） |
 | `github.py` | `gh` 経由の GitHub 操作と、オフライン用の代役 |
 | `render.py` | コミットメッセージ、PR 本文、コメントの文面 |

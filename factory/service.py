@@ -16,7 +16,8 @@ import threading
 LABEL_PREFIX = "x.government.factory."
 # Copied from the installing shell into the service. Names only from this list: no token ever goes into the plist.
 ENV_COPY = ("PATH", "LANG", "LC_ALL", "AWS_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
-            "XDG_STATE_HOME", "FACTORY_RUNNER_STATE", "FACTORY_RESILIENCE_STATE")
+            "XDG_STATE_HOME", "FACTORY_RUNNER_STATE", "FACTORY_RESILIENCE_STATE",
+            "GOV_OUTPUT_UI_BROWSER")  # the browser runner/gov_output_ui.py operates a generated screen with (a path)
 
 
 class Sidecar(threading.Thread):

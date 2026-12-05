@@ -145,10 +145,12 @@ class RunnerTest(TempDirMixin, unittest.TestCase):
     def output(self, ids=IDS, change=None):
         out = demo_output()
         out["files"].append({"path": "app/service.json", "content": json.dumps(h.service(), ensure_ascii=False) + "\n"})
-        doc = h.manifest(ids)
+        h.declare(out, ids)
         if change:
+            item = next(f for f in out["files"] if f["path"] == "app/gov-manifest.json")
+            doc = json.loads(item["content"])
             change(doc)
-        out["files"].append({"path": "app/gov-manifest.json", "content": json.dumps(doc, ensure_ascii=False, indent=1) + "\n"})
+            item["content"] = json.dumps(doc, ensure_ascii=False, indent=1) + "\n"
         return out
 
     def test_selected_capabilities_reach_the_model_and_the_checked_declaration_reaches_the_pull_request(self):

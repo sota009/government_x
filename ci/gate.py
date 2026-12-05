@@ -55,7 +55,10 @@ _DEPTH_ENV = "FACTORY_GATE_ACTIVE"
 REVISION_SOURCES = ("ci", "runner/checks.py", "runner/service_contract.py",
                     # ci-gov: its own code, the pack's gates and contracts it applies, the runtime it observes
                     "gov_gate", "gov/gates", "gov/adapter", "gov/capabilities", "gov/profile", "gov_api")
-_ENV_PASS = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "TERM")
+_ENV_PASS = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "TERM",
+             # The operator's choice of browser for runner/gov_output_ui.py: a path, not a credential. The child's HOME
+             # is empty, so a browser in the user's cache is only reachable through this.
+             "GOV_OUTPUT_UI_BROWSER")
 
 
 @dataclass

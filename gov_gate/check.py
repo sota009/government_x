@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -265,7 +266,7 @@ def check_app(app_dir: str | Path, selected: tuple[str, ...] | None = None) -> O
 
 
 def output_module() -> Any:
-    """runner.gov_output (#65: the rules of the generated manifest and screen), when this checkout has it."""
+    """runner.gov_output (the rules of the generated manifest and screen), when this checkout has it."""
     import importlib
     import importlib.util
 
@@ -283,8 +284,19 @@ def candidate_findings(root: str | Path, selected: tuple[str, ...], procedures: 
     findings = [f.render() for f in check_app(app, selected or None).findings]
     module = output_module()
     if module is not None:
-        findings += module.findings(str(app), tuple(selected), procedures, **output_args)
+        findings += [_output_finding(text).render()
+                     for text in module.findings(str(app), tuple(selected), procedures, **output_args)]
     return findings
+
+
+_OUTPUT_TEXT = re.compile(r"\[[a-z-]+\] (app/[^\s:]+): (.*)", re.S)
+
+
+def _output_finding(text: object) -> Finding:
+    """A finding of runner.gov_output ("[gov-output] app/<file>: message") as a finding of this check, so that
+    the same finding reads the same wherever it is reported (pull request check, local gate, runner, repair)."""
+    m = _OUTPUT_TEXT.fullmatch(str(text))
+    return Finding(CHECK, "output", m.group(2), m.group(1)) if m else Finding(CHECK, "output", str(text), APP_DIR)
 
 
 def _commit(root: Path) -> str:
@@ -310,8 +322,7 @@ def run(root: Path) -> tuple[list[Finding], list[str]]:
     out = check_app(root / APP_DIR, selected)
     module = output_module()
     if module is not None:
-        out.findings += [Finding(CHECK, "output", str(text), _site(profile()["manifest"]))
-                         for text in module.tree_findings(str(root / APP_DIR))]
+        out.findings += [_output_finding(text) for text in module.tree_findings(str(root / APP_DIR))]
     commit = _commit(root)
     notes = list(out.notes)
     if selected is not None:
