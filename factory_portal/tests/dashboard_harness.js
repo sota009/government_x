@@ -55,6 +55,7 @@ async function main() {
   for (const session of scenario.sessions) sessions.push(await runSession(scenario.config, session));
   process.stdout.write(JSON.stringify({
     sessions, release: dashboard.RELEASE, artifacts: dashboard.ARTIFACTS, ciCheck: dashboard.CI_CHECK, ciChildren: dashboard.CI_CHILDREN,
+    titles: (scenario.titles || []).map(([number, title]) => dashboard.displayTitle(number, title)),
     stages: dashboard.STAGES, params: (scenario.params || []).map((p) => dashboard.parseIssueParam(p)),
     specTexts: (scenario.specTexts || []).map((t) => dashboard.specText(t)),
     indexes: (scenario.indexes || []).map((payload) => dashboard.readSnapshotIndex(payload, scenario.config.repo)),

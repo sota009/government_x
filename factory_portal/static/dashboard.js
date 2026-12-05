@@ -3,20 +3,20 @@
 // Read-only and unauthenticated: only GET requests, no credentials, nothing is written anywhere.
 //
 // A stage is shown as confirmed only when the repository proves it for the selected issue:
-//   受付            the issue itself (label target:app)
-//   仕様化          the operator's "factory-form-accepted" comment naming the fingerprint of the current body
-//   実装PR          the runner's pull request from factory/issue-<n>
-//   独立レビューとCI  check run `factory-ci` and the operator's review verdict, both for the PR's head commit
-//   マージ          the pull request's merge commit on main
-//   開発検証/本番検証 jobs `dev` / `production` of a release.yml run whose commit contains that merge commit
-// Everything else is 待ち (proven not to have happened yet), 未確認 (cannot be proven) or 取得不能 (the read failed).
+//   Intake          the issue itself (label target:app)
+//   Spec            the operator's "factory-form-accepted" comment naming the fingerprint of the current body
+//   Implementation PR  the runner's pull request from factory/issue-<n>
+//   Review and CI   check run `factory-ci` and the operator's review verdict, both for the PR's head commit
+//   Merge           the pull request's merge commit on main
+//   Dev / Production verification  jobs `dev` / `production` of a release.yml run whose commit contains that merge commit
+// Everything else is Waiting (proven not to have happened yet), Unconfirmed (cannot be proven) or Unavailable (the read failed).
 (function () {
   const STAGES = [
-    ["intake", "受付"], ["spec", "仕様化"], ["pr", "実装PR"], ["review", "独立レビューとCI"],
-    ["merge", "マージ"], ["dev", "開発検証"], ["production", "本番検証"],
+    ["intake", "Intake"], ["spec", "Spec"], ["pr", "Implementation PR"], ["review", "Review and CI"],
+    ["merge", "Merge"], ["dev", "Dev verification"], ["production", "Production verification"],
   ];
   const STATE_LABEL = {
-    done: "確認済み", running: "実行中", failed: "失敗", waiting: "待ち", unknown: "未確認", unavailable: "取得不能",
+    done: "Confirmed", running: "Running", failed: "Failed", waiting: "Waiting", unknown: "Unconfirmed", unavailable: "Unavailable",
   };
   const APP_LABEL = "target:app";
   const FORM_LABEL = "intake:request";
@@ -43,7 +43,7 @@
     productionStep: "Deploy the verified artifact to production",
   };
   const ARTIFACTS = { manifest: "app/gov-manifest.json", service: "app/service.json" };
-  const PROCEDURE_NAMES = { "move-in": "転入届", childbirth: "出生届と児童手当" };
+  const PROCEDURE_NAMES = { "move-in": "Move-in notification", childbirth: "Birth registration and child allowance" };
   const MAX_PAGES = 5;
   const MAX_RELEASES = 4;
   const MAX_RUNS_PER_COMMIT = 3;
@@ -58,6 +58,32 @@
   const ID = /^[a-z][a-z0-9-]{0,63}$/;
 
   // ---------------------------------------------------------------- reading untrusted API data
+
+  // The records on GitHub stay as they were filed. What this page prints is English: a title or free text that
+  // was written in Japanese is replaced by the summary below (only while the record still reads exactly so) or
+  // by a plain description, and the record itself is one link away.
+  const JAPANESE = /[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+  const ENGLISH_TITLES = {
+    "公開モック行政手続きアプリの英語化（Move-in and Birth Registration）": "Make the public mock government procedures app English (Move-in and Birth Registration)",
+    "転入・出産の模擬受付を1画面で作成する": "Build a one-screen mock intake for move-in and childbirth",
+    "[sota] 行政エージェントAPI用に開発・本番のWorkerとD1を用意する": "[sota] Provision dev and production Workers and D1 for the government agent API",
+    "受付デモのトップページを見出しのみの表示にする": "Show only the heading on the intake demo's top page",
+    "受付デモのトップページに持ち物の案内を一行追加する": "Add one line about what to bring to the intake demo's top page",
+    "[Factory 実証用] 新着 PR の自動検知・再レビューを確認する": "[Factory proof] Confirm automatic detection and re-review of new PRs",
+    "ファクトリー動作確認用の静的デモページ「開発要求の受付デモ」を作成する": "Create the static demo page \"Development request intake demo\" for checking the factory",
+  };
+  const english = (value, fallback) => (typeof value === "string" && JAPANESE.test(value) ? fallback : value);
+  function displayTitle(number, title) {
+    const original = typeof title === "string" ? title.trim() : "";
+    if (!original) return `Request #${number}`;
+    if (!JAPANESE.test(original)) return original;
+    if (Object.prototype.hasOwnProperty.call(ENGLISH_TITLES, original)) return ENGLISH_TITLES[original];
+    const repair = /^\[factory-repair\] PR #([1-9][0-9]{0,8}) の修正$/.exec(original);
+    if (repair) return `[factory-repair] Fix for PR #${repair[1]}`;
+    return `Request #${number} (title recorded in Japanese)`;
+  }
+  // A request closed as "not planned" was withdrawn: it is not a run.
+  const cancelled = (state, reason) => state === "closed" && reason === "not_planned";
 
   function text(value, limit) {
     return typeof value === "string" ? value.slice(0, limit || 300) : "";
@@ -319,7 +345,7 @@
       && Number.isFinite(payload.generatedAt) && isList(payload.requests, (r) => Number.isInteger(r.number));
     return ok ? {
       at: payload.generatedAt,
-      items: payload.requests.slice(0, 100).map((r) => ({
+      items: payload.requests.slice(0, 100).filter((r) => !cancelled(r.state, r.stateReason)).map((r) => ({
         number: r.number, title: text(r.title, 300), state: text(r.state, 20), createdAt: text(r.createdAt, 30),
       })),
     } : null;
@@ -466,7 +492,7 @@
 
     async function release(pr) {
       const merge = pr.mergeSha;
-      const deployments = await list("deployments", "dev への配備の一覧",
+      const deployments = await list("deployments", "deployments to dev",
         `/deployments?environment=${RELEASE.environment}`, norm.deployment);
       const entries = [];
       if (!deployments.data) return { deployments, entries };
@@ -478,16 +504,16 @@
         const entry = { sha: commit, runs: [] };
         entries.push(entry);
         entry.compare = commit === merge ? { data: { status: "identical" }, at: now() }
-          : await one(`compare:${merge}...${commit}`, "コミットの比較", `/compare/${merge}...${commit}?per_page=1`,
+          : await one(`compare:${merge}...${commit}`, "commit comparison", `/compare/${merge}...${commit}?per_page=1`,
             norm.compare, { keep: () => true });
         if (!entry.compare.data || !["ahead", "identical"].includes(entry.compare.data.status)) continue;
-        entry.list = await one(`runs:${commit}`, "release の実行",
+        entry.list = await one(`runs:${commit}`, "release runs",
           `/actions/workflows/${RELEASE.file}/runs?head_sha=${commit}&per_page=20`, norm.runs);
         const runs = (entry.list.data || [])
           .filter((run) => run.path === RELEASE.path && run.headSha === commit && run.branch === BASE_BRANCH)
           .sort((a, b) => a.id - b.id).slice(0, MAX_RUNS_PER_COMMIT);
         for (const run of runs) {
-          const jobs = await one(`jobs:${run.id}:${run.attempt}`, "release のジョブ", `/actions/runs/${run.id}/jobs?per_page=50`,
+          const jobs = await one(`jobs:${run.id}:${run.attempt}`, "release jobs", `/actions/runs/${run.id}/jobs?per_page=50`,
             norm.jobs, { keep: (data) => run.status === "completed" && data.every((job) => job.status === "completed") });
           entry.runs.push({ run, jobs });
         }
@@ -502,19 +528,19 @@
       snap.issue = await one("issue", "Issue", `/issues/${issueNumber}`, norm.issue);
       const issue = snap.issue.data;
       if (issue && !issue.isPull && issue.labels.includes(APP_LABEL)) {
-        snap.comments = await list("comments", "Issue のコメント", `/issues/${issueNumber}/comments`,
+        snap.comments = await list("comments", "Issue comments", `/issues/${issueNumber}/comments`,
           norm.issueComment, { tag: snap.issue.stale ? "" : issue.updatedAt });
         const owner = repo.split("/")[0];
-        snap.pulls = await list("pulls", "実装PR", `/pulls?head=${owner}:factory/issue-${issueNumber}&state=all`,
+        snap.pulls = await list("pulls", "implementation PR", `/pulls?head=${owner}:factory/issue-${issueNumber}&state=all`,
           norm.pull, { keep: (data) => Boolean(choosePull(data) && choosePull(data).mergedAt) });
         const pr = snap.pulls.data ? choosePull(snap.pulls.data) : null;
         if (pr && pr.head) {
           const tag = snap.pulls.stale ? "" : pr.updatedAt;
-          snap.prComments = await list(`prComments:${pr.number}`, "PR のコメント", `/issues/${pr.number}/comments`,
+          snap.prComments = await list(`prComments:${pr.number}`, "PR comments", `/issues/${pr.number}/comments`,
             norm.prComment, { tag });
-          snap.reviews = await list(`reviews:${pr.number}`, "PR のレビュー", `/pulls/${pr.number}/reviews`,
+          snap.reviews = await list(`reviews:${pr.number}`, "PR reviews", `/pulls/${pr.number}/reviews`,
             norm.review, { tag });
-          snap.checks = await one(`checks:${pr.head}`, "CI の結果", `/commits/${pr.head}/check-runs?per_page=100`,
+          snap.checks = await one(`checks:${pr.head}`, "CI results", `/commits/${pr.head}/check-runs?per_page=100`,
             norm.checks, { keep: (data) => Boolean(pr.mergedAt) && ["pass", "fail"].includes(ciStatus(data).state) });
           snap.artifacts = {};
           for (const name of Object.keys(ARTIFACTS)) snap.artifacts[name] = await artifact(name, pr.head);
@@ -536,7 +562,8 @@
       if (result.ok && !Array.isArray(result.data)) result = failure("invalid", 200);
       if (!result.ok) return { error: result };
       return {
-        data: result.data.filter((raw) => raw && Number.isInteger(raw.number) && !raw.pull_request).map((raw) => ({
+        data: result.data.filter((raw) => raw && Number.isInteger(raw.number) && !raw.pull_request
+          && !cancelled(raw.state, raw.state_reason)).map((raw) => ({
           number: raw.number, title: text(raw.title, 300), state: text(raw.state, 20), createdAt: text(raw.created_at, 30),
         })),
       };
@@ -633,12 +660,12 @@
 
   function failureText(error) {
     if (!error) return "";
-    if (error.kind === "rate") return "GitHub の閲覧回数の上限に達しています";
-    if (error.kind === "network") return "GitHub に接続できませんでした";
-    if (error.kind === "forbidden") return `GitHub が読み取りを拒否しました（${error.status}）`;
-    if (error.kind === "missing") return "GitHub に見つかりませんでした（404）";
-    if (error.kind === "invalid") return "GitHub の応答を読み取れませんでした";
-    return `GitHub がエラーを返しました（${error.status}）`;
+    if (error.kind === "rate") return "GitHub's anonymous read limit has been reached";
+    if (error.kind === "network") return "GitHub could not be reached";
+    if (error.kind === "forbidden") return `GitHub refused the read (${error.status})`;
+    if (error.kind === "missing") return "not found on GitHub (404)";
+    if (error.kind === "invalid") return "GitHub's answer could not be read";
+    return `GitHub returned an error (${error.status})`;
   }
 
   /** Turns one collected snapshot into what the page shows. Pure: no clock, no network, no DOM. */
@@ -651,8 +678,8 @@
       issueNumber: n, at: snap.at, errors: snap.errors || [], rate: snap.rate || null, calls: snap.calls || 0,
       links: [
         { label: `Issue #${n}`, url: `${root}/issues/${n}` },
-        { label: "実装PR（ブランチ factory/issue-" + n + "）", url: `${root}/pulls?q=${encodeURIComponent(`is:pr head:factory/issue-${n}`)}` },
-        { label: "release の実行一覧", url: `${root}/actions/workflows/${RELEASE.file}` },
+        { label: "Implementation PR (branch factory/issue-" + n + ")", url: `${root}/pulls?q=${encodeURIComponent(`is:pr head:factory/issue-${n}`)}` },
+        { label: "release runs", url: `${root}/actions/workflows/${RELEASE.file}` },
       ],
       stages: [], content: null, final: false,
     };
@@ -662,16 +689,22 @@
     const issue = issueRes.data;
     if (!issue) {
       view.problem = issueRes.error && issueRes.error.kind === "missing" ? "missing" : "unavailable";
-      view.problemText = view.problem === "missing" ? `Issue #${n} は見つかりません。` : `Issue #${n} を取得できません。${failureText(issueRes.error)}。`;
+      view.problemText = view.problem === "missing" ? `Issue #${n} was not found.` : `Issue #${n} could not be read: ${failureText(issueRes.error)}.`;
       view.final = view.problem === "missing";
       return view;
     }
-    view.issue = { number: n, title: issue.title, state: issue.state, user: issue.user, url: issue.url || `${root}/issues/${n}`,
+    view.issue = { number: n, title: displayTitle(n, issue.title), originalTitle: issue.title, state: issue.state, user: issue.user, url: issue.url || `${root}/issues/${n}`,
       createdAt: issue.createdAt, stale: Boolean(issueRes.stale), at: issueRes.at };
+    if (cancelled(issue.state, issue.stateReason) && !issue.isPull) {
+      view.problem = "cancelled";
+      view.problemText = `Issue #${n} was closed as not planned. It is not shown as a run.`;
+      view.final = true;
+      return view;
+    }
     if (issue.isPull || !issue.labels.includes(APP_LABEL)) {
       view.problem = "not-app";
-      view.problemText = issue.isPull ? `#${n} は Pull Request です。アプリへの要求（${APP_LABEL} の Issue）ではありません。`
-        : `Issue #${n} には ${APP_LABEL} のラベルがありません。アプリへの要求ではないため、進捗は表示しません。`;
+      view.problemText = issue.isPull ? `#${n} is a pull request, not an app request (an Issue labelled ${APP_LABEL}).`
+        : `Issue #${n} has no ${APP_LABEL} label. It is not an app request, so no progress is shown.`;
       view.final = true;
       return view;
     }
@@ -695,51 +728,51 @@
     const own = (comments.data || []).filter((c) => c.user === operator);
     const spec = issue.spec;
 
-    // 受付
-    stage("intake", "done", `${issue.user} が Issue #${n} を作成しました。`, [link(`Issue #${n}`, view.issue.url)], [issueRes], issue.user, issue.createdAt);
+    // Intake
+    stage("intake", "done", `${issue.user} opened Issue #${n}.`, [link(`Issue #${n}`, view.issue.url)], [issueRes], issue.user, issue.createdAt);
 
-    // 仕様化
+    // Spec
     let specDone = false;
     if (spec.form) {
       const parked = own.filter((c) => c.kind === "form-parked").pop();
-      if (parked) stage("spec", "failed", "仕様化できなかったため、自動処理が止まっています。", [link("停止の記録", parked.url)], [issueRes, comments], operator, parked.at);
-      else if (!have(comments)) stage("spec", "unavailable", "Issue のコメントを取得できないため、仕様化の記録を確認できません。", [], [comments]);
-      else stage("spec", "waiting", "本文はフォームで送信されたままです。仕様化の記録はまだありません。", [], [issueRes, comments]);
+      if (parked) stage("spec", "failed", "The request could not be turned into a spec, so automatic processing has stopped.", [link("Stop record", parked.url)], [issueRes, comments], operator, parked.at);
+      else if (!have(comments)) stage("spec", "unavailable", "The Issue comments could not be read, so the spec record cannot be confirmed.", [], [comments]);
+      else stage("spec", "waiting", "The body is still as submitted through the form. There is no spec record yet.", [], [issueRes, comments]);
     } else if (issue.labels.includes(FORM_LABEL)) {
       const accepted = own.filter((c) => c.kind === "accepted");
       const match = accepted.find((c) => spec.requestId && c.requestId === spec.requestId && spec.digest && c.spec === spec.digest);
       specDone = Boolean(match) && spec.headings;
-      if (specDone) stage("spec", "done", `${operator} が受付を記録し、その記録と現在の本文の指紋（${spec.digest}）が一致しています。`, [link("受付の記録", match.url)], [issueRes, comments], operator, match.at);
-      else if (!have(comments)) stage("spec", "unavailable", "Issue のコメントを取得できないため、受付の記録を確認できません。", [], [comments]);
-      else if (accepted.length) stage("spec", "unknown", "受付の記録はありますが、現在の本文と一致しません（記録のあとで本文が変わっています）。", [link("受付の記録", accepted[accepted.length - 1].url)], [issueRes, comments]);
-      else stage("spec", "unknown", "本文はフォームの形ではありませんが、受付の記録コメントがありません。", [], [issueRes, comments]);
+      if (specDone) stage("spec", "done", `${operator} recorded the acceptance, and that record matches the fingerprint of the current body (${spec.digest}).`, [link("Acceptance record", match.url)], [issueRes, comments], operator, match.at);
+      else if (!have(comments)) stage("spec", "unavailable", "The Issue comments could not be read, so the acceptance record cannot be confirmed.", [], [comments]);
+      else if (accepted.length) stage("spec", "unknown", "There is an acceptance record, but it does not match the current body (the body changed after the record).", [link("Acceptance record", accepted[accepted.length - 1].url)], [issueRes, comments]);
+      else stage("spec", "unknown", "The body is not in the form's shape, but there is no acceptance record comment.", [], [issueRes, comments]);
     } else {
       specDone = issue.user === operator && spec.headings && (Boolean(spec.requestId) || spec.incident);
-      if (specDone) stage("spec", "done", `${operator} が作成した仕様の Issue です（受付の目印と「達成したいこと」「仕様・制約」「完了条件」があります）。`, [link(`Issue #${n}`, view.issue.url)], [issueRes], operator, issue.createdAt);
-      else stage("spec", "unknown", "仕様として確認できる記録がありません。", [], [issueRes]);
+      if (specDone) stage("spec", "done", `A spec Issue written by ${operator} (it carries the acceptance marker and the goal, constraints and completion criteria sections).`, [link(`Issue #${n}`, view.issue.url)], [issueRes], operator, issue.createdAt);
+      else stage("spec", "unknown", "There is no record that confirms this as a spec.", [], [issueRes]);
     }
 
-    // 実装PR
+    // Implementation PR
     const pulls = snap.pulls || {};
     const pr = have(pulls) ? choosePull(pulls.data) : null;
     const prLink = pr ? link(`PR #${pr.number}`, pr.url || `${root}/pull/${pr.number}`) : null;
-    if (!have(pulls)) stage("pr", "unavailable", "実装PRの一覧を取得できません。", [], [pulls]);
-    else if (pr && pr.mergedAt) stage("pr", "done", `PR #${pr.number} が作成され、マージ済みです。`, [prLink], [pulls], pr.user, pr.createdAt);
-    else if (pr && pr.state === "open") stage("pr", "done", `PR #${pr.number} が作成されています（最新コミット ${short(pr.head)}${pr.draft ? "、ドラフト" : ""}）。`, [prLink], [pulls], pr.user, pr.createdAt);
-    else if (pr) stage("pr", "failed", `PR #${pr.number} はマージされずに閉じられました。`, [prLink], [pulls], pr.user, pr.updatedAt);
+    if (!have(pulls)) stage("pr", "unavailable", "The list of implementation PRs could not be read.", [], [pulls]);
+    else if (pr && pr.mergedAt) stage("pr", "done", `PR #${pr.number} was opened and has been merged.`, [prLink], [pulls], pr.user, pr.createdAt);
+    else if (pr && pr.state === "open") stage("pr", "done", `PR #${pr.number} is open (latest commit ${short(pr.head)}${pr.draft ? ", draft" : ""}).`, [prLink], [pulls], pr.user, pr.createdAt);
+    else if (pr) stage("pr", "failed", `PR #${pr.number} was closed without being merged.`, [prLink], [pulls], pr.user, pr.updatedAt);
     else {
       const last = own.filter((c) => ["started", "runner-failed", "runner-parked", "gate-retry"].includes(c.kind)).pop();
-      if (last && last.kind === "gate-retry") stage("pr", "waiting", "前回はローカル検査で止まりました。検査が更新されたため、実装のやり直しを待っています。", [link("やり直しの記録", last.url)], [pulls, comments], operator, last.at);
-      else if (last && last.kind === "started") stage("pr", "running", `runner が着手しました（ブランチ factory/issue-${n}）。PR はまだありません。`, [link("着手の記録", last.url)], [pulls, comments], operator, last.at);
+      if (last && last.kind === "gate-retry") stage("pr", "waiting", "The last attempt stopped at the local checks. The checks have been updated, so the implementation is waiting to be retried.", [link("Retry record", last.url)], [pulls, comments], operator, last.at);
+      else if (last && last.kind === "started") stage("pr", "running", `The runner has started (branch factory/issue-${n}). There is no PR yet.`, [link("Start record", last.url)], [pulls, comments], operator, last.at);
       else if (last) stage("pr", "failed", last.kind === "runner-parked"
-        ? `実装に繰り返し失敗したため、自動処理が止まっています。${last.gate ? "ローカル検査で止まったので、検査が更新されると 1 度やり直します。" : ""}`
-        : "runner は PR を作成できませんでした。", [link("失敗の記録", last.url)], [pulls, comments], operator, last.at);
-      else stage("pr", "waiting", `ブランチ factory/issue-${n} の PR はまだありません。`, [], [pulls, comments]);
+        ? `The implementation failed repeatedly, so automatic processing has stopped.${last.gate ? " It stopped at the local checks, so it is retried once when the checks are updated." : ""}`
+        : "The runner could not open a PR.", [link("Failure record", last.url)], [pulls, comments], operator, last.at);
+      else stage("pr", "waiting", `There is no PR from branch factory/issue-${n} yet.`, [], [pulls, comments]);
     }
 
-    // 独立レビューとCI
+    // Review and CI
     const upstream = have(pulls) ? "waiting" : "unknown";
-    const noPr = have(pulls) ? "実装PRがまだありません。" : "実装PRを確認できないため、判定できません。";
+    const noPr = have(pulls) ? "There is no implementation PR yet." : "The implementation PR cannot be confirmed, so this cannot be decided.";
     if (!pr) stage("review", upstream, noPr, [], []);
     else {
       const checks = snap.checks || {};
@@ -747,16 +780,16 @@
       const verdict = reviewVerdict(pr.head, operator, (snap.prComments || {}).data, (snap.reviews || {}).data);
       const reviewRead = have(snap.prComments) && have(snap.reviews);
       const review = verdict ? verdict.kind : reviewRead ? "none" : "unavailable";
-      const ciText = { pass: "成功", fail: "失敗", running: "実行中", none: "まだ始まっていません", unavailable: "取得できません",
-        children: `GitHub Actions が検査中（${(ci.names || []).join("、")}。判定はこのあとの ${CI_CHECK}）`,
-        inconclusive: `結果なし（${ci.conclusion || "不明"}）` }[ci.state];
-      const reviewText = { approved: "承認", changes: "修正を要求", none: "まだありません", unavailable: "取得できません" }[review];
+      const ciText = { pass: "passed", fail: "failed", running: "running", none: "not started yet", unavailable: "unavailable",
+        children: `GitHub Actions is checking (${(ci.names || []).join(", ")}; the result comes from ${CI_CHECK} afterwards)`,
+        inconclusive: `no result (${ci.conclusion || "unknown"})` }[ci.state];
+      const reviewText = { approved: "approved", changes: "changes requested", none: "none yet", unavailable: "unavailable" }[review];
       const state = ci.state === "fail" || review === "changes" ? "failed"
         : ci.state === "pass" && review === "approved" ? "done"
           : ci.state === "unavailable" || review === "unavailable" ? "unavailable"
             : ci.state === "running" || ci.state === "children" ? "running" : ci.state === "inconclusive" ? "unknown" : "waiting";
-      stage("review", state, `PR #${pr.number} の最新コミット ${short(pr.head)} に対して、CI（${CI_CHECK}）: ${ciText}、独立レビュー: ${reviewText}。`,
-        [link(ci.state === "children" ? "GitHub Actions の検査" : `CI（${CI_CHECK}）`, ci.url), verdict ? link("レビューの判定", verdict.url) : null],
+      stage("review", state, `For the latest commit ${short(pr.head)} of PR #${pr.number}: CI (${CI_CHECK}): ${ciText}; independent review: ${reviewText}.`,
+        [link(ci.state === "children" ? "GitHub Actions checks" : `CI (${CI_CHECK})`, ci.url), verdict ? link("Review verdict", verdict.url) : null],
         [pulls, checks, snap.prComments, snap.reviews], verdict ? verdict.user : "", verdict ? verdict.at : ci.at);
       // The two halves of this stage, each with its own account and time.
       view.review = {
@@ -766,47 +799,47 @@
       };
     }
 
-    // マージ
+    // Merge
     const merged = Boolean(pr && pr.mergedAt && pr.mergeSha && pr.base === BASE_BRANCH);
     if (!pr) stage("merge", upstream, noPr, [], []);
-    else if (merged) stage("merge", "done", `PR #${pr.number} は ${BASE_BRANCH} にマージされました（マージコミット ${short(pr.mergeSha)}）。`, [link(`コミット ${short(pr.mergeSha)}`, `${root}/commit/${pr.mergeSha}`)], [pulls], "", pr.mergedAt);
-    else if (pr.state === "open") stage("merge", "waiting", `PR #${pr.number} はまだマージされていません。`, [prLink], [pulls]);
-    else if (pr.mergedAt) stage("merge", "unknown", `PR #${pr.number} のマージ先またはマージコミットを確認できません。`, [prLink], [pulls]);
-    else stage("merge", "failed", `PR #${pr.number} はマージされずに閉じられました。`, [prLink], [pulls], "", pr.updatedAt);
+    else if (merged) stage("merge", "done", `PR #${pr.number} was merged into ${BASE_BRANCH} (merge commit ${short(pr.mergeSha)}).`, [link(`Commit ${short(pr.mergeSha)}`, `${root}/commit/${pr.mergeSha}`)], [pulls], "", pr.mergedAt);
+    else if (pr.state === "open") stage("merge", "waiting", `PR #${pr.number} has not been merged yet.`, [prLink], [pulls]);
+    else if (pr.mergedAt) stage("merge", "unknown", `The merge target or merge commit of PR #${pr.number} cannot be confirmed.`, [prLink], [pulls]);
+    else stage("merge", "failed", `PR #${pr.number} was closed without being merged.`, [prLink], [pulls], "", pr.updatedAt);
 
-    // 開発検証・本番検証
+    // Dev and production verification
     for (const id of ["dev", "production"]) {
-      const env = id === "dev" ? "開発環境（dev）" : "本番環境（production）";
+      const env = id === "dev" ? "the dev environment" : "the production environment";
       if (!merged) {
-        stage(id, pr ? "waiting" : upstream, pr ? "マージのあとに実行されます。" : noPr, [], []);
+        stage(id, pr ? "waiting" : upstream, pr ? "Runs after the merge." : noPr, [], []);
         continue;
       }
       const rel = snap.release || { deployments: {}, entries: [] };
       if (!have(rel.deployments)) {
-        stage(id, "unavailable", "release の配備記録を取得できません。", [], [rel.deployments]);
+        stage(id, "unavailable", "The release deployment records could not be read.", [], [rel.deployments]);
         continue;
       }
       const found = releaseState(rel.entries, id);
       const sources = [rel.deployments, found.stale ? { stale: true, at: found.at } : null];
-      const where = found.run ? `release の実行 ${found.run.id}（コミット ${short(found.sha)}）` : "";
+      const where = found.run ? `release run ${found.run.id} (commit ${short(found.sha)})` : "";
       const batch = found.sha && found.sha !== pr.mergeSha
-        ? `このコミットがマージコミット ${short(pr.mergeSha)} を含むことを比較で確認しています。` : "";
+        ? ` A comparison confirms that this commit contains merge commit ${short(pr.mergeSha)}.` : "";
       const when = found.job ? found.job.at : "";
-      const evidence = found.job ? [link(`${id === "dev" ? RELEASE.devJob : RELEASE.productionJob} ジョブ`, found.job.url),
-        batch ? link("コミットの比較", `${root}/compare/${pr.mergeSha}...${found.sha}`) : null] : [];
+      const evidence = found.job ? [link(`${id === "dev" ? RELEASE.devJob : RELEASE.productionJob} job`, found.job.url),
+        batch ? link("Commit comparison", `${root}/compare/${pr.mergeSha}...${found.sha}`) : null] : [];
       if (found.state === "done") {
         // A finished job of a finished run does not change any more: an unreadable list of newer deployments
         // takes nothing away from it.
-        stage(id, "done", `${where}で、${env}の${id === "dev" ? "配備と検証" : "配備"}が成功しました。${batch}`, evidence, [], ACTIONS_NAME, when);
+        stage(id, "done", `In ${where}, ${id === "dev" ? "deployment and verification" : "deployment"} on ${env} succeeded.${batch}`, evidence, [], ACTIONS_NAME, when);
         if (id === "production") view.final = true;
-      } else if (found.state === "failed") stage(id, "failed", `${where}で、${env}のジョブが失敗しました。`, evidence, sources, ACTIONS_NAME, when);
-      else if (found.state === "running") stage(id, "running", `${where}で、${env}のジョブが実行中です。`, evidence, sources, ACTIONS_NAME, when);
-      else if (found.state === "waiting") stage(id, "waiting", `${where}で、${env}のジョブが開始の承認を待っています。`, evidence, sources);
-      else if (found.state === "unknown") stage(id, "unknown", `${where}の${env}のジョブは、成功を確認できる結果ではありません（${found.job.conclusion || "不明"}）。`, evidence, sources);
-      else if (found.incomplete) stage(id, "unavailable", "マージ後の release の実行を一部取得できないため、判定できません。", [], [rel.deployments]);
+      } else if (found.state === "failed") stage(id, "failed", `In ${where}, the job for ${env} failed.`, evidence, sources, ACTIONS_NAME, when);
+      else if (found.state === "running") stage(id, "running", `In ${where}, the job for ${env} is running.`, evidence, sources, ACTIONS_NAME, when);
+      else if (found.state === "waiting") stage(id, "waiting", `In ${where}, the job for ${env} is waiting for approval to start.`, evidence, sources);
+      else if (found.state === "unknown") stage(id, "unknown", `The job for ${env} in ${where} did not end in a result that confirms success (${found.job.conclusion || "unknown"}).`, evidence, sources);
+      else if (found.incomplete) stage(id, "unavailable", "Some release runs after the merge could not be read, so this cannot be decided.", [], [rel.deployments]);
       else stage(id, "waiting", found.attempts
-        ? `マージを含む release の実行はありますが、${env}のジョブは実行されていません（スキップ）。`
-        : `マージを含むコミットでの${id === "dev" ? "" : "開発検証と"}${env}への配備は、まだ記録されていません。`, [], sources);
+        ? `There are release runs that contain the merge, but the job for ${env} did not run (skipped).`
+        : `No ${id === "dev" ? "" : "dev verification and "}deployment to ${env} is recorded yet for a commit that contains the merge.`, [], sources);
     }
 
     const earlier = view.stages.filter((s) => s.stale).map((s) => s.checkedAt);
@@ -814,22 +847,21 @@
     const position = view.stages.findIndex((s) => s.state !== "done");
     view.position = position < 0 ? view.stages.length : position + 1;
     view.current = position < 0 ? null : view.stages[position];
-    view.summary = position < 0 ? "本番検証まで確認済みです。"
-      : `現在の位置: ${position + 1}/${view.stages.length} ${view.current.label}（${view.current.stateLabel}）`;
-    if (issue.state === "closed" && issue.stateReason === "not_planned") view.note = "この Issue は「対応しない」として閉じられています。";
+    view.summary = position < 0 ? "Confirmed through production verification."
+      : `Current position: ${position + 1}/${view.stages.length} ${view.current.label} (${view.current.stateLabel})`;
 
-    // この要求の内容: 選択機能は仕様から、マニフェストと手続きは実装PRのコミットにあるファイルから。
+    // What the request contains: the selected capabilities from the spec, the manifest and procedures from the files in the PR's commit.
     const artifactView = (name) => {
       const path = ARTIFACTS[name];
       const res = (snap.artifacts || {})[name];
       if (!pr || !pr.head) {
-        return have(pulls) ? { state: "absent", path, text: "未生成（実装PRがまだありません）" }
-          : { state: "unavailable", path, text: "取得できません（実装PRを確認できません）" };
+        return have(pulls) ? { state: "absent", path, text: "Not generated (there is no implementation PR yet)" }
+          : { state: "unavailable", path, text: "Unavailable (the implementation PR cannot be confirmed)" };
       }
-      const source = { label: `PR #${pr.number} のコミット ${short(pr.head)} の ${path}`, url: `${root}/blob/${pr.head}/${path}` };
-      if (!have(res)) return { state: "unavailable", path, text: `取得できません（${failureText(res && res.error) || "未取得"}）` };
-      if (!res.data.present) return { state: "absent", path, text: `未生成（PR #${pr.number} のコミット ${short(pr.head)} に ${path} はありません）` };
-      if (!res.data.valid) return { state: "invalid", path, text: `${path} はありますが、JSON として読み取れません`, source };
+      const source = { label: `${path} at commit ${short(pr.head)} of PR #${pr.number}`, url: `${root}/blob/${pr.head}/${path}` };
+      if (!have(res)) return { state: "unavailable", path, text: `Unavailable (${failureText(res && res.error) || "not read"})` };
+      if (!res.data.present) return { state: "absent", path, text: `Not generated (commit ${short(pr.head)} of PR #${pr.number} has no ${path})` };
+      if (!res.data.valid) return { state: "invalid", path, text: `${path} exists but cannot be read as JSON`, source };
       return Object.assign({ state: "present", path, source }, res.data.value);
     };
     const manifest = artifactView("manifest");
@@ -837,8 +869,8 @@
     view.content = {
       // Does the generated manifest name exactly the capabilities the spec selected? null: cannot be compared.
       matchesSelection: specDone && manifest.state === "present" ? sameSet(spec.capabilities, manifest.capabilities) : null,
-      spec: specDone ? { state: "recorded", capabilities: spec.capabilities, procedures: spec.procedures, source: link(`Issue #${n} の仕様`, view.issue.url) }
-        : { state: spec.form ? "pending" : "unknown", text: spec.form ? "仕様化の前です" : "未確認（仕様の記録を確認できません）", capabilities: [], procedures: [] },
+      spec: specDone ? { state: "recorded", capabilities: spec.capabilities, procedures: spec.procedures, source: link(`Spec in Issue #${n}`, view.issue.url) }
+        : { state: spec.form ? "pending" : "unknown", text: spec.form ? "Before the spec is written" : "Unconfirmed (the spec record cannot be confirmed)", capabilities: [], procedures: [] },
       manifest,
       service: artifactView("service"),
     };
@@ -910,8 +942,8 @@
       };
       return (await Promise.all(sources.map(read))).filter(Boolean);
     };
-    const time = (ms) => new Date(ms).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
-    const day = (iso) => (iso ? new Date(iso).toLocaleString("ja-JP", { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
+    const time = (ms) => new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+    const day = (iso) => (iso ? new Date(iso).toLocaleString("en-GB", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
     const load = (key) => {
       try {
         return JSON.parse(storage.getItem(key) || "null");
@@ -925,15 +957,15 @@
       } catch (error) { /* storage is optional */ }
     };
     const numberForm = () => el("form", { action: DETAIL_PATH, class: "open-by-number" }, [
-      el("label", { for: "issueNumber", text: "Issue 番号で開く" }),
+      el("label", { for: "issueNumber", text: "Open by Issue number" }),
       el("input", { id: "issueNumber", name: "issue", type: "number", min: "1", max: "9999999", required: true, inputmode: "numeric" }),
-      el("button", { type: "submit", text: "開く" }),
+      el("button", { type: "submit", text: "Open" }),
     ]);
 
     async function showList(message) {
-      heading.textContent = "要求の進捗";
-      doc.title = "要求の進捗";
-      const key = `factory-dashboard:1:${repo}:list`;
+      heading.textContent = "Request progress";
+      doc.title = "Request progress";
+      const key = `factory-dashboard:2:${repo}:list`;
       const cached = load(key);
       const stored = cached && Number.isFinite(cached.at) && Array.isArray(cached.items) ? cached : null;
       const snapshot = (await published("index.json")).map((payload) => readSnapshotIndex(payload, repo))
@@ -943,7 +975,7 @@
       let source = fresh(snapshot, 10) ? snapshot : fresh(stored, 5) ? stored : null;
       let problem = "";
       if (!source) {
-        app.replaceChildren(el("p", { class: "state", role: "status", text: "GitHub から要求の一覧を読み込んでいます。" }));
+        app.replaceChildren(el("p", { class: "state", role: "status", text: "Loading the list of requests from GitHub." }));
         const tracker = createTracker({ repo, operator, issue: 0, fetch: env.fetch, now: env.now, digest: sha256Prefix });
         const result = await tracker.listRequests();
         if (result.data) {
@@ -951,9 +983,9 @@
           save(key, source);
         } else {
           source = [snapshot, stored].filter(Boolean).sort((x, y) => y.at - x.at)[0] || null;
-          problem = `GitHub から一覧を取得できません。${failureText(result.error)}。`
-            + (result.error.kind === "rate" && result.error.resetAt ? `${time(result.error.resetAt)} 以降にもう一度開いてください。` : "")
-            + (source ? `${day(source.at)} 時点の一覧を表示しています。` : "");
+          problem = `The list could not be read from GitHub: ${failureText(result.error)}.`
+            + (result.error.kind === "rate" && result.error.resetAt ? ` Open this page again after ${time(result.error.resetAt)}.` : "")
+            + (source ? ` Showing the list as of ${day(source.at)}.` : "");
         }
       }
       const items = source ? source.items : null;
@@ -962,17 +994,17 @@
       if (problem) parts.push(el("p", { class: "notice", role: "alert", text: problem }));
       if (items && items.length) {
         parts.push(el("ul", { class: "requests" }, items.map((item) => el("li", {}, [
-          el("a", { href: `${DETAIL_PATH}?issue=${item.number}`, text: `#${item.number} ${item.title}` }),
-          el("span", { class: "meta", text: `${item.state === "open" ? "進行中または未着手" : "クローズ済み"}・${day(item.createdAt)}` }),
+          el("a", { href: `${DETAIL_PATH}?issue=${item.number}`, text: `#${item.number} ${displayTitle(item.number, item.title)}` }),
+          el("span", { class: "meta", text: `${item.state === "open" ? "open" : "closed"} · ${day(item.createdAt)}` }),
         ]))));
-      } else if (items) parts.push(el("p", { class: "state", text: `${APP_LABEL} の Issue はまだありません。` }));
+      } else if (items) parts.push(el("p", { class: "state", text: `There is no ${APP_LABEL} Issue yet.` }));
       parts.push(numberForm());
-      parts.push(el("p", { class: "meta" }, [external({ label: `GitHub で ${APP_LABEL} の Issue を見る`, url: `https://github.com/${repo}/issues?q=${encodeURIComponent(`is:issue label:${APP_LABEL}`)}` })]));
+      parts.push(el("p", { class: "meta" }, [external({ label: `See the ${APP_LABEL} Issues on GitHub`, url: `https://github.com/${repo}/issues?q=${encodeURIComponent(`is:issue label:${APP_LABEL}`)}` })]));
       app.replaceChildren(...parts);
     }
 
     function names(list, catalog) {
-      return list.map((id) => (catalog[id] ? `${catalog[id]}（${id}）` : id));
+      return list.map((id) => (catalog[id] ? `${catalog[id]} (${id})` : id));
     }
 
     function contentSection(content, catalog) {
@@ -980,55 +1012,55 @@
         el("dt", { text: term }),
         el("dd", {}, [
           Array.isArray(value) ? el("ul", {}, value.map((v) => el("li", { text: v }))) : el("span", { text: value }),
-          source ? el("span", { class: "source" }, [doc.createTextNode("出所: "), external(source)]) : null,
+          source ? el("span", { class: "source" }, [doc.createTextNode("Source: "), external(source)]) : null,
         ]),
       ];
       const list = (items, empty) => (items.length ? items : empty);
       const rows = [];
       const spec = content.spec;
       if (spec.state === "recorded") {
-        rows.push(...row("選択された機能", list(names(spec.capabilities, catalog), "仕様に機能の選択は記録されていません"), spec.source));
-        if (spec.procedures.length) rows.push(...row("仕様に記録された手続き", spec.procedures.map((id) => (PROCEDURE_NAMES[id] ? `${PROCEDURE_NAMES[id]}（${id}）` : id)), spec.source));
-      } else rows.push(...row("選択された機能", spec.text));
+        rows.push(...row("Selected capabilities", list(names(spec.capabilities, catalog), "The spec records no selected capabilities"), spec.source));
+        if (spec.procedures.length) rows.push(...row("Procedures recorded in the spec", spec.procedures.map((id) => (PROCEDURE_NAMES[id] ? `${PROCEDURE_NAMES[id]} (${id})` : id)), spec.source));
+      } else rows.push(...row("Selected capabilities", spec.text));
       const m = content.manifest;
       if (m.state === "present") {
-        rows.push(...row("行政マニフェスト", [
-          `アプリ名: ${m.appName || "記載なし"}`,
-          `機能: ${list(names(m.capabilities, catalog), ["記載なし"]).join("、")}`
-            + (content.matchesSelection === null ? "" : content.matchesSelection ? "（仕様の選択と一致）" : "（仕様の選択と一致しません）"),
-          `手続き: ${list(m.programs, ["記載なし"]).join("、")}`,
-          m.tools.length ? `AIエージェント用の操作: ${m.tools.join("、")}` : null,
-          ...m.settings.map((item) => `設定 ${item.key}: ${item.value}`),
+        rows.push(...row("Government manifest", [
+          `App name: ${english(m.appName, "recorded in Japanese; see the source") || "not stated"}`,
+          `Capabilities: ${list(names(m.capabilities, catalog), ["not stated"]).join(", ")}`
+            + (content.matchesSelection === null ? "" : content.matchesSelection ? " (matches the selection in the spec)" : " (does not match the selection in the spec)"),
+          `Procedures: ${list(m.programs, ["not stated"]).join(", ")}`,
+          m.tools.length ? `Operations for AI agents: ${m.tools.join(", ")}` : null,
+          ...m.settings.map((item) => `Setting ${item.key}: ${english(item.value, "recorded in Japanese; see the source")}`),
         ].filter(Boolean), m.source));
-      } else rows.push(...row("行政マニフェスト", m.text, m.source));
+      } else rows.push(...row("Government manifest", m.text, m.source));
       const s = content.service;
-      if (s.state === "present") rows.push(...row("住民の手続き（API の宣言）", list(s.procedures.map((id) => `${s.titles[id] || PROCEDURE_NAMES[id] || id}（${id}）`), "記載なし"), s.source));
-      else rows.push(...row("住民の手続き（API の宣言）", s.text, s.source));
-      return el("section", { class: "panel" }, [el("h2", { text: "この要求の内容" }), el("dl", { class: "content" }, rows)]);
+      if (s.state === "present") rows.push(...row("Resident procedures (API declaration)", list(s.procedures.map((id) => `${PROCEDURE_NAMES[id] || english(s.titles[id], "") || id} (${id})`), "not stated"), s.source));
+      else rows.push(...row("Resident procedures (API declaration)", s.text, s.source));
+      return el("section", { class: "panel" }, [el("h2", { text: "What this request contains" }), el("dl", { class: "content" }, rows)]);
     }
 
     function render(view, status, catalog) {
       const title = view.issue ? view.issue.title || `Issue #${view.issueNumber}` : `Issue #${view.issueNumber}`;
       heading.textContent = title;
       doc.title = `#${view.issueNumber} ${title}`;
-      const parts = [el("p", { class: "back" }, [el("a", { href: DETAIL_PATH, text: "← 要求の一覧" })])];
+      const parts = [el("p", { class: "back" }, [el("a", { href: DETAIL_PATH, text: "← All requests" })])];
       if (view.issue) {
         parts.push(el("p", { class: "meta" }, [
-          doc.createTextNode(`Issue #${view.issueNumber}・${view.issue.user}・${day(view.issue.createdAt)}・${view.issue.state === "open" ? "オープン" : "クローズ済み"}・`),
-          external({ label: "GitHub で開く", url: view.issue.url }),
+          doc.createTextNode(`Issue #${view.issueNumber} · ${view.issue.user} · ${day(view.issue.createdAt)} · ${view.issue.state === "open" ? "open" : "closed"} · `),
+          external({ label: "Open on GitHub", url: view.issue.url }),
         ]));
       }
       if (view.problem) parts.push(el("p", { class: "notice", role: "alert", text: view.problemText }));
-      const shown = view.readAt ? `${time(view.readAt)} に読み取った内容を表示しています。` : "";
+      const shown = view.readAt ? ` Showing what was read at ${time(view.readAt)}.` : "";
       if (view.rateLimit) {
-        const until = view.rateLimit.resetAt ? `${time(view.rateLimit.resetAt)} 以降は GitHub から直接読み直します。` : "";
+        const until = view.rateLimit.resetAt ? ` After ${time(view.rateLimit.resetAt)} it is read from GitHub directly again.` : "";
         parts.push(el("p", { class: "notice", role: view.stages.length ? "status" : "alert", text:
-          "GitHub のログインなしでの閲覧回数の上限（同じネットワークから1時間に60回）に達しています。"
-          + (view.stages.length ? shown + (status.snapshot ? "ポータルが配信する読み取り結果を約1分ごとに読み直します。" : "") + until
-            : `${until}それまでは下のリンクから GitHub で直接確認できます。`) }));
+          "GitHub's limit for reads without sign-in (60 an hour from one network) has been reached."
+          + (view.stages.length ? shown + (status.snapshot ? " The readings the portal publishes are read again about every minute." : "") + until
+            : `${until} Until then the links below open the same records on GitHub.`) }));
       } else if (view.errors.length && !view.problem) {
         parts.push(el("p", { class: "notice", role: "alert", text:
-          `一部を取得できませんでした（${[...new Set(view.errors.map((e) => `${e.label}: ${failureText(e)}`))].join("、")}）。取得できなかった段階は「取得不能」と表示するか、前に読み取った内容を表示しています。${shown}` }));
+          `Some of it could not be read (${[...new Set(view.errors.map((e) => `${e.label}: ${failureText(e)}`))].join("; ")}). A stage that could not be read shows Unavailable or what was read before.${shown}` }));
       }
       if (view.stages.length) {
         parts.push(el("p", { class: "summary", role: "status", text: view.summary }));
@@ -1036,16 +1068,16 @@
         parts.push(el("ol", { class: "stages" }, view.stages.map((s, index) => el("li", { "data-state": s.state, "aria-current": view.current && view.position === index + 1 ? "step" : false }, [
           el("div", { class: "stage-head" }, [el("h2", { text: s.label }), el("span", { class: "badge", text: s.stateLabel })]),
           el("p", { class: "detail", text: s.detail }),
-          s.stale && view.at - s.checkedAt > RECENT_MS ? el("p", { class: "stale", text: `${time(s.checkedAt)} に読み取った内容です。` }) : null,
-          s.evidence.length ? el("p", { class: "evidence" }, [doc.createTextNode("根拠: "), ...s.evidence.flatMap((e, i) => [i ? doc.createTextNode("・") : null, external(e)])]) : null,
+          s.stale && view.at - s.checkedAt > RECENT_MS ? el("p", { class: "stale", text: `Read at ${time(s.checkedAt)}.` }) : null,
+          s.evidence.length ? el("p", { class: "evidence" }, [doc.createTextNode("Evidence: "), ...s.evidence.flatMap((e, i) => [i ? doc.createTextNode(" · ") : null, external(e)])]) : null,
         ]))));
       }
       if (view.content) parts.push(contentSection(view.content, catalog));
       parts.push(el("div", { class: "refresh" }, [
         el("p", { class: "meta", id: "refreshState", role: "status", text: status.text }),
-        el("button", { type: "button", id: "refresh", text: "いま更新", disabled: status.busy }),
+        el("button", { type: "button", id: "refresh", text: "Refresh now", disabled: status.busy }),
       ]));
-      parts.push(el("p", { class: "meta direct" }, [doc.createTextNode("GitHub で直接確認: "), ...view.links.flatMap((l, i) => [i ? doc.createTextNode("・") : null, external(l)])]));
+      parts.push(el("p", { class: "meta direct" }, [doc.createTextNode("Check directly on GitHub: "), ...view.links.flatMap((l, i) => [i ? doc.createTextNode(" · ") : null, external(l)])]));
       app.replaceChildren(...parts);
       doc.getElementById("refresh").addEventListener("click", () => env.refresh());
     }
@@ -1072,10 +1104,10 @@
         if (busy) return;
         busy = true;
         env.clearTimeout(timer);
-        if (last) render(last.view, { text: "読み込んでいます。", busy: true, snapshot: last.status.snapshot }, catalog);
+        if (last) render(last.view, { text: "Loading.", busy: true, snapshot: last.status.snapshot }, catalog);
         else {
           heading.textContent = `Issue #${issue}`;
-          app.replaceChildren(el("p", { class: "state", role: "status", text: "GitHub から読み込んでいます。" }));
+          app.replaceChildren(el("p", { class: "state", role: "status", text: "Loading from GitHub." }));
         }
         // Every copy is offered; per value the newest read wins (seed keeps what is newer).
         const snapshots = (await published(`issue-${issue}.json`)).map((payload) => readSnapshot(payload, repo, issue)).filter(Boolean);
@@ -1086,12 +1118,12 @@
         save(limitKey, view.limitedUntil);
         failures = view.errors.length ? failures + 1 : 0;
         busy = false;
-        const status = { busy: false, snapshot, text: `最終確認 ${time(view.at)}` };
-        if (view.final) status.text += view.problem ? "" : "・本番検証まで確認できたため、自動更新を止めました。";
+        const status = { busy: false, snapshot, text: `Last checked ${time(view.at)}` };
+        if (view.final) status.text += view.problem ? "" : " · Confirmed through production verification, so automatic refresh has stopped.";
         else {
           const delay = nextDelay(view, env.now(), failures, snapshot);
           dueAt = env.now() + delay;
-          status.text += `・次の自動更新 ${time(dueAt)} ごろ（この画面を表示している間だけ）`;
+          status.text += ` · Next automatic refresh around ${time(dueAt)} (only while this page is shown)`;
           timer = env.setTimeout(() => (doc.hidden ? null : refresh()), delay);
         }
         last = { view, status };
@@ -1106,13 +1138,13 @@
 
     const issue = parseIssueParam(env.search);
     if (issue === null) return showList("");
-    if (Number.isNaN(issue)) return showList("URL の issue= には Issue 番号を指定してください。");
+    if (Number.isNaN(issue)) return showList("The issue= part of the URL must be an Issue number.");
     return showIssue(issue);
   }
 
   const api = {
     STAGES, STATE_LABEL, RELEASE, ARTIFACTS, CI_CHECK, CI_CHILDREN, createTracker, derive, nextDelay, specText, parseIssueParam,
-    readSnapshot, readSnapshotIndex, start, failureText, digest: sha256Prefix, ACTIONS_NAME, DETAIL_PATH,
+    readSnapshot, readSnapshotIndex, start, failureText, displayTitle, english, cancelled, digest: sha256Prefix, ACTIONS_NAME, DETAIL_PATH,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   if (typeof window !== "undefined" && typeof document !== "undefined") {

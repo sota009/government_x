@@ -103,7 +103,7 @@ class BuildTest(unittest.TestCase):
         self.assertFalse(re.findall(r"dashboard-app|demo-copy|sample-log|synthetic", live))
         self.assertEqual(re.findall(r'href="(/[^"]*)"', live),
                          ["/static/app.css", "/static/portal.css", "/static/dashboard.css", "/", "/dashboard/", "/demo/"])
-        self.assertRegex(live, r'<a class="nav-link" href="/demo/">デモ[^<]*</a>')
+        self.assertRegex(live, r'<a class="nav-link" href="/demo/">Recorded demo</a>')
         # The recorded replay is reachable only as a demo, and says so above the replay itself.
         self.assertIn("<title>デモ", demo)
         self.assertRegex(demo, r"<strong>デモ</strong>[^<]*実際の要求の進捗ではありません")
