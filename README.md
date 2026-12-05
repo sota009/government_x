@@ -1,38 +1,56 @@
-# government_x
+# ClearPath Government Software Factory
 
-全体の設計は [docs/factory-design.md](docs/factory-design.md) にあります。
+ClearPath turns a public-service team's request into a tested, deployed web app. A team describes what a resident should be able to do. The factory turns that request into acceptance criteria, builds the app, and keeps a record of how each change was reviewed and released. We built ClearPath for the c0mpiled-15 hackathon.
 
-## 開発要求の出し方（正式な入口）
+**Start with a shipped request.** Follow request #68 on the public factory dashboard, then try the resident screen below. The dashboard shows evidence from GitHub. The replay walks through a recorded ward-office scenario, including failed checks and repairs. [Live dashboard for request #68](https://clearpath-factory.pages.dev/dashboard/?issue=68) · [Recorded demo](https://clearpath-factory.pages.dev/demo/)
 
-**[New issue → App request](https://github.com/sota009/government_x/issues/new?template=app-request.yml)** を開き、
-「What should be built」を書いて送信します（フォームは英語です。#85）。書くのはこの 1 欄だけで、タイトル・ラベル・担当者を選ぶ必要はありません。
-どの端末からでも送信でき、実行用の PC が止まっている間に出した要求も、復帰したときにまとめて処理されます。
+## The app the factory shipped
 
-処理するのは、GitHub が記録した Issue の作成者が `o-shina` または `sota009` の要求だけです（本文やコメントに書かれた
-アカウント名は判定に使いません）。送信した Issue がそのまま仕様になり（英語の要求は Goal / Specification and constraints /
-Acceptance criteria の英語の仕様、日本語を含む要求は従来どおり「達成したいこと」「仕様・制約」「完了条件」）、
-同じ Issue に対して実装の PR が作られます。仕様の再入力・承認・手動のラベル付けはありません。
+A city team asked for a one-screen mock reception desk. A resident can select **Move in** (転入, the left button) or **Childbirth** (出産, the right button). The page acknowledges the selection immediately. Select the other procedure and the message changes in place. A screen reader can announce the new message. Both actions run in the browser. The demo collects no resident details and sends no filing to a government office.
 
-## 常駐サービス（要求の受付からマージまで）
+The team can open the deployment through Cloudflare Access. Anyone with a clone can try the same HTML and JavaScript locally with Python 3. Run this from the repository root, open the local address, and try both buttons.
 
-開発要求が 1 件送信されると、仕様化、Claude Code の実装 PR、GitHub Actions、Codex の独立レビュー、
-同じ PR の修復、マージ、Issue のクローズまでを、人の操作なしで進めます。対象は上のフォームの Issue、ローカルの受付
-（[intake/](intake/README.md)）が作った Issue と、そこから作られた `factory/issue-<番号>` の PR だけです。
-1 回だけの登録、稼働の確かめ方、対象の決め方、制限は [factory/README.md](factory/README.md) にあります。
-
-```bash
-python3 -m factory once --dry-run --repo sota009/government_x   # 読むだけ。いま何をするつもりかを表示する
-python3 -m factory install --repo sota009/government_x          # macOS に常駐サービスとして登録する（1 回だけ）
-python3 -m factory status --repo sota009/government_x           # 稼働中か、対象ごとの状況
+```sh
+python3 -m http.server 8080 --bind 127.0.0.1 --directory app
 ```
 
-[docs/factory-design.md](docs/factory-design.md) の「オペレーターが起動」「オペレーターがマージ」の各段は、このサービスを登録すると自動になります。
+[Open the local app](http://127.0.0.1:8080/) · [Team deployment](https://government-x-hackathon-prod.pages.dev/) · [Original request](https://github.com/sota009/government_x/issues/68) · [Generated PR](https://github.com/sota009/government_x/pull/77) · [Successful production deployment](https://github.com/sota009/government_x/actions/runs/47499402762/job/145610111348)
 
-## PR の自動レビュー
+### What a more complex service can use
 
-ファクトリーが作った PR を GitHub から自分で見つけ、Codex CLI の独立した判定を PR のコメントに残します。
-準備（`gh` と `codex` のログイン）、稼働中かどうかの確かめ方、実証の手順は [reviewer/README.md](reviewer/README.md) にあります。
+The two-button app is a static site. For services that need to keep records, a generated app can declare its procedures in `app/service.json`. A shared Cloudflare Worker interprets that declaration and stores mock applications in D1. Through the Model Context Protocol (MCP), a resident's assistant can discover a procedure, record consent, preview the submission, ask the resident to confirm, and retrieve a receipt. Retrying the same submission returns the same receipt, so a retry cannot file a second application. The runtime uses synthetic residents. [Government API and smoke test](gov_api/README.md)
 
-```bash
-python3 -m reviewer watch
+The recorded ward-office scenario illustrates why this matters. A resident who has already provided an address should be able to reuse it for a school notice and decide which procedures receive a later address change. The scenario's request spells out the consent, audit, and confirmation requirements for that experience. [Ward-office scenario](gov/requests/ward-office-procedures.md)
+
+## How the factory builds an app
+
+1. **Specify.** The public portal opens a GitHub Issue form with the request filled in. After a team operator submits it, the factory records the goal, constraints, and acceptance criteria on that issue. English requests produce English specifications. The hackathon instance processes requests from `o-shina` and `sota009`. [Request portal](https://clearpath-factory.pages.dev/) · [GitHub request form](https://github.com/sota009/government_x/issues/new?template=app-request.yml)
+2. **Build.** Claude Code returns proposed files as structured JSON. A Python runner validates their paths, types, and sizes, writes the permitted files under `app/`, and opens a pull request. This boundary keeps the generated change from rewriting the tests that judge it. [Implementation runner](runner/README.md)
+3. **Review and repair.** GitHub Actions runs the checks below. Independently, Codex compares the diff with the issue's acceptance criteria. A failed check or requested change feeds a repair on the same PR. Repeated failures reach a retry limit and are handed back to a person. [Reviewer](reviewer/README.md) · [Repair loop](repair/README.md)
+4. **Release.** The coordinator merges only when CI and review have passed for the same latest commit. The release workflow deploys the candidate to Cloudflare Pages in development, checks the expected HTTP response for each included PR, and promotes the same artifact to production. A SHA-256 digest identifies the files that passed. [Coordinator](factory/README.md) · [Release workflow](deploy/README.md)
+
+## How quality is checked
+
+The generator and reviewer read the same versioned rules. The runner applies the repository checks before pushing a candidate, and GitHub Actions checks the submitted commit again. This gives developers and both models a common definition of a passing change. [Shared policy](ci/policy.json)
+
+| Question | Check and why it matters |
+| --- | --- |
+| Does the factory still work after a change? | Ruff and mypy catch Python code and type errors. Unit tests cover individual components. A repeatable end-to-end test uses fixed model and GitHub responses to check that a request survives the handoff from intake to generation and site validation. [CI checks](ci/README.md) · [End-to-end test](e2e/test_factory_pipeline.py) |
+| Is the generated app fit to publish? | File checks catch broken local links and credential-like strings before release. For apps that declare government capabilities, CI checks the manifest against the selected capabilities and uses a Chrome interaction test to look for a visible result. For supported API capabilities, the government checks examine events from the shared runtime, so an app cannot pass by supplying its own success log. [Site checks](ci/site_check.py) · [Government checks](gov_gate/README.md) |
+| Does it do what the requester asked? | In a test PR, the page passed automated checks but displayed `RINGO-000`. The issue required `RINGO-314`. Codex identified the mismatch and approved the corrected commit. Recording the commit ID makes the verdict traceable and prevents a later edit from inheriting approval. [Review finding](https://github.com/sota009/government_x/pull/24#issuecomment-7432553180) · [Review after repair](https://github.com/sota009/government_x/pull/24#issuecomment-7432567953) |
+| Will the same regression reach users again? | When a supported failure recurs, the recovery service can turn the evidence into a check for future builds. For example, if a required notice repeatedly disappears in development, the runner can check for that text before it opens the next PR. [Recovery and regression checks](resilience/README.md) |
+
+## Running the factory locally
+
+To run the repository checks, use Python 3.12 or newer, Git, and Node.js 20 or newer from the repository root.
+
+```sh
+python3 -m ci.bootstrap
+.venv/bin/python -m ci.checks all
+```
+
+For an operator with authenticated GitHub CLI, Claude Code, and Codex CLI sessions, the following command previews the coordinator's next actions. The service guide covers installing it as a macOS LaunchAgent, checking its status, and stopping it. [Operator guide](factory/README.md) · [Architecture and release evidence](docs/factory-design.md)
+
+```sh
+.venv/bin/python -m factory once --dry-run --repo sota009/government_x
 ```
