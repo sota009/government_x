@@ -458,6 +458,32 @@ class ResidentFlow(WorkerCase):
         self.assertNotEqual(second["receipt_number"], receipt["receipt_number"])
         self.assertEqual([c["status"] for c in self.ok(a, "get_consent_status")["consents"]].count("active"), 1)
 
+    def test_a_draft_cannot_be_moved_onto_another_purposes_consent(self):
+        a = self.w.token_a
+        move_in = self.grant(a)
+        pending = self.prepare(a, "cross-purpose-1")
+        birth = self.grant(a, "childbirth")
+        # Same key, other procedure / other content: refused, and the draft keeps its own consent.
+        self.refused("idempotency_conflict", a, "prepare_submission",
+                     {"procedure_id": "childbirth", "selections": BIRTH, "idempotency_key": "cross-purpose-1"})
+        self.ok(a, "revoke_consent", {"consent_id": move_in["consent_id"], "resident_confirmed": True})
+        self.refused("idempotency_conflict", a, "prepare_submission",
+                     {"procedure_id": "childbirth", "selections": BIRTH, "idempotency_key": "cross-purpose-1"})
+        self.assertEqual(self.rows("SELECT consent_id FROM submissions"), [(move_in["consent_id"],)])
+        self.refused("consent_revoked", a, "submit_application",
+                     {"idempotency_key": "cross-purpose-1", "confirmation_code": pending["confirmation_code"],
+                      "resident_confirmed": True})
+        # Even a row that somehow points at the other procedure's active consent is not sent.
+        conn = sqlite3.connect(self.db_file)
+        with conn:
+            conn.execute("UPDATE submissions SET consent_id = ?", (birth["consent_id"],))
+        conn.close()
+        self.refused("consent_revoked", a, "submit_application",
+                     {"idempotency_key": "cross-purpose-1", "confirmation_code": pending["confirmation_code"],
+                      "resident_confirmed": True})
+        self.assertEqual(self.ok(a, "list_receipts")["receipts"], [])
+        self.assertEqual(self.rows("SELECT status FROM submissions"), [("prepared",)])
+
     def test_residents_are_isolated_and_identifiers_stay_internal(self):
         a, b = self.w.token_a, self.w.token_b
         receipt = self.file_move_in(a)

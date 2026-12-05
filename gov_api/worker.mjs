@@ -553,10 +553,15 @@ const TOOLS = {
         )
         .bind(ctx.persona, args.idempotency_key, args.procedure_id, canonical, consent.consent_id, randomId("cnf_", 16), now)
         .run();
-      // A draft prepared under a consent that was since revoked follows the resident's new consent.
+      // A draft prepared under a consent that was since revoked follows the resident's new consent
+      // for the same procedure. Only this exact draft: a call for another procedure or other
+      // content must never move a draft onto a consent given for a different purpose.
       await ctx.db
-        .prepare("UPDATE submissions SET consent_id = ? WHERE persona_id = ? AND idempotency_key = ? AND status = 'prepared' AND consent_id <> ?")
-        .bind(consent.consent_id, ctx.persona, args.idempotency_key, consent.consent_id)
+        .prepare(
+          "UPDATE submissions SET consent_id = ? WHERE persona_id = ? AND idempotency_key = ? AND status = 'prepared' " +
+            "AND procedure_id = ? AND selections = ? AND consent_id <> ?",
+        )
+        .bind(consent.consent_id, ctx.persona, args.idempotency_key, args.procedure_id, canonical, consent.consent_id)
         .run();
       const row = await ctx.db
         .prepare("SELECT * FROM submissions WHERE persona_id = ? AND idempotency_key = ?")
@@ -622,7 +627,7 @@ const TOOLS = {
             "UPDATE submissions SET status = 'submitted', receipt_number = ?, result = ?, submitted_at = ? " +
               "WHERE persona_id = ? AND idempotency_key = ? AND status = 'prepared' AND confirmation_code = ? " +
               "AND EXISTS (SELECT 1 FROM consents c WHERE c.consent_id = submissions.consent_id " +
-              "AND c.persona_id = submissions.persona_id AND c.revoked_at IS NULL)",
+              "AND c.persona_id = submissions.persona_id AND c.procedure_id = submissions.procedure_id AND c.revoked_at IS NULL)",
           )
           .bind(receipt, JSON.stringify(officeResult(draft.procedure_id, selections)), now, ctx.persona, args.idempotency_key, args.confirmation_code),
         ...derivedFields(ctx, draft.procedure_id, selections).map((f) =>
