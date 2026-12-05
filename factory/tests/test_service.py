@@ -39,7 +39,7 @@ elif "issues?state=open" in text:
 elif "pulls?state=open" in text:
     print("\n".join(json.dumps(p) for p in data["prs"]))
 elif args[:2] == ["pr", "list"]:
-    print("[]")
+    print(json.dumps(data.get("pr_list", [])))
 elif "/comments" in text:
     pass
 else:
@@ -86,7 +86,7 @@ class CommandCase(TempDirMixin, unittest.TestCase):
 class AccountTest(CommandCase):
     def test_every_call_uses_the_expected_account_whatever_the_shell_has(self):
         use_account(REPO, ME)
-        FlowGh(REPO).open_items(ME)
+        FlowGh(REPO, ME).open_items(ME)
         self.assertEqual(self.calls()[-1]["token"], "token-of-o-shina")
 
     def test_stops_when_the_account_is_missing_or_is_someone_else(self):
@@ -104,7 +104,7 @@ class GhCallsTest(CommandCase):
         self.data["items"] = [{"number": 7, "title": "t", "body": source_body(7), "state": "open", "url": "u",
                                "user": ME, "is_pr": False}]
         self.save()
-        gh = FlowGh(REPO)
+        gh = FlowGh(REPO, ME)
         self.assertEqual(gh.open_items(ME)[0]["number"], 7)
         self.assertEqual(gh.behind_by("main", "a" * 40), 3)
         self.assertEqual(gh.merge_pr(12, "a" * 40), "f" * 40)
@@ -113,6 +113,18 @@ class GhCallsTest(CommandCase):
         self.assertEqual(merge[:4], ["api", "--method", "PUT", f"repos/{REPO}/pulls/12/merge"])
         self.assertIn("sha=" + "a" * 40, merge)
         self.assertIn("merge_method=merge", merge)
+
+
+    def test_a_fork_or_another_author_cannot_occupy_a_factory_branch(self):
+        foreign = [{"number": 50, "url": "u", "state": "OPEN", "isCrossRepository": True, "author": {"login": ME}},
+                   {"number": 51, "url": "u", "state": "MERGED", "isCrossRepository": False, "author": {"login": "x"}}]
+        self.data["pr_list"] = foreign
+        self.save()
+        self.assertIsNone(FlowGh(REPO, ME).find_pr("factory/issue-7"))
+        self.data["pr_list"] = foreign + [{"number": 52, "url": "u", "state": "CLOSED", "isCrossRepository": False,
+                                           "author": {"login": ME}}]
+        self.save()
+        self.assertEqual(FlowGh(REPO, ME).find_pr("factory/issue-7")["number"], 52)
 
 
 class CliTest(CommandCase):

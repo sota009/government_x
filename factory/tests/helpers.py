@@ -148,7 +148,8 @@ class Hub:
     def find_pr(self, branch):
         for state in ("OPEN", "MERGED", "CLOSED"):
             for pr in self.prs.values():
-                if pr["head_ref"] == branch and pr["state"] == state:
+                if (pr["head_ref"] == branch and pr["state"] == state
+                        and not pr["cross_repo"] and pr["author"] == self.login):  # as FlowGh.find_pr filters
                     return {"number": pr["number"], "url": pr["url"], "state": state}
         return None
 

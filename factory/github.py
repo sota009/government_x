@@ -1,6 +1,7 @@
 """GitHub reads and the two writes (merge, close) the coordinator adds to the
 runner's and the repair loop's client."""
 
+import json
 import os
 
 from repair.github import RepairGh
@@ -22,6 +23,25 @@ def use_account(repo, login, gh_bin="gh"):
 
 
 class FlowGh(RepairGh):
+    def __init__(self, repo, login, gh_bin="gh"):
+        super().__init__(repo, gh_bin)
+        self.login = login
+
+    def find_pr(self, branch):
+        """As the runner's, but only pull requests of this repository opened by the trusted account.
+        `--head` matches by branch name alone, so a fork could otherwise occupy `factory/issue-N`
+        and keep the issue from ever being implemented."""
+        prs = json.loads(self._run([
+            "pr", "list", "--repo", self.repo, "--head", branch, "--state", "all", "--limit", "50",
+            "--json", "number,url,state,isCrossRepository,author",
+        ]))
+        ours = [p for p in prs if not p.get("isCrossRepository") and (p.get("author") or {}).get("login") == self.login]
+        for state in ("OPEN", "MERGED", "CLOSED"):
+            for pr in ours:
+                if (pr.get("state") or "").upper() == state:
+                    return {"number": pr["number"], "url": pr["url"], "state": state}
+        return None
+
     def open_items(self, login):
         """Open issues and pull requests this account created."""
         return self._lines(f"issues?state=open&creator={login}&per_page=100", ".[] | " + _ITEM)

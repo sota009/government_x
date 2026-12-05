@@ -87,7 +87,7 @@ def coordinator(args, state, dry_run):
         lessons_file=lessons_file(args.repo),
     )
     generator = ClaudeGenerator(args.claude_bin, args.model or None, args.timeout)
-    return Coordinator(cfg, FlowGh(args.repo), generator, state, log=log)
+    return Coordinator(cfg, FlowGh(args.repo, args.login), generator, state, log=log)
 
 
 def require_tools(args):
