@@ -57,8 +57,11 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn('<html lang="ja">', html)
         self.assertIn("公開してよい内容です", html)
-        for needed in ('<label for="text">', 'id="public_ok"', 'role="alert"', 'aria-live="polite"', 'id="create"'):
+        for needed in ('<label for="text">', 'id="public_ok"', 'role="alert"', 'aria-live="polite"', 'id="create"',
+                       'id="submit"', 'id="format"'):
             self.assertIn(needed, html)
+        # 作成後に出すのは状態とリンクだけ: 結果は下書きの表示（article）の外にある
+        self.assertLess(html.index("</article>"), html.index('id="result"'))
         self.assertNotIn("http://", html)
         self.assertNotIn("https://", html)  # 外部の資源を読み込まない
         self.assertIn("default-src 'none'", headers["Content-Security-Policy"])
@@ -79,6 +82,24 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(again["issue"], created["issue"])
         self.assertTrue(again["duplicate"])
         self.assertEqual(self.client.create_calls, 1)
+
+    def test_one_submission_creates_the_issue(self):
+        payload = {"text": SAMPLE_REQUEST, "public_ok": True, "title": "偽の題", "body": "偽の本文"}
+        status, created = self.post("/api/submit", payload)
+        self.assertEqual(status, 200)
+        self.assertEqual(created["issue"], {"number": 1, "url": f"https://github.com/{REPO}/issues/1", "dry_run": False})
+        self.assertFalse(created["duplicate"])
+        self.assertNotIn("偽", self.client.issues[0]["title"] + self.client.issues[0]["body"])
+        status, again = self.post("/api/submit", payload)  # 再送信・再読み込み後の送信
+        self.assertEqual((again["issue"], again["duplicate"]), (created["issue"], True))
+        self.assertEqual((self.client.create_calls, len(self.formatter.calls)), (1, 1))
+
+    def test_submission_keeps_consent_and_secret_checks(self):
+        status, body = self.post("/api/submit", {"text": SAMPLE_REQUEST, "public_ok": False})
+        self.assertEqual((status, body["error"]["code"]), (400, "not_public"))
+        status, body = self.post("/api/submit", {"text": SAMPLE_REQUEST + " " + FAKE_TOKEN, "public_ok": True})
+        self.assertEqual(body["error"]["code"], "secret_detected")
+        self.assertEqual((self.client.create_calls, self.formatter.calls), (0, []))
 
     def test_browser_cannot_supply_issue_content(self):
         _, formatted = self.post("/api/format", {"text": SAMPLE_REQUEST, "public_ok": True})

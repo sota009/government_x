@@ -7,7 +7,7 @@ from runner.errors import ClaimConflict, PreconditionError
 
 from repair.loop import CiNotReady, HandoffNeeded, close_after_merge, manual_unlock
 from repair.render import lock_branch
-from repair.signals import fix_marker
+from repair.signals import fix_marker, sync_marker
 
 
 class RepairAfterCiFailureTest(RepairCase):
@@ -171,6 +171,17 @@ class GuardTest(RepairCase):
         self.gh.create_issue("既存", fix_marker(15, "f" * 40, 12))
         self.gh.writes.clear()
         self.refused(ClaimConflict)
+
+    def test_recorded_base_sync_is_not_a_replaced_head(self):
+        old = "f" * 40
+        fix = self.gh.create_issue("既存", fix_marker(15, old, 12) + "\n## 達成したいこと\n\n直す\n\n"
+                                   "## 仕様・制約\n\n- app のみ\n\n## 完了条件\n\n1. CI が通る\n")
+        self.gh.comment(fix["number"], sync_marker("e" * 40, self.head))  # not a chain from the recorded SHA
+        self.gh.comment(fix["number"], sync_marker(old, self.head), user="someone-else")
+        self.gh.writes.clear()
+        self.refused(ClaimConflict)
+        self.gh.comment(fix["number"], sync_marker(old, self.head))
+        self.assertEqual(self.repairer().run()["status"], "repaired")
 
     def test_lock_held_by_another_machine(self):
         git(self.seed, "push", "-q", self.bare, f"HEAD:refs/heads/{lock_branch(15)}")
