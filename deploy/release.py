@@ -7,11 +7,12 @@ locally. It reads GitHub through `gh api` (read-only), git history through
 GET requests to the two site URLs. It never calls the Cloudflare API itself.
 
 Subcommands
-  plan        decide the mode: waiting / dev (merge to main) / release
-  candidate   check the commit (and, for a release, every selected PR)
+  plan        decide the mode: waiting / skipped / release
+  candidate   check the commit, collect every PR since production and
+              resolve what each of them must show on the dev site
   stage       copy app/ into a clean directory and print its digest
   deploy      deploy the staged site to one environment and confirm it
-  verify      run the declared per-PR checks against the dev site
+  verify      run the resolved per-PR checks against the dev site
 """
 from __future__ import annotations
 
@@ -60,12 +61,27 @@ MAX_PRS = 30
 MAX_CHECKS_PER_PR = 20
 MAX_APP_COMMITS = 300
 MAX_DEPLOYMENT_PAGES = 20
+MAX_ISSUES_PER_PR = 5
 
-ISSUE_REF = re.compile(
-    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)\b[:\s]+"
-    r"((?:#\d+)(?:\s*(?:,|and)?\s*#\d+)*)",
-    re.IGNORECASE,
+# Events that start a release without a person. A finished CI run counts only
+# if it is the push build of main in this repository, run from this file.
+AUTOMATIC_EVENTS = ("workflow_run", "schedule")
+CI_WORKFLOW = ".github/workflows/pr-checks.yml"
+# Who may write the issue a pull request is verified against.
+TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+# The acceptance line the intake writes under "## 完了条件" from the request
+# (intake/formatter.py VERIFY_LINE). Only this fixed sentence is turned into a
+# check; free text is never interpreted.
+ACCEPTANCE_HEADING = re.compile(r"(?m)^## 完了条件[ \t]*$")
+ACCEPTANCE_LINE = re.compile(
+    r"^\s*(?:[-*+]\s+)?(?:\[[ xX]\]\s+)?(?:\d{1,3}[.)]\s+)?"
+    r"トップページのHTMLに「([^「」]+)」がそのまま書かれ、画面に表示される。?\s*$"
 )
+
+_ISSUE_LIST = r"\b[:\s]+((?:#\d+)(?:\s*(?:,|and)?\s*#\d+)*)"
+_CLOSING = r"close[sd]?|fix(?:e[sd])?|resolve[sd]?"
+ISSUE_REF = re.compile(rf"\b(?:{_CLOSING}|refs?){_ISSUE_LIST}", re.IGNORECASE)
+CLOSING_REF = re.compile(rf"\b(?:{_CLOSING}){_ISSUE_LIST}", re.IGNORECASE)
 ACCOUNT_ID = re.compile(r"^[0-9a-f]{32}$")
 PROJECT_NAME = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,56}[a-z0-9])?$")
 TEAM_DOMAIN = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.cloudflareaccess\.com$")
@@ -82,6 +98,10 @@ Sleep = Callable[[float], None]
 
 class GuardError(Exception):
     """A condition that must stop the deployment."""
+
+
+class Skip(Exception):
+    """Nothing to release for this commit: the run ends green without deploying."""
 
 
 # ---------------------------------------------------------------- reporting
@@ -219,15 +239,40 @@ def load_config(env: Mapping[str, str], names: tuple[str, ...]) -> dict[str, Tar
     return targets
 
 
-def plan(env: Mapping[str, str], event: str, app_dir: Path) -> tuple[str, list[str]]:
-    """Return (mode, reasons). mode is 'waiting', 'dev' or 'release'.
+def trigger_problem(env: Mapping[str, str]) -> str:
+    """Why a finished CI run must not start a release ('' if it may).
 
-    A merge to main only ever reaches dev, and waits quietly until dev is set
-    up. A release was asked for by a person, so missing settings are an error.
+    The workflow_run event also fires for failed runs, for pull requests from
+    forks and for any workflow that borrows the name. TRIGGER_SHA is the commit
+    CI verified; it must be the commit of this run (SHA), which is the head of
+    main when the event fired, so a superseded commit is never released.
     """
-    if event not in ("push", "workflow_dispatch"):
+    expected = {
+        "TRIGGER_PATH": CI_WORKFLOW,
+        "TRIGGER_CONCLUSION": "success",
+        "TRIGGER_EVENT": "push",
+        "TRIGGER_BRANCH": "main",
+        "TRIGGER_REPOSITORY": env.get("REPO", ""),
+        "TRIGGER_SHA": env.get("SHA", ""),
+    }
+    for name, want in expected.items():
+        if not want or env.get(name, "") != want:
+            return f"the CI run is not a successful build of the current main commit of this repository ({name})"
+    return ""
+
+
+def plan(env: Mapping[str, str], event: str, app_dir: Path) -> tuple[str, list[str]]:
+    """Return (mode, reasons). mode is 'waiting', 'skipped' or 'release'.
+
+    Automatic runs wait quietly until both environments are set up; the
+    scheduled run picks the release up once they are. A run started by a
+    person fails instead, so the missing settings are visible.
+    """
+    if event not in (*AUTOMATIC_EVENTS, "workflow_dispatch"):
         raise GuardError(f"unsupported event: {event}")
-    names: tuple[str, ...] = (DEV,) if event == "push" else (DEV, PRODUCTION)
+    if event == "workflow_run" and (problem := trigger_problem(env)):
+        return "skipped", [problem]
+    names = (DEV, PRODUCTION)
     reasons = []
     if not (app_dir / "index.html").is_file():
         reasons.append(f"{app_dir.name}/index.html does not exist yet")
@@ -235,11 +280,11 @@ def plan(env: Mapping[str, str], event: str, app_dir: Path) -> tuple[str, list[s
     if missing:
         reasons.append("repository variables not set: " + ", ".join(missing))
     if reasons:
-        if event == "push":
+        if event in AUTOMATIC_EVENTS:
             return "waiting", reasons
         raise GuardError("a release was requested but is not possible yet: " + "; ".join(reasons))
     load_config(env, names)
-    return ("dev" if event == "push" else "release"), []
+    return "release", []
 
 
 # ------------------------------------------------------------ GitHub facts
@@ -293,9 +338,9 @@ def parse_prs(text: str) -> list[int]:
     return sorted(numbers)
 
 
-def referenced_issues(text: str | None) -> list[int]:
+def referenced_issues(text: str | None, pattern: re.Pattern[str] = ISSUE_REF) -> list[int]:
     found: list[int] = []
-    for match in ISSUE_REF.finditer(text or ""):
+    for match in pattern.finditer(text or ""):
         for number in re.findall(r"#(\d+)", match.group(1)):
             if int(number) not in found:
                 found.append(int(number))
@@ -309,16 +354,6 @@ def is_merged_into_main(pull: Mapping[str, Any], repo_name: str, base: str = "ma
         and pull.get("merge_commit_sha")
         and base_info.get("ref") == base
         and (base_info.get("repo") or {}).get("full_name") == repo_name
-    )
-
-
-def select_merged_pull(pulls: list, sha: str, repo_name: str) -> dict:
-    for pull in pulls:
-        if is_merged_into_main(pull, repo_name) and pull.get("merge_commit_sha") == sha:
-            return pull
-    raise GuardError(
-        f"{sha} is not the merge commit of a merged pull request into main; "
-        "direct pushes are not deployed"
     )
 
 
@@ -366,21 +401,15 @@ def last_production_sha(repo: Repo) -> str | None:
     raise GuardError("too many production deployments without a success; cannot tell the production version")
 
 
-def check_push_candidate(repo: Repo, sha: str, required: str) -> dict:
-    """A merge to main: the commit must be a merged PR whose CI succeeded."""
-    pull = select_merged_pull(repo.api(f"commits/{sha}/pulls"), sha, repo.name)
-    head = str((pull.get("head") or {}).get("sha", ""))
-    passed = ci_passed(repo, head, required)
-    return {"sha": sha, "base": "", "prs": [pull_record(pull, passed)]}
-
-
-def pull_record(pull: Mapping[str, Any], passed: str) -> dict:
+def pull_record(pull: Mapping[str, Any], passed: str, checks: list[dict], source: str) -> dict:
     return {
         "number": int(pull["number"]),
         "merge_sha": str(pull.get("merge_commit_sha", "")),
         "head_sha": str((pull.get("head") or {}).get("sha", "")),
         "ci": passed,
         "issues": referenced_issues(f"{pull.get('title', '')}\n{pull.get('body') or ''}"),
+        "checks": checks,
+        "source": source,
     }
 
 
@@ -395,73 +424,70 @@ def resolve_base(repo: Repo, sha: str) -> str | None:
     if base is None:
         return None
     if base == sha:
-        raise GuardError("the release candidate is already the production version")
+        raise Skip("the candidate is already the production version")
     if not repo.is_ancestor(base, sha):
         raise GuardError(f"production version {base[:12]} is not part of the candidate {sha[:12]}")
     return base
 
 
-def check_release_candidate(repo: Repo, sha: str, prs: list[int], required: str,
-                            checks_dir: Path) -> dict:
-    """Everything that can be known before touching dev. Raises on any gap."""
+def collect_pulls(repo: Repo, base: str | None, sha: str) -> dict[int, dict]:
+    """Every merged pull request that changed app/ between production and the candidate."""
+    commits = repo.app_commits(base, sha)
+    if len(commits) > MAX_APP_COMMITS:
+        raise GuardError(f"more than {MAX_APP_COMMITS} app commits since production; release in smaller steps")
+    if not commits:
+        raise Skip("the candidate has no app change since the production version")
+    pulls: dict[int, dict] = {}
+    direct = []
+    for commit in commits:
+        owners = [pull for pull in repo.api(f"commits/{commit}/pulls") if is_merged_into_main(pull, repo.name)]
+        if not owners:
+            direct.append(commit[:12])
+        pulls.update((int(pull["number"]), pull) for pull in owners)
+    if direct:
+        raise GuardError("the candidate contains unverified app changes that belong to no merged pull request: "
+                         + ", ".join(direct))
+    if len(pulls) > MAX_PRS:
+        raise GuardError(f"more than {MAX_PRS} pull requests in one release")
+    return dict(sorted(pulls.items()))
+
+
+def check_release_candidate(repo: Repo, sha: str, required: str, checks_dir: Path) -> dict:
+    """Everything that can be known before touching dev.
+
+    Raises Skip when there is nothing to do for this commit and GuardError on
+    any gap. The pull requests are found here, never typed in.
+    """
     if not SHA.match(sha):
         raise GuardError("sha must be a full 40-character commit id")
-    if not prs:
-        raise GuardError("no pull request was selected for the release")
+    head = str((repo.api("branches/main").get("commit") or {}).get("sha", ""))
+    if head != sha:
+        raise Skip(f"superseded: main is now at {head[:12]}, which gets its own run")
     base = resolve_base(repo, sha)
-    ci_passed(repo, sha, required)
+    try:
+        ci_passed(repo, sha, required)
+    except GuardError as error:
+        raise Skip(f"not released until CI has succeeded on main: {error}") from None
 
     records, problems = [], []
-    for number in prs:
+    for number, pull in collect_pulls(repo, base, sha).items():
         try:
-            pull = repo.api(f"pulls/{number}")
-            if not is_merged_into_main(pull, repo.name):
-                raise GuardError("is not merged into main of this repository")
             merge_sha = str(pull["merge_commit_sha"])
             if not repo.is_ancestor(merge_sha, sha):
                 raise GuardError(f"is not contained in the candidate {sha[:12]}")
             if base is not None and repo.is_ancestor(merge_sha, base):
                 raise GuardError(f"is already in the production version {base[:12]}")
             passed = ci_passed(repo, str((pull.get("head") or {}).get("sha", "")), required)
-            load_checks(checks_dir, number)
-            records.append(pull_record(pull, passed))
+            records.append(pull_record(pull, passed, *resolve_checks(repo, checks_dir, pull)))
         except GuardError as error:
             problems.append(f"#{number}: {error}")
     if problems:
         raise GuardError("release blocked:\n  " + "\n  ".join(problems))
-
-    check_coverage(repo, base, sha, prs)
-    check_own_checks(checks_dir, prs)
+    check_own_checks({record["number"]: record["checks"] for record in records})
     return {"sha": sha, "base": base or "", "prs": records}
 
 
-def check_coverage(repo: Repo, base: str | None, sha: str, prs: list[int]) -> None:
-    """Every app/ change between production and the candidate must belong to a selected PR."""
-    commits = repo.app_commits(base, sha)
-    if len(commits) > MAX_APP_COMMITS:
-        raise GuardError(f"more than {MAX_APP_COMMITS} app commits since production; release in smaller steps")
-    if not commits:
-        raise GuardError("the candidate has no app change since the production version; nothing to release")
-    selected, unselected, direct = set(prs), set(), []
-    for commit in commits:
-        owners = {int(pull["number"]) for pull in repo.api(f"commits/{commit}/pulls")
-                  if is_merged_into_main(pull, repo.name)}
-        if not owners:
-            direct.append(commit[:12])
-        unselected |= owners - selected
-    problems = []
-    if unselected:
-        problems.append(
-            "app changes from pull requests that were not selected: "
-            + ", ".join(f"#{n}" for n in sorted(unselected))
-        )
-    if direct:
-        problems.append("app changes that belong to no merged pull request: " + ", ".join(direct))
-    if problems:
-        raise GuardError("the candidate contains unverified app changes; " + "; ".join(problems))
-
-
-# ------------------------------------------------------- declared PR checks
+# ------------------------------------------------- what each PR must show
 
 
 def load_checks(checks_dir: Path, number: int) -> list[dict]:
@@ -510,22 +536,82 @@ def _valid_check(item: object, where: str) -> dict:
     return {"name": name, "path": path, "status": status, "contains": list(contains)}
 
 
-def check_own_checks(checks_dir: Path, prs: list[int]) -> None:
+def issue_checks(issue: Mapping[str, Any], pull: Mapping[str, Any]) -> list[dict]:
+    """Checks taken from the acceptance lines of the issue a pull request closes.
+
+    The expectation comes from the request, written before the pull request
+    existed, by a member of the repository. It is never read from the app.
+    """
+    if "pull_request" in issue:
+        raise GuardError("is a pull request, not an issue")
+    if issue.get("author_association") not in TRUSTED_ASSOCIATIONS:
+        raise GuardError("was not written by a member of this repository")
+    created, opened = str(issue.get("created_at") or ""), str(pull.get("created_at") or "")
+    if not created or not opened or created >= opened:
+        raise GuardError("was not written before the pull request")
+    parts = ACCEPTANCE_HEADING.split(issue.get("body") or "", maxsplit=1)
+    section = re.split(r"(?m)^#{1,2}\s", parts[1])[0] if len(parts) == 2 else ""
+    texts: list[str] = []
+    for line in section.splitlines():
+        match = ACCEPTANCE_LINE.match(line)
+        if match and match.group(1).strip() and match.group(1) not in texts:
+            texts.append(match.group(1))
+    if not texts:
+        raise GuardError("has no verifiable acceptance line under '## 完了条件' "
+                         "(expected: トップページのHTMLに「...」がそのまま書かれ、画面に表示される)")
+    return [_valid_check({"name": f"完了条件「{text}」"[:120], "path": "/", "contains": [text]},
+                         f"issue #{issue.get('number')}") for text in texts[:MAX_CHECKS_PER_PR]]
+
+
+def resolve_checks(repo: Repo, checks_dir: Path, pull: Mapping[str, Any]) -> tuple[list[dict], str]:
+    """(checks, where they come from) for one pull request, or GuardError.
+
+    A declaration file in the candidate wins. Otherwise every issue the pull
+    request closes must supply acceptance lines. There is no fallback such as
+    "the page answers 200".
+    """
+    number = int(pull["number"])
+    path = checks_dir / f"{number}.json"
+    if path.is_symlink() or path.exists():
+        return load_checks(checks_dir, number), f"{CHECKS_DIR}/{number}.json"
+    issues = referenced_issues(f"{pull.get('title', '')}\n{pull.get('body') or ''}", CLOSING_REF)
+    if not issues:
+        raise GuardError(f"no behaviour check: it closes no issue and {CHECKS_DIR}/{number}.json is missing")
+    if len(issues) > MAX_ISSUES_PER_PR:
+        raise GuardError(f"closes more than {MAX_ISSUES_PER_PR} issues")
+    checks: list[dict] = []
+    for issue_number in issues:
+        try:
+            found = issue_checks(repo.api(f"issues/{issue_number}"), pull)
+        except GuardError as error:
+            raise GuardError(f"no behaviour check: issue #{issue_number} {error}") from None
+        checks += [check for check in found if check not in checks]
+    return checks[:MAX_CHECKS_PER_PR], "issue " + ", ".join(f"#{n}" for n in issues)
+
+
+def check_own_checks(declared: Mapping[int, list[dict]]) -> None:
     """Pull requests may share assertions, but each needs at least one of its own.
 
-    A PR whose every check is also declared by another PR of the release has
+    A PR whose every check is also required of another PR of the release has
     not been verified on its own behaviour.
     """
-    declared = {}
-    for number in prs:
-        declared[number] = {(check["path"], check["status"], tuple(sorted(check["contains"])))
-                            for check in load_checks(checks_dir, number)}
-    for number, own in declared.items():
-        others = set().union(*(keys for other, keys in declared.items() if other != number))
+    keys = {number: {(check["path"], check["status"], tuple(sorted(check["contains"]))) for check in checks}
+            for number, checks in declared.items()}
+    for number, own in keys.items():
+        others = set().union(*(other for n, other in keys.items() if n != number))
         if not own - others:
             raise GuardError(
-                f"#{number} declares no check of its own (every check is shared with another pull request)"
+                f"#{number} has no check of its own (every check is shared with another pull request)"
             )
+
+
+def write_checks(dest: Path, records: list[dict]) -> None:
+    """Save the resolved checks in the declaration format, one file per pull request."""
+    dest.mkdir(parents=True, exist_ok=True)
+    for record in records:
+        (dest / f"{record['number']}.json").write_text(
+            json.dumps({"pr": record["number"], "checks": record["checks"]}, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8")
 
 
 # ------------------------------------------------------------------ staging
@@ -898,37 +984,38 @@ def authorize_production(verdict: Mapping[str, Any] | None, sha: str, prs: list[
 # ---------------------------------------------------------------------- CLI
 
 
+def report_idle(mode: str, reasons: list[str]) -> None:
+    lines = "\n".join(f"- {reason}" for reason in reasons)
+    print(f"{mode}, nothing is deployed:\n{lines}")
+    summarize(f"### Release: {mode}\n\nNothing was deployed.\n\n{lines}")
+
+
 def cmd_plan(args: argparse.Namespace) -> None:
     mode, reasons = plan(os.environ, args.event, Path(args.app))
     emit_output(mode=mode)
-    if mode == "waiting":
-        lines = "\n".join(f"- {reason}" for reason in reasons)
-        print("Waiting, nothing is deployed:\n" + lines)
-        summarize("### Release: waiting\n\nNothing was deployed.\n\n" + lines)
-    else:
-        summarize(f"### Release: mode `{mode}`")
+    if reasons:
+        report_idle(mode, reasons)
 
 
 def cmd_candidate(args: argparse.Namespace) -> None:
-    repo = Repo(args.repo, Path.cwd())
-    required = required_check(os.environ)
-    if args.mode == "release":
-        prs = parse_prs(args.prs)
-        info = check_release_candidate(repo, args.sha, prs, required, Path(args.checks_dir))
-    else:
-        info = check_push_candidate(repo, args.sha, required)
-    numbers = [record["number"] for record in info["prs"]]
-    emit_output(prs=" ".join(str(n) for n in numbers), base=info["base"])
+    try:
+        info = check_release_candidate(Repo(args.repo, Path.cwd()), args.sha, required_check(os.environ),
+                                       Path(args.checks_dir))
+    except Skip as skip:
+        emit_output(mode="skipped")
+        report_idle("skipped", [str(skip)])
+        return
+    write_checks(Path(args.out_checks), info["prs"])
+    emit_output(mode="release", prs=" ".join(str(r["number"]) for r in info["prs"]), base=info["base"])
     rows = "\n".join(
         f"| #{r['number']} | {cell(', '.join(f'#{i}' for i in r['issues']) or '-')} | `{r['merge_sha'][:12]}` "
-        f"| `{r['head_sha'][:12]}` | {cell(r['ci'])} |"
+        f"| `{r['head_sha'][:12]}` | {cell(r['ci'])} | {len(r['checks'])} from {cell(r['source'])} |"
         for r in info["prs"]
     )
     base = f"`{info['base']}`" if info["base"] else "none (first release: all app history is covered)"
-    compared = f"Production version compared with: {base}\n\n" if args.mode == "release" else ""
     summarize(
-        f"### Candidate `{args.sha}`\n\n{compared}"
-        "| Pull request | Issues | Merge commit | Head | CI |\n|---|---|---|---|---|\n" + rows
+        f"### Candidate `{args.sha}`\n\nProduction version compared with: {base}\n\n"
+        "| Pull request | Issues | Merge commit | Head | CI | Checks |\n|---|---|---|---|---|---|\n" + rows
     )
 
 
@@ -1001,11 +1088,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_plan)
 
     p = sub.add_parser("candidate")
-    p.add_argument("--mode", required=True, choices=("dev", "release"))
     p.add_argument("--repo", required=True)
     p.add_argument("--sha", required=True)
-    p.add_argument("--prs", default="")
     p.add_argument("--checks-dir", default=CHECKS_DIR)
+    p.add_argument("--out-checks", required=True)
     p.set_defaults(func=cmd_candidate)
 
     p = sub.add_parser("stage")

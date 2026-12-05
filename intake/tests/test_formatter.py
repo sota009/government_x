@@ -8,6 +8,8 @@ from intake.formatter import (
     HEADING_DONE,
     HEADING_GOAL,
     HEADING_SPEC,
+    OUTPUT_SCHEMA,
+    VERIFY_LINE,
     ClaudeFormatter,
     build_agent_env,
     marker_for,
@@ -30,7 +32,11 @@ class FakeRunner:
         return subprocess.CompletedProcess(argv, self.returncode, stdout=self.stdout, stderr="")
 
 
-def ok_output(structured=SAMPLE_FORMATTED, **extra):
+VERIFY = ["みなと坂商店街 夏祭り", "出店は8店です"]  # 整形時に要求から決まる、画面に出る文言
+MODEL_OUTPUT = dict(SAMPLE_FORMATTED, verify=VERIFY)
+
+
+def ok_output(structured=MODEL_OUTPUT, **extra):
     return json.dumps({"is_error": False, "structured_output": structured, "permission_denials": [], **extra})
 
 
@@ -67,6 +73,37 @@ class RenderTest(unittest.TestCase):
     def test_rejects_credentials_in_output(self):
         with self.assertRaises(ValueError):
             validate_formatted(dict(SAMPLE_FORMATTED, spec=["トークン " + FAKE_TOKEN + " を使う"]))
+
+
+class VerifyTextTest(unittest.TestCase):
+    """配備前の自動検証に使う文言は、整形の時点で完了条件に入る。"""
+
+    def test_verify_texts_become_fixed_acceptance_lines_after_the_model_items(self):
+        formatted = validate_formatted(MODEL_OUTPUT, need_verify=True)
+        self.assertEqual(formatted.done, (*SAMPLE_FORMATTED["done"], *(VERIFY_LINE.format(t) for t in VERIFY)))
+        body = render_issue_body(formatted, "a" * 24)
+        self.assertIn("- [ ] トップページのHTMLに「出店は8店です」がそのまま書かれ、画面に表示される\n", body)
+        self.assertIn("verify", OUTPUT_SCHEMA["required"])
+
+    def test_stored_result_round_trips_without_adding_lines_twice(self):
+        formatted = validate_formatted(MODEL_OUTPUT, need_verify=True)
+        self.assertEqual(validate_formatted(formatted.to_dict()), formatted)
+
+    def test_model_output_without_usable_verify_text_is_rejected(self):
+        bad = (None, [], "文言", ["短い"], ["あ" * 61], ["a", "b", "c", "d"], ["引用「入り」の文言"], ["<b>太字の文言</b>"],
+               ["A & B の文言"], ["@someone への通知"], [5])
+        for verify in bad:
+            with self.subTest(verify=verify), self.assertRaises(ValueError):
+                validate_formatted(dict(SAMPLE_FORMATTED, verify=verify), need_verify=True)
+        with self.assertRaises(ValueError):
+            validate_formatted(SAMPLE_FORMATTED, need_verify=True)
+
+    def test_claude_formatter_requires_verify(self):
+        runner = FakeRunner(ok_output(structured=SAMPLE_FORMATTED))
+        with self.assertRaises(IntakeError):
+            ClaudeFormatter(runner=runner, environ={}).format(SAMPLE_REQUEST)
+        formatted = ClaudeFormatter(runner=FakeRunner(ok_output()), environ={}).format(SAMPLE_REQUEST)
+        self.assertEqual(formatted.done[-1], VERIFY_LINE.format(VERIFY[-1]))
 
 
 class AgentInvocationTest(unittest.TestCase):
