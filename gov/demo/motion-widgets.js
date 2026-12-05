@@ -155,7 +155,7 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
     root.innerHTML = `
       <div class="cp-island-inner cp-island-compact" data-s="compact">
         <span class="cp-island-dot" id="cpIslandDot"></span>
-        <span class="cp-island-txt" id="cpIslandTxt">All gates green</span>
+        <span class="cp-island-txt" id="cpIslandTxt">All checks passed</span>
       </div>
       <div class="cp-island-inner cp-island-wide" data-s="wide">
         <span class="cp-island-label">Live status</span>
@@ -191,18 +191,20 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
         else root.dataset.shape = "compact";
       },
     });
-    set("pass", "All gates green", "Monitoring run");
+    set("pass", "All checks passed", "Monitoring run");
   };
 
   /* —— Storage meter (gate pass ratio) —— */
   widgets.initStorageMeter = (root) => {
     if (!root) return;
     root.innerHTML = `
-      <p class="meter-head">Gate pass rate</p>
+      <p class="meter-head">Compliance check pass rate</p>
       <p class="meter-total"><span id="meterPct">0</span><span class="meter-unit">% passed</span></p>
       <div class="meter-bar" id="meterBar" aria-hidden="true"></div>
       <div class="meter-legend" id="meterLegend"></div>`;
-    const gates = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"];
+    const gates = window.GovDemoCopy
+      ? Object.keys(window.GovDemoCopy.gates)
+      : ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"];
     const segEls = gates.map((g) => {
       const el = document.createElement("i");
       el.className = "meter-seg";
@@ -213,7 +215,8 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
     const legend = root.querySelector("#meterLegend");
     gates.forEach((g) => {
       const row = document.createElement("span");
-      row.innerHTML = `<i class="lg c-${g}"></i>${g}`;
+      const label = window.GovDemoCopy ? window.GovDemoCopy.gateName(g) : g;
+      row.innerHTML = `<i class="lg c-${g}"></i>${label}`;
       legend.appendChild(row);
     });
     widgets._meter = {
@@ -363,7 +366,7 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
         </button>
         <div class="cp-pal-box" id="cpPalBox">
           <label class="cp-pal-q"><span class="sr-only">Command</span>
-            <input id="cpPalInput" placeholder="Runs, gates, incidents…" autocomplete="off" spellcheck="false">
+            <input id="cpPalInput" placeholder="Runs, checks, incidents…" autocomplete="off" spellcheck="false">
           </label>
           <ul class="cp-pal-res" id="cpPalRes"><span class="cp-pal-hl" id="cpPalHl"></span></ul>
         </div>
@@ -375,20 +378,20 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
       ["View: factory overview", "view-overview", "O"],
       ["View: compliance matrix", "view-compliance", "C"],
       ["View: citizen journey map", "view-journey", "J"],
-      ["View: consent + MCP tools", "view-agent", "M"],
-      ["View: gov-manifest.json", "view-manifest", "V"],
+      ["View: consent ledger and citizen tools", "view-agent", "M"],
+      ["View: app settings file", "view-manifest", "V"],
       ["View: audit evidence pack", "view-evidence", "E"],
       ["View: task board", "view-tasks", "T"],
       ["View: agent logs", "view-logs", "L"],
-      ["F1 seeded fail (G1)", "seed-f1_pii", "F1"],
-      ["F2 seeded fail (G2)", "seed-f2_oracle", "F2"],
-      ["F3 seeded fail (G6)", "seed-f3_reuse", "F3"],
-      ["F4 seeded fail (G7)", "seed-f4_purpose", "F4"],
-      ["F5 seeded fail (G8)", "seed-f5_agent", "F5"],
-      ["Highlight G1 fail", "gate-G1", "P"],
-      ["Highlight G8 MCP fail", "gate-G8", "M"],
-      ["Explain: FY2027 SNAP limits (F6)", "explain-f6", "6"],
-      ["Explain: leaky public export (F7)", "explain-f7", "7"],
+      ["Explain: debug logging leak", "seed-f1_pii", ""],
+      ["Explain: eligibility math mistake", "seed-f2_oracle", ""],
+      ["Explain: address reused too soon", "seed-f3_reuse", ""],
+      ["Explain: data crossed programs", "seed-f4_purpose", ""],
+      ["Explain: auto-submit without click", "seed-f5_agent", ""],
+      ["Show personal data leak failure", "gate-G1", ""],
+      ["Show citizen assistant safety failure", "gate-G8", ""],
+      ["Explain FY2027 food aid limits (synthetic)", "explain-f6", ""],
+      ["Explain leaky public incident draft", "explain-f7", ""],
     ];
     const baseCmds = CMDS;
     let extraCmds = [];
@@ -594,9 +597,12 @@ void main(){ float r=length(gl_PointCoord-.5)*2.; float e=(1.-smoothstep(.85,1.,
       }) && gateResults.length > 0;
 
     if (widgets._island) {
-      if (running) widgets._island.set("run", "Workers running", last?.detail || "Attempt in progress");
-      else if (anyFail && !allPass) widgets._island.set("fail", "Gate failed", "Self-repair in progress");
-      else if (allPass) widgets._island.set("pass", "All gates green", `${pct}% checks passed`);
+      const detail =
+        (window.GovDemoCopy && last?.detail ? window.GovDemoCopy.stripCodes(last.detail) : last?.detail) ||
+        "Attempt in progress";
+      if (running) widgets._island.set("run", "Workers running", detail);
+      else if (anyFail && !allPass) widgets._island.set("fail", "Check failed", "Factory repair running");
+      else if (allPass) widgets._island.set("pass", "All checks passed", `${pct}% of checks passed`);
       else widgets._island.set("idle", "Monitoring", events.length + " log events");
     }
     if (hooks && hooks.afterUpdate) hooks.afterUpdate({ pct, running, anyFail });

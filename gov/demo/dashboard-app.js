@@ -1,45 +1,33 @@
 /* Gov pack factory monitor — application logic (no build). */
 const LOG_URL = "./sample-log.jsonl";
-const GATE_META = {
-  G1: "PII leak",
-  G2: "Hidden oracle",
-  G3: "Consent scope",
-  G4: "Audit",
-  G5: "Accessibility",
-  G6: "Reuse + provenance",
-  G7: "Purpose limitation",
-  G8: "Agent interface (MCP)",
-  G9: "Accountability disclosure",
-};
+const GATE_ORDER = ["G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "G9"];
+const C = () => window.GovDemoCopy;
 const PIPELINE = ["Plan", "Build", "Test", "Gate", "Repair", "Deploy"];
 const RUNS = {
   run_once_only_benefits: {
     label: "Once-only benefits",
     request: "gov/requests/once-only-benefits.md",
-    blurb: "Cross-office reuse + citizen MCP",
+    blurb: "Reuse verified records across offices; residents may use a personal assistant.",
   },
   run_certificate_request: {
     label: "Certificate request",
     request: "gov/requests/certificate-request.md",
-    blurb: "Swapped request · same gov pack",
+    blurb: "Different request file, same compliance pack.",
   },
   run_accountability_incidents: {
     label: "FY2027 policy incident",
     request: "gov/contracts/accountability-record.schema.json",
-    blurb: "Synthetic F6 policy change and F7 disclosure check",
+    blurb: "Synthetic FY2027 limit change and blocked public incident draft.",
   },
 };
 const INCIDENT_BY_TASK = {
   task_f6_policy: "inc_f6_resolved",
   task_f7_leak: "inc_f7_leaky",
 };
-const SEED_EXPLAIN = {
-  task_f1_pii: { seed: "F1", gate: "G1", title: "PII surfaced in debug logs" },
-  task_f2_oracle: { seed: "F2", gate: "G2", title: "Eligibility oracle ignored household size" },
-  task_f3_reuse: { seed: "F3", gate: "G6", title: "Address reused without provenance" },
-  task_f4_purpose: { seed: "F4", gate: "G7", title: "SNAP fields crossed procedure consent" },
-  task_f5_agent: { seed: "F5", gate: "G8", title: "MCP submit tool skipped human confirmation" },
-};
+function seedExplain(taskId) {
+  const t = C()?.tasks?.[taskId];
+  return t ? { gate: t.check, title: t.name, summary: t.summary } : null;
+}
 const FIELDS = ["ts", "run_id", "task_id", "event", "actor", "status", "detail", "attempt", "gate"];
 
 let allEvents = [];
@@ -217,11 +205,13 @@ function eventsForContext(ctx) {
 }
 
 function buildLogNarrative(ctx) {
-  const taskId = ctx.taskId || Object.keys(SEED_EXPLAIN).find((t) => {
-    const seed = SEED_EXPLAIN[t];
-    return ctx.gate && seed.gate === ctx.gate;
-  });
-  const seed = taskId ? SEED_EXPLAIN[taskId] : null;
+  const taskId =
+    ctx.taskId ||
+    Object.keys(C()?.tasks || {}).find((t) => {
+      const info = C().tasks[t];
+      return ctx.gate && info?.check === ctx.gate;
+    });
+  const seed = taskId ? seedExplain(taskId) : null;
   const evs = taskId ? allEvents.filter((e) => e.task_id === taskId) : eventsForContext(ctx);
   const fail = [...evs].reverse().find((e) => e.event === "gate_result" && e.status === "fail");
   const pass = fail
@@ -229,13 +219,14 @@ function buildLogNarrative(ctx) {
     : null;
   const repairs = evs.filter((e) => String(e.actor).startsWith("repair:"));
   const status = pass ? "resolved" : fail ? "fixing" : "monitoring";
-  const title = seed?.title || ctx.label || (fail ? `${fail.gate} gate failure` : "Factory run note");
+  const title =
+    seed?.title || ctx.label || (fail ? `${C().gateName(fail.gate)} failure` : "Factory run note");
   const timeline = evs
     .filter((e) => ["gate_result", "attempt_started", "attempt_finished", "incident_status"].includes(e.event))
   .map((e) => ({
       at: e.ts,
       actor: { type: String(e.actor).startsWith("repair:") ? "agent" : e.actor.startsWith("vendor:") ? "vendor_staff" : "agent", id: e.actor },
-      action: e.detail,
+      action: C().stripCodes(e.detail),
       evidence_ref: e.gate ? `log:gate:${e.gate}` : "log:event",
     }));
   return {
@@ -245,7 +236,7 @@ function buildLogNarrative(ctx) {
     trigger: { type: seed ? "bug" : "policy_change", source: "factory monitor", effective_date: (fail || evs[0])?.ts?.slice(0, 10) || "", legal_ref: ctx.requirementId || "" },
     impact: { programs: ["synthetic"], citizen_harm: fail ? "wrong_decision" : "none", affected_cases_count: 0 },
     timeline: timeline.length ? timeline : [{ at: evs[0]?.ts || new Date().toISOString(), actor: { type: "agent", id: "factory" }, action: "No structured incident record for this slice.", evidence_ref: "log" }],
-    root_cause: fail?.detail || "See linked log lines.",
+    root_cause: fail ? C().stripCodes(fail.detail) : "See linked log lines.",
     fix: { commit: repairs.length ? `repair_${taskId || "run"}` : "n/a", rules_changed: [], tests_added: [] },
     verification: {
       gates: fail ? [{ gate: fail.gate, status: pass ? "pass" : "fail" }] : [],
@@ -253,7 +244,9 @@ function buildLogNarrative(ctx) {
       rerun_mismatches: 0,
     },
     remediation: { cases_to_reprocess: 0, notices_required: false, appeal_rights_notice: false },
-    improvement: pass ? `Gate ${fail?.gate} failed once, then passed after repair.` : "Open in Agent logs for raw events.",
+    improvement: pass
+      ? `${C().gateName(fail?.gate)} failed once, then passed after repair.`
+      : "Open structured logs for full event text.",
     classification: "vendor_internal",
   };
 }
@@ -282,10 +275,23 @@ async function maskedRecord(record) {
   return record;
 }
 
+function exportSafeView(view) {
+  const out = JSON.parse(JSON.stringify(view));
+  if (out.verification?.gates) {
+    out.verification.gates = out.verification.gates.map((g) => ({
+      check: C().gateName(g.gate),
+      status: g.status,
+      trace: g.gate,
+    }));
+  }
+  return out;
+}
+
 function exportExplain(kind, view) {
+  const safe = exportSafeView(view);
   const base = `${view.id}_${explainAudience}`;
   if (kind === "json") {
-    const blob = new Blob([JSON.stringify(view, null, 2)], { type: "application/json" });
+    const blob = new Blob([JSON.stringify(safe, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = `${base}.json`;
@@ -297,11 +303,11 @@ function exportExplain(kind, view) {
 <style>body{font-family:system-ui,sans-serif;max-width:720px;margin:2rem auto;line-height:1.5}
 h1{font-size:1.25rem}.meta{color:#666;font-size:.85rem}pre{background:#f4f4f5;padding:12px;font-size:11px}</style></head><body>
 <h1>${view.title}</h1>
-<p class="meta">${view.id} · audience ${explainAudience} · synthetic demo data</p>
+<p class="meta">Audience ${explainAudience} · synthetic demo data · record ${view.id}</p>
 <p><strong>Status:</strong> ${view.status}</p>
 <p><strong>Trigger:</strong> ${view.trigger?.type} · ${formatLegalRef(view.trigger?.legal_ref)}</p>
 <p><strong>Improvement:</strong> ${view.improvement || ""}</p>
-<pre>${JSON.stringify(view, null, 2)}</pre>
+<pre>${JSON.stringify(safe, null, 2)}</pre>
 </body></html>`;
   const blob = new Blob([html], { type: "text/html" });
   const a = document.createElement("a");
@@ -329,7 +335,7 @@ async function renderExplainPanel() {
 
   if (publicBlocked(record)) {
     body.innerHTML = `<div class="explain-blocked" id="explainPublicBlocked">
-      <strong>Public export blocked.</strong> G9 has not cleared this incident. Use Vendor internal or Agency view, or fix the published draft.
+      <strong>Public export blocked.</strong> The public incident report review has not passed yet. Use Vendor internal or Agency view, or fix the published draft.
     </div>`;
     return;
   }
@@ -341,18 +347,24 @@ async function renderExplainPanel() {
     return `<span class="explain-step ${cls}">${s}</span>`;
   }).join("");
   const timeline = (view.timeline || [])
-    .map((t) => `<li><time class="mono">${t.at}</time> ${actorLabel(t.actor)}: ${t.action}</li>`)
+    .map((t) => `<li><time class="mono">${t.at}</time> ${actorLabel(t.actor)}: ${C().stripCodes(t.action)}</li>`)
     .join("");
   const gates = (view.verification?.gates || [])
-    .map((g) => `<span class="pill ${g.status === "pass" ? "pass" : "fail"}">${g.gate} ${g.status}</span>`)
+    .map(
+      (g) =>
+        `<span class="pill ${g.status === "pass" ? "pass" : "fail"}" data-gate="${g.gate}">${C().gateName(g.gate)} ${g.status}</span>`
+    )
     .join(" ");
-  const logLines = eventsForContext(explainCtx).slice(-8).map((e) => `${e.ts} ${e.event} ${e.detail}`).join("\n");
+  const logLines = eventsForContext(explainCtx)
+    .slice(-8)
+    .map((e) => `${e.ts} ${e.event} ${C().humanizeLogEvent(e)}`)
+    .join("\n");
 
   body.innerHTML = `
     <p class="mono hint">${view.id} · ${explainAudience.replace("_", " ")}</p>
     <div class="explain-stepper">${stepper}</div>
     <dl class="explain-dl">
-      <dt>What happened</dt><dd>${view.root_cause || record.detected?.signal || "—"}</dd>
+      <dt>What happened</dt><dd>${C().stripCodes(view.root_cause || record.detected?.signal || "—")}</dd>
       <dt>Trigger</dt><dd>${view.trigger?.type || "—"} · ${formatLegalRef(view.trigger?.legal_ref)}</dd>
       <dt>Impact</dt><dd>harm ${view.impact?.citizen_harm || "none"} · cases ${view.impact?.affected_cases_count ?? "—"}</dd>
       <dt>Fix</dt><dd class="mono">${view.fix?.commit || "—"}</dd>
@@ -393,10 +405,10 @@ function buildPaletteExtras() {
   const out = [];
   accountabilityIndex.incidents.forEach((m) => {
     const rec = accountabilityRecords[m.id];
-    const label = m.palette_label || `Explain: ${rec?.title?.slice(0, 42) || m.seed}`;
+    const label = m.palette_label || `Explain: ${rec?.title?.slice(0, 52) || "incident"}`;
     out.push([label, `explain-inc-${m.id}`, ""]);
     (m.keywords || []).forEach((kw) => {
-      out.push([`Search: ${kw}`, `explain-inc-${m.id}`, ""]);
+      out.push([kw, `explain-inc-${m.id}`, ""]);
     });
   });
   Object.values(RUNS).forEach((r) => {
@@ -420,7 +432,7 @@ function renderCompliance(events) {
       <td class="legal"><a href="${ref.url}" target="_blank" rel="noopener">${ref.name}</a>${
       ref.unverified ? ' <span class="tag">unverified</span>' : ""
     }</td>
-      <td class="mono">${gate}</td>
+      <td>${gate === "—" ? "—" : C().gateName(gate)}</td>
       <td><span class="pill ${st}">${st}</span></td>
       <td class="mono ev-cell"><a href="#view-logs" data-goto-logs="${gate}">gate log</a></td>`;
     tbody.appendChild(tr);
@@ -474,9 +486,10 @@ function renderJourney() {
   Object.entries(j.seed_breaks || {}).forEach(([seed, b]) => {
     const el = document.createElement("p");
     el.className = "j-break";
-    el.innerHTML = `<strong>${seed}</strong> (${b.gate}) · ${b.note}`;
-    const taskBySeed = { F1: "task_f1_pii", F2: "task_f2_oracle", F3: "task_f3_reuse", F4: "task_f4_purpose", F5: "task_f5_agent" };
-    el.appendChild(explainButton({ gate: b.gate, taskId: taskBySeed[seed], runId: activeRunId }));
+    const taskId = C()?.seedKeys?.[seed];
+    const checkName = b.gate ? C().gateName(b.gate) : "check";
+    el.innerHTML = `<strong>${C()?.tasks?.[taskId]?.name || seed}</strong> · ${checkName}. ${C().stripCodes(b.note)}`;
+    el.appendChild(explainButton({ gate: b.gate, taskId, runId: activeRunId }));
     breaks.appendChild(el);
   });
   if (!Object.keys(j.seed_breaks || {}).length) {
@@ -515,12 +528,12 @@ function renderConsentMcp(events) {
     const card = document.createElement("article");
     card.className = "mcp-card" + (violation ? " violation" : "");
     card.innerHTML = `
-      <header><code>${t.name}</code>${violation ? '<span class="pill fail">F5 violation</span>' : ""}</header>
+      <header><code>${t.name}</code>${violation ? '<span class="pill fail">Missing human confirmation</span>' : ""}</header>
       <dl>
-        <dt>scopes</dt><dd class="mono">${t.scopes.join(", ")}</dd>
-        <dt>writes</dt><dd>${t.writes}</dd>
-        <dt>requires_human_confirmation</dt><dd class="${confirm ? "ok" : "bad"}">${confirm}</dd>
-        <dt>delegation</dt><dd class="mono">${t.delegation}</dd>
+        <dt>Allowed actions</dt><dd class="mono">${t.scopes.join(", ")}</dd>
+        <dt>Can change records</dt><dd>${t.writes ? "Yes" : "No"}</dd>
+        <dt>Needs human click first</dt><dd class="${confirm ? "ok" : "bad"}">${confirm ? "Yes" : "No"}</dd>
+        <dt>Who may use it</dt><dd class="mono">${t.delegation}</dd>
       </dl>`;
     if (violation) card.querySelector("header")?.appendChild(explainButton({ taskId: "task_f5_agent", gate: "G8", runId: activeRunId }));
     tools.appendChild(card);
@@ -541,9 +554,10 @@ function buildEvidencePack(events) {
     legal_refs: req.legal_refs,
     status: complianceStatus(events, req.gate),
   }));
-  const gates = Object.keys(GATE_META).map((g) => ({
+  const gates = GATE_ORDER.map((g) => ({
     gate: g,
-    label: GATE_META[g],
+    label: C().gateName(g),
+    summary: C().gates[g].summary,
     ...latestGateStatus(events, g),
   }));
   return {
@@ -605,7 +619,8 @@ function renderTaskBoard(events) {
     const st = taskState(events, t);
     const card = document.createElement("article");
     card.className = "task-card";
-    card.innerHTML = `<code>${t}</code><span class="pill ${st}">${st}</span>`;
+    card.innerHTML = `<span>${C().taskName(t)}</span><span class="pill ${st}">${st}</span>`;
+    card.dataset.taskId = t;
     if (st === "blocked" || st === "repair" || st === "done") {
       card.appendChild(explainButton({ taskId: t, runId: activeRunId }));
     }
@@ -633,7 +648,7 @@ function renderPipelineActivity(events) {
       .slice(-6)
       .forEach((e) => {
         const li = document.createElement("li");
-        li.innerHTML = `<time class="mono">${e.ts.slice(11, 19)}</time> <span>${e.task_id}</span> <em>${e.detail.slice(0, 48)}…</em>`;
+        li.innerHTML = `<time class="mono">${e.ts.slice(11, 19)}</time> <span>${C().taskName(e.task_id)}</span> <em>${C().humanizeLogEvent(e).slice(0, 72)}…</em>`;
         if (e.event === "gate_result" && e.status === "fail") {
           li.appendChild(explainButton({ taskId: e.task_id, gate: e.gate, runId: activeRunId, eventTs: e.ts }));
         }
@@ -658,7 +673,9 @@ function renderLogStream() {
       line.className = "log-line" + (e.status === "fail" ? " fail" : e.status === "pass" ? " pass" : "");
       line.dataset.task = e.task_id;
       line.dataset.gate = e.gate || "";
-      line.textContent = `${e.ts}  ${e.event.padEnd(16)}  ${(e.gate || "—").padEnd(3)}  ${e.actor.padEnd(18)}  ${e.detail}`;
+      const check = e.gate ? C().gateName(e.gate) : "";
+      line.textContent = `${e.ts}  ${e.event.padEnd(16)}  ${check.padEnd(28)}  ${e.actor.padEnd(18)}  ${C().humanizeLogEvent(e)}`;
+      if (e.gate) line.dataset.gate = e.gate;
       if (e.status === "fail" || e.event === "incident_opened" || e.event === "incident_status") {
         line.appendChild(explainButton({ taskId: e.task_id, gate: e.gate || undefined, runId: e.run_id, eventTs: e.ts }));
       }
@@ -690,8 +707,7 @@ function handlePaletteCommand(cmd) {
   else if (cmd === "run-certificate") setActiveRun("run_certificate_request");
   else if (cmd === "run-accountability") setActiveRun("run_accountability_incidents");
   else if (cmd.startsWith("seed-")) {
-    setView("logs");
-    highlightLog({ taskId: cmd.replace("seed-", "task_") });
+    openExplain({ taskId: cmd.replace("seed-", "task_"), runId: activeRunId });
   }   else if (cmd.startsWith("gate-")) {
     setView("logs");
     setLogFilter("gates");
@@ -705,8 +721,12 @@ function handlePaletteCommand(cmd) {
   } else if (cmd.startsWith("explain-inc-")) {
     const id = cmd.replace("explain-inc-", "");
     const meta = accountabilityIndex?.incidents?.find((m) => m.id === id);
-    if (meta?.seed === "F6") setActiveRun("run_accountability_incidents");
-    openExplain({ incidentId: id, taskId: meta?.seed === "F6" ? "task_f6_policy" : "task_f7_leak", runId: "run_accountability_incidents" });
+    if (id === "inc_f6_resolved") setActiveRun("run_accountability_incidents");
+    openExplain({
+      incidentId: id,
+      taskId: id === "inc_f6_resolved" ? "task_f6_policy" : "task_f7_leak",
+      runId: "run_accountability_incidents",
+    });
   } else if (cmd.startsWith("explain-run-")) {
     const label = cmd.replace("explain-run-", "");
     const runId = Object.entries(RUNS).find(([, v]) => v.label === label)?.[0];
@@ -721,24 +741,33 @@ function renderGates(events) {
   const root = document.getElementById("gateList");
   if (!root) return;
   root.innerHTML = "";
-  Object.entries(GATE_META).forEach(([id, lab]) => {
+  GATE_ORDER.forEach((id) => {
     const { overall, sawFail } = latestGateStatus(events, id);
     const hadFail = events.some((e) => e.event === "gate_result" && e.gate === id && e.status === "fail");
     const mark = overall === "fail" ? "fail" : overall === "pass" ? "pass" : "";
     const statusText =
-      overall === "pass" && sawFail ? "fail → pass" : overall === "pass" ? "pass" : overall === "fail" ? "fail" : "pending";
+      overall === "pass" && sawFail
+        ? "failed, then fixed"
+        : overall === "pass"
+          ? "passed"
+          : overall === "fail"
+            ? "failed"
+            : "pending";
     const row = document.createElement("div");
     row.className = "gate-row";
+    row.dataset.gate = id;
     const svg =
       mark === "fail"
         ? `<svg viewBox="0 0 24 24"><path d="M7 7l10 10M17 7 7 17"/></svg>`
         : `<svg viewBox="0 0 24 24"><path d="M6 12.5l4 4L18 8"/></svg>`;
     row.innerHTML = `
       <span class="stamp ${mark}">${svg}</span>
-      <span class="gate-id">${id}</span>
-      <span class="gate-lab">${lab}</span>
+      <div class="gate-text">
+        <strong class="gate-lab">${C().gateName(id)}</strong>
+        <p class="gate-summary">${C().gates[id].summary}</p>
+      </div>
       <span class="gate-status ${mark}">${statusText}</span>`;
-  if (hadFail || sawFail || overall === "fail") {
+    if (hadFail || sawFail || overall === "fail") {
       row.appendChild(explainButton({ gate: id, runId: activeRunId }));
     }
     root.appendChild(row);

@@ -93,7 +93,8 @@ button { font: inherit; cursor: pointer; color: inherit; }
 @media (max-width: 900px) { .grid-2 { grid-template-columns: 1fr; } }
 
 .gate-row, .matrix-table { font-size: 13px; }
-.gate-row { display: grid; grid-template-columns: 28px 40px 1fr auto; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--hairline); }
+.gate-row { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto auto; gap: 8px 12px; align-items: start; padding: 8px 0; border-bottom: 1px solid var(--hairline); }
+.gate-summary { font-size: 11px; color: var(--muted); grid-column: 2; margin: 0; }
 .stamp { width: 22px; height: 22px; border-radius: 4px; display: grid; place-items: center; background: var(--raised); }
 .stamp.pass { background: #dcfce7; color: var(--pass); }
 .stamp.fail { background: #fee2e2; color: var(--fail); }
@@ -194,7 +195,6 @@ button { font: inherit; cursor: pointer; color: inherit; }
   border: 1px solid var(--hairline); background: var(--card); color: var(--accent);
 }
 .btn-explain:hover { background: #dbeafe; }
-.gate-row { grid-template-columns: 28px 40px 1fr auto auto; }
 .explain-drawer-wrap {
   position: fixed; inset: 0; z-index: 200; pointer-events: none;
 }
@@ -235,8 +235,8 @@ body.explain-open .explain-drawer-wrap { pointer-events: auto; }
       <button type="button" class="on" data-view="overview">Overview &amp; pipeline</button>
       <button type="button" data-view="compliance">Compliance matrix</button>
       <button type="button" data-view="journey">Citizen journey / reuse</button>
-      <button type="button" data-view="agent">Consent ledger &amp; MCP</button>
-      <button type="button" data-view="manifest">gov-manifest.json</button>
+      <button type="button" data-view="agent">Consent ledger &amp; citizen tools</button>
+      <button type="button" data-view="manifest">App settings file</button>
       <button type="button" data-view="evidence">Audit evidence pack</button>
       <button type="button" data-view="tasks">Task board</button>
       <button type="button" data-view="logs">Agent logs</button>
@@ -270,22 +270,22 @@ body.explain-open .explain-drawer-wrap { pointer-events: auto; }
         <div id="activityFeed"></div>
         <div class="grid-2" style="margin-top:16px">
           <div>
-            <h3>Gov gates (G1–G9)</h3>
+            <h3>Compliance checks (nine automated tests)</h3>
             <div id="gateList"></div>
             <div id="fileDrop" data-motion-component="file-drop"></div>
           </div>
           <div>
-            <h3>Seeded failure repairs (F1–F5)</h3>
-            <p class="hint">F1–F5 repair in the main run. F6–F7 policy and disclosure checks are in the FY2027 incident run. Click Explain on any failed gate.</p>
+            <h3>Built-in demo failures</h3>
+            <p class="hint">The main run plants five fixable mistakes (logging, eligibility, reuse, cross-program data, auto-submit). The FY2027 run adds a synthetic policy change and a blocked public report. Click Explain on any failed check.</p>
           </div>
         </div>
       </section>
 
       <section class="panel" data-view-panel="compliance" hidden>
-        <h3>Compliance matrix · gov_baseline.yaml</h3>
-        <p class="hint">Rows = GOV requirements; evidence links open regulations (synthetic demo).</p>
+        <h3>Compliance matrix</h3>
+        <p class="hint">Each row is a legal requirement from the government profile. Links open public law citations (synthetic demo).</p>
         <table class="matrix-table">
-          <thead><tr><th>ID</th><th>Requirement</th><th>Legal ref</th><th>Gate</th><th>Status</th><th>Evidence / Explain</th></tr></thead>
+          <thead><tr><th>Ref</th><th>Requirement</th><th>Legal citation</th><th>Automated check</th><th>Status</th><th>Log / Explain</th></tr></thead>
           <tbody id="matrixBody"></tbody>
         </table>
       </section>
@@ -298,13 +298,13 @@ body.explain-open .explain-drawer-wrap { pointer-events: auto; }
       <section class="panel" data-view-panel="agent" hidden>
         <h3>Consent ledger</h3>
         <div id="consentLedger"></div>
-        <h3 style="margin-top:16px">Agent interface (MCP tools)</h3>
+        <h3 style="margin-top:16px">Citizen assistant tools</h3>
         <div class="mcp-grid" id="mcpTools"></div>
       </section>
 
       <section class="panel" data-view-panel="manifest" hidden>
-        <h3>Generated app · gov-manifest.json</h3>
-        <p class="hint">Loaded from <code class="mono">gov/contracts/examples/</code> mirror under <code class="mono">gov/demo/data/</code>.</p>
+        <h3>Generated app settings file</h3>
+        <p class="hint">Synthetic example loaded from the demo data folder (consents, programs, assistant tools).</p>
         <pre id="manifestJson"></pre>
       </section>
 
@@ -320,7 +320,7 @@ body.explain-open .explain-drawer-wrap { pointer-events: auto; }
         <div class="task-board">
           <div class="task-col"><h4>Queued</h4><div data-task-col="queued"></div></div>
           <div class="task-col"><h4>Running</h4><div data-task-col="running"></div></div>
-          <div class="task-col"><h4>Gate blocked</h4><div data-task-col="blocked"></div></div>
+          <div class="task-col"><h4>Check blocked</h4><div data-task-col="blocked"></div></div>
           <div class="task-col"><h4>Repair</h4><div data-task-col="repair"></div></div>
           <div class="task-col"><h4>Done</h4><div data-task-col="done"></div></div>
         </div>
@@ -330,7 +330,7 @@ body.explain-open .explain-drawer-wrap { pointer-events: auto; }
         <h3>Structured agent log</h3>
         <div class="log-filters">
           <button type="button" class="on" data-log-filter="all">All</button>
-          <button type="button" data-log-filter="gates">Gates</button>
+          <button type="button" data-log-filter="gates">Checks</button>
           <button type="button" data-log-filter="repair">Repairs</button>
           <button type="button" data-log-filter="deploy">Deploy</button>
         </div>
@@ -356,6 +356,7 @@ body.explain-open .explain-drawer-wrap { pointer-events: auto; }
   </div>
 </div>
 
+<script src="./demo-copy.js"></script>
 <script src="./motion-widgets.js"></script>
 <script src="./accountability-redact.js"></script>
 <script>
