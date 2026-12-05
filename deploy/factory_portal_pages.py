@@ -314,6 +314,13 @@ def build_digest(site: Path, files: list[str]) -> str:
 
 
 ORIGIN = "https://portal.invalid"  # stands for the site's own origin while addresses are resolved
+# Browsers and urllib do not read every address alike ("///host/", "https:///host/", "/\\host/" and
+# addresses with tabs lead a browser to another host). Nothing is left to that difference: a <base> may
+# only be a plain path, and a reference counts as the site's own only if it has no scheme, does not
+# start with two slashes and has no backslash or control character.
+ASCII_SPACE = " \t\n\r\f"
+BASE_PATH = re.compile(r"^(?!//)[A-Za-z0-9._~/%-]*$")
+NOT_OWN = re.compile(r"^(?:[A-Za-z][A-Za-z0-9+.-]*:|[/\\]{2})|[\\\x00-\x1f\x7f]")
 
 
 class _Based(HTMLParser):
@@ -337,29 +344,28 @@ class _Based(HTMLParser):
 def base_address(rel: str, base: str | None) -> str:
     """The address the references of the built page rel are resolved against, or GuardError.
 
-    Without <base> that is the page's own address. A <base> must stay on the
-    site itself: one that points to another origin (or is no https address at
-    all) would make the page load everything from somewhere that was never
-    compared with the build, so it is refused instead of ignored.
+    Without <base> that is the page's own address. A <base> must be a plain
+    path on the site itself (BASE_PATH): anything else could make the page
+    load everything from somewhere that was never compared with the build,
+    so it is refused instead of ignored.
     """
     page = ORIGIN + page_path(rel)
     if base is None:
         return page
-    try:
-        address = urllib.parse.urljoin(page, base.strip())
-        link = urllib.parse.urlsplit(address)
-        own = (link.scheme, link.netloc) == tuple(urllib.parse.urlsplit(ORIGIN)[:2])
-    except ValueError:
-        own = False
-    if not own or "\\" in base or any(ord(char) < 32 for char in base):
-        raise GuardError(f"{rel}: <base href> must stay on the site itself, not {base[:120]!r}")
-    return address
+    path = base.strip(ASCII_SPACE)
+    if not BASE_PATH.match(path):
+        raise GuardError(f"{rel}: <base href> must be a path on the site itself, not {base[:120]!r}")
+    return urllib.parse.urljoin(page, path)
 
 
 def own_path(rel: str, base: str | None, reference: str) -> str | None:
     """The path on this site a reference of the built page rel leads to; None for another origin or data:."""
+    address = base_address(rel, base)
+    reference = reference.strip(ASCII_SPACE)
+    if NOT_OWN.search(reference):
+        return None
     try:
-        link = urllib.parse.urlsplit(urllib.parse.urljoin(base_address(rel, base), reference))
+        link = urllib.parse.urlsplit(urllib.parse.urljoin(address, reference))
     except ValueError:
         return None
     if (link.scheme, link.netloc) != tuple(urllib.parse.urlsplit(ORIGIN)[:2]):
