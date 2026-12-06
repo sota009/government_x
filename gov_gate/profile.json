@@ -28,7 +28,7 @@
     },
     "resident-prefill": {
       "observe": ["G6"],
-      "source": null,
+      "source": "gov_api",
       "why": "Prefilled fields carry provenance in audit logs"
     },
     "address-change-sync": {

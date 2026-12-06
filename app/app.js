@@ -120,7 +120,6 @@
 
   function startPolling() {
     if (!liveSrc) {
-      setResult("Open this app through the local serve script to enable live status.");
       return;
     }
     var resetBtn = document.getElementById("reset-demo");

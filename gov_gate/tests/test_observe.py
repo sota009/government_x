@@ -20,7 +20,7 @@ class ObserveTest(unittest.TestCase):
                          ["consent_granted", "data_used", "application_submitted", "data_used", "consent_revoked"])
         self.assertEqual(json.loads(seen.consents[0]["scopes"]), ["identity", "address", "contact"])
         confirms = {t["name"] for t in seen.tools if t["confirms"]}
-        self.assertEqual(confirms, {"grant_consent", "revoke_consent", "submit_application"})
+        self.assertEqual(confirms, {"grant_consent", "revoke_consent", "submit_application", "reset_demo"})
         self.assertFalse(any(t["confirms"] and t["read_only"] for t in seen.tools))
 
     def test_other_declaration_is_another_observation(self):

@@ -151,6 +151,12 @@ class World(rl.Repo):
         lo = self.main.index(base) if base else -1
         return [c for c in self.main[lo + 1:self.main.index(sha_) + 1] if c in self.app_changes]
 
+    def api_commits(self, base, sha_):
+        return []
+
+    def declared_api_at(self, sha):
+        return False
+
     def declare(self, number, checks, pr=None):
         self.checks_dir.mkdir(exist_ok=True)
         (self.checks_dir / f"{number}.json").write_text(
@@ -555,7 +561,7 @@ class AutomationTest(SimulationCase):
     def test_cli_candidate_writes_the_resolved_checks_or_reports_a_skip(self):
         out, outputs = self.tmp / "resolved", self.tmp / "outputs"
         argv = ["candidate", "--repo", REPO, "--sha", M12, "--checks-dir", str(self.world.checks_dir),
-                "--out-checks", str(out)]
+                "--out-checks", str(out), "--app", str(self.world.app)]
         with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(outputs)}, clear=True), \
                 mock.patch.object(rl, "Repo", lambda name, cwd: self.world), contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(rl.main(argv), 0)
